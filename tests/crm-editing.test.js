@@ -419,3 +419,50 @@ describe('CRM main workspace canonical persistence boundary', () => {
     assert.deepEqual(removed,['ordinary']);
   });
 });
+
+describe('Legacy outreach workspace canonical boundary', () => {
+  it('blocks known canonical profile writes and protected sent logs while keeping manual ordinary records usable', async () => {
+    const {readFileSync}=await import('node:fs');
+    const {runInNewContext}=await import('node:vm');
+    const {isCanonicalRevenue,canUseCrmSalesShortcuts}=await import('../crm/crm-editing.js');
+    const source=readFileSync(new URL('../sales/outreach.js',import.meta.url),'utf8');
+    const fn=(name,next)=>source.slice(source.indexOf(name),source.indexOf(next,source.indexOf(name)));
+    const ordinary={id:'ordinary',name:'Ordinary',status:'Lead'};
+    const canonical={id:'ledger-1',name:'Protected',source:'3dvr-revenue-ledger',canonicalState:'qualified'};
+    const paid={id:'paid',name:'Paid',status:'Paid Customer'};
+    const duplicate={id:'duplicate',name:'Protected',status:'Lead'};
+    const state={profiles:new Map([['ordinary',ordinary],['duplicate',duplicate],['ledger-1',canonical],['paid',paid]]),artifacts:new Map([['a',{leadName:'Protected',draftText:'draft'}]]),sent:new Map(),activeProfileId:'ledger-1'};
+    const elements=Object.fromEntries(['profileName','profileEmail','profileWebsite','profileNotes','profileSaveStatus','sentLeadName','sentMessage','sentArtifactId','sentFollowUp','sentChannel','sentSaveStatus'].map(k=>[k,{value:'',textContent:''}]));
+    const writes=[],touches=[];
+    const node=arr=>({get:id=>({put:(value,ack)=>{arr.push([id,value]);ack?.({});}})});
+    const ctx={state,elements,isCanonicalRevenue,canUseCrmSalesShortcuts,crmRecordsNode:node(writes),touchLogNode:node(touches),renderAll:()=>{},getParticipantId:()=> 'synthetic',getParticipantLabel:()=> 'synthetic'};
+    const api=runInNewContext([
+      fn('function slugify(','function safe('),fn('function normalizeProfile(','function normalizeArtifact('),
+      fn('function normalizeSent(','function updateCounts('),
+      fn(source.includes('function getMatchingProfiles(')?'function getMatchingProfiles(':'function getMatchingProfile(','function renderProfiles('),
+      fn('function saveProfile(','async function saveArtifact('),
+      fn('function saveSentMessage(','function handlePageClick('),
+      '({saveProfile,createProfileFromArtifact,saveSentMessage})'].join('\n'),ctx);
+    const event={preventDefault(){}};
+    elements.profileName.value='Protected';
+    api.saveProfile(event);
+    assert.equal(writes.length,0,'known canonical profile must not be overwritten');
+    state.activeProfileId='';
+    api.createProfileFromArtifact('a');
+    assert.equal(writes.length,0,'artifact must not duplicate known canonical profile');
+    elements.sentMessage.value='synthetic message';
+    for(const name of ['Protected','Paid']){
+      elements.sentLeadName.value=name;
+      api.saveSentMessage(event);
+    }
+    assert.equal(touches.length,0,'protected profiles must not receive legacy sent logs');
+    state.activeProfileId='ordinary';
+    elements.profileName.value='Ordinary';
+    api.saveProfile(event);
+    assert.equal(writes.length,1);
+    elements.sentLeadName.value='Ordinary';
+    api.saveSentMessage(event);
+    assert.equal(touches.length,1);
+    assert.equal(touches[0][1].recordId,'ordinary');
+  });
+});

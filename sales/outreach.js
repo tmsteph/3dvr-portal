@@ -1,3 +1,5 @@
+import { isCanonicalRevenue, canUseCrmSalesShortcuts } from '../crm/crm-editing.js';
+
 const CRM_NODE_KEY = '3dvr-crm';
 const TOUCH_LOG_NODE_PATH = ['3dvr-portal', 'crm-touch-log'];
 const OUTREACH_ARTIFACT_NODE_PATH = ['3dvr', 'crm', 'outreach-artifacts'];
@@ -209,11 +211,16 @@ function getRecentSentEntries(limit = 12) {
     .slice(0, limit);
 }
 
-function getMatchingProfile(leadName) {
+function getMatchingProfiles(leadName) {
   const leadSlug = slugify(leadName);
-  return Array.from(state.profiles.values()).find((profile) => {
+  if (!leadSlug) return [];
+  return Array.from(state.profiles.values()).filter((profile) => {
     return slugify(profile.name) === leadSlug || slugify(profile.company) === leadSlug || profile.id === leadSlug;
   });
+}
+
+function getMatchingProfile(leadName) {
+  return getMatchingProfiles(leadName)[0];
 }
 
 function renderProfiles() {
@@ -361,6 +368,10 @@ function saveProfile(event) {
 
   const id = state.activeProfileId || slugify(name);
   const existing = state.profiles.get(id) || {};
+  if ([existing, ...getMatchingProfiles(name)].some(isCanonicalRevenue)) {
+    elements.profileSaveStatus.textContent = 'Use the canonical revenue workflow to edit this profile.';
+    return;
+  }
   const now = new Date().toISOString();
   const payload = normalizeProfile({
     ...existing,
@@ -400,10 +411,14 @@ function loadProfile(profileId) {
 
 function createProfileFromArtifact(artifactId) {
   const artifact = state.artifacts.get(artifactId);
-  if (!artifact || !artifact.leadName) return;
+  if (!crmRecordsNode || !artifact || !artifact.leadName) return;
 
   const id = slugify(artifact.leadName);
   const existing = state.profiles.get(id) || {};
+  if ([existing, ...getMatchingProfiles(artifact.leadName)].some(isCanonicalRevenue)) {
+    elements.profileSaveStatus.textContent = 'Use the canonical revenue workflow to edit this profile.';
+    return;
+  }
   const now = new Date().toISOString();
   const payload = normalizeProfile({
     ...existing,
@@ -515,6 +530,11 @@ function saveSentMessage(event) {
   }
 
   const artifactId = elements.sentArtifactId.value.trim();
+  const matchingProfiles = getMatchingProfiles(leadName);
+  if (matchingProfiles.some(profile => !canUseCrmSalesShortcuts(profile))) {
+    elements.sentSaveStatus.textContent = 'Use canonical revenue reconciliation for this protected profile.';
+    return;
+  }
   const profile = getMatchingProfile(leadName);
   const logId = `${slugify(leadName) || 'outreach'}-${Date.now()}`;
   const timestamp = new Date().toISOString();
