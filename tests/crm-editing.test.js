@@ -380,3 +380,42 @@ describe('CRM main workspace canonical sales boundary', () => {
   });
 });
 
+
+describe('CRM main workspace canonical persistence boundary', () => {
+  it('rejects canonical edits and deletes before local or Gun writes and blocks cached replay', async () => {
+    const {readFileSync}=await import('node:fs');
+    const {runInNewContext}=await import('node:vm');
+    const {isCanonicalRevenue}=await import('../crm/crm-editing.js');
+    const source=readFileSync(new URL('../crm/app.js',import.meta.url),'utf8');
+    const fn=(name,next)=>source.slice(source.indexOf(name),source.indexOf(next,source.indexOf(name)));
+    const canonical={id:'canonical',source:'3dvr-revenue-ledger',canonicalState:'suppressed',status:'Closed'};
+    const ordinary={id:'ordinary',status:'Lead'};
+    const index={canonical,ordinary};
+    const writes=[],cached=[],removed=[],renders=[];
+    const ctx={isCanonicalRevenue,sanitizeCrmRecord,crmIndex:index,state:{board:{index:{canonical,ordinary}}},
+      crmRecords:{get:id=>({put:(v,ack)=>{writes.push([id,v]);ack?.({});}})},
+      cacheCrmRecord:r=>cached.push(r),removeCachedCrmRecord:id=>removed.push(id),scheduleRender:()=>renders.push(true),console};
+    const helper=source.includes('function isCanonicalCrmWrite(')?fn('function isCanonicalCrmWrite(','function syncCrmRecordToGun('):'';
+    const api=runInNewContext([helper,
+      fn('function syncCrmRecordToGun(','function syncConversationCaptureToGun('),
+      fn('function putCrmRecord(','function putConversationCapture('),
+      fn('function deleteCrmRecord(','function putLeadDrafts('),
+      '({putCrmRecord,deleteCrmRecord,syncCrmRecordToGun})'].join('\n'),ctx);
+    await assert.rejects(async()=>api.putCrmRecord({id:'canonical',status:'Won'}),/canonical revenue/i);
+    await assert.rejects(async()=>api.putCrmRecord({id:'new-canonical',canonicalState:'qualified'}),/canonical revenue/i);
+    await assert.rejects(async()=>api.deleteCrmRecord('canonical'),/canonical revenue/i);
+    api.syncCrmRecordToGun(canonical);
+    api.syncCrmRecordToGun({id:'canonical',status:'Lead'});
+    assert.equal(writes.length,0);
+    assert.equal(cached.length,0);
+    assert.equal(removed.length,0);
+    assert.equal(renders.length,0);
+    assert.equal(index.canonical.status,'Closed');
+    await api.putCrmRecord({...ordinary,status:'Warm - Discovery'});
+    assert.equal(writes.length,1);
+    await api.deleteCrmRecord('ordinary');
+    assert.equal(writes.length,2);
+    assert.equal(writes[1][1],null);
+    assert.deepEqual(removed,['ordinary']);
+  });
+});

@@ -15,6 +15,7 @@ import {
   parseCrmList,
   sanitizeCrmRecord,
   canUseCrmSalesShortcuts,
+  isCanonicalRevenue,
   buildCrmRelationshipBoard,
 } from './crm-editing.js';
 import {
@@ -459,14 +460,21 @@ function hydrateLocalCrmCache() {
   });
 }
 
+// The main workspace must not replay or overwrite the ledger's projection.
+function isCanonicalCrmWrite(record = {}) {
+  return [record, crmIndex[record.id], state.board.index[record.id]]
+    .some(candidate => candidate && isCanonicalRevenue(candidate));
+}
+
 function syncCrmRecordToGun(record) {
+  if (isCanonicalCrmWrite(record)) return;
   try {
     crmRecords.get(record.id).put(record, ack => {
       if (ack && ack.err) {
         console.warn('CRM record saved locally; Gun sync will retry after refresh or the next edit.', ack.err);
         return;
       }
-      cacheCrmRecord(record);
+      if (!isCanonicalCrmWrite(record)) cacheCrmRecord(record);
     });
   } catch (err) {
     console.warn('CRM record saved locally; Gun sync is unavailable right now.', err);
@@ -2159,6 +2167,9 @@ function renderSalesMoves() {
 }
 
 function putCrmRecord(record) {
+  if (isCanonicalCrmWrite(record)) {
+    return Promise.reject(new Error('Use canonical revenue workflow or manual reconciliation.'));
+  }
   const sanitized = { ...sanitizeCrmRecord(record), id: record.id };
   crmIndex[sanitized.id] = { ...(crmIndex[sanitized.id] || {}), ...sanitized };
   cacheCrmRecord(sanitized);
@@ -2197,6 +2208,9 @@ function putContactRecord(id, payload, space = getPreferredContactsSpace()) {
 }
 
 function deleteCrmRecord(id) {
+  if (isCanonicalCrmWrite({ id })) {
+    return Promise.reject(new Error('Use canonical revenue workflow or manual reconciliation.'));
+  }
   delete crmIndex[id];
   removeCachedCrmRecord(id);
   scheduleRender();
@@ -3522,8 +3536,12 @@ async function handleAction(action, recordId) {
     if (!window.confirm(`Delete this ${record.recordType === 'group' ? 'group' : record.recordType === 'problem' ? 'problem' : 'lead'}?`)) {
       return;
     }
-    closeDetail();
-    await deleteCrmRecord(record.id);
+    try {
+      await deleteCrmRecord(record.id);
+      closeDetail();
+    } catch (err) {
+      window.alert(err.message || 'Unable to delete this CRM record.');
+    }
     return;
   }
   if (action === 'new-member') {
