@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Names · 3DVR</title>
+  <meta name="theme-color" content="#08111b">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gun/sea.js"></script>
+  <script src="/gun-init.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <a class="brand" href="/">3DVR</a>
+      <div class="header-actions">
+        <a class="operator-link" href="/operator/">Operator</a>
+      </div>
+    </header>
+
+    <section class="today-card" aria-labelledby="names-title">
+      <p class="eyebrow">NAMES</p>
+      <h1 id="names-title">Your name, on the web</h1>
+      <p class="today-detail">Claim a name like <strong>you.3dvr.tech</strong> and make it your corner of the web. Point it at your portal space, or send it anywhere you like. One name, one owner: it stays yours for as long as you want it, and you can let it go whenever.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="check-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">FIND A NAME</p><h2 id="check-title">Check a name</h2></div>
+      </div>
+      <form id="check-form">
+        <label class="field-label" for="name-input">Name</label>
+        <div class="name-row">
+          <input id="name-input" name="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="yourname" maxlength="40">
+          <span class="suffix">.3dvr.tech</span>
+          <button class="primary-button" type="submit">Check</button>
+        </div>
+        <p class="hint">Lowercase letters, numbers, and hyphens, up to 30 characters. No hyphens at the start or end.</p>
+      </form>
+      <p id="check-result" class="result" role="status"></p>
+
+      <div id="claim-box" hidden>
+        <fieldset class="target-choice">
+          <legend>Where should <strong id="claim-name-label">this name</strong> take people?</legend>
+          <label class="choice">
+            <input type="radio" name="target-type" value="space" checked>
+            <span><strong>My portal space</strong><small>A simple page that says this name is yours, ready to grow into your space.</small></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="target-type" value="redirect">
+            <span><strong>Redirect to a URL</strong><small>Send visitors straight to a site you already have, anywhere on the web.</small></span>
+          </label>
+          <div id="redirect-row" class="redirect-row" hidden>
+            <label class="field-label" for="redirect-input">Send them to</label>
+            <input id="redirect-input" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/you">
+          </div>
+        </fieldset>
+        <button id="claim-button" class="primary-button" type="button">Claim this name</button>
+        <p id="claim-result" class="result" role="status"></p>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="mine-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">YOUR NAMES</p><h2 id="mine-title">Names you hold</h2></div>
+      </div>
+      <div id="mine-list" class="stack"></div>
+      <p id="mine-empty" class="hint">Loading your names…</p>
+    </section>
+
+    <section class="panel principles">
+      <p class="eyebrow">OUR RULE</p>
+      <p>First come, first served, and every name has a clear owner. Your name can point anywhere, including away from us, because it is yours.</p>
+    </section>
+
+    <footer>
+      <div>
+        <span>Names are the front door. The portal is home.</span>
+        <small>A name is tied to your portal account key. Sign in with your username and password so the name can be signed to you.</small>
+      </div>
+      <a href="/operator/?prompt=Help%20me%20choose%20and%20claim%20a%203DVR%20name">Ask Operator</a>
+    </footer>
+  </main>
+</body>
+</html>

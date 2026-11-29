@@ -5,7 +5,8 @@ const PUBLIC_SHARED_MODULES = new Set([
   '/src/operator-runtime/task-queue-adapter.js',
   '/src/operator-runtime/runtime-sidecar.js',
   '/src/kernel/positiveSum.js',
-  '/src/analytics/freePage.js'
+  '/src/analytics/freePage.js',
+  '/src/names/validation.js'
 ]);
 
 const PRIVATE_PREFIXES = [
