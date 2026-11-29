@@ -10,6 +10,12 @@ const launchHtml = await readFile(new URL('../new-business-launch/index.html', i
 const templateHtml = await readFile(new URL('../free-sites/_template.html', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../free-page/styles.css', import.meta.url), 'utf8');
 const previewStyles = await readFile(new URL('../free-page/preview/styles.css', import.meta.url), 'utf8');
+const demoStyles = await readFile(new URL('../free-page/demo/demo.css', import.meta.url), 'utf8');
+const demoPages = {
+  'food-truck': await readFile(new URL('../free-page/demo/food-truck.html', import.meta.url), 'utf8'),
+  barber: await readFile(new URL('../free-page/demo/barber.html', import.meta.url), 'utf8'),
+  cleaning: await readFile(new URL('../free-page/demo/cleaning.html', import.meta.url), 'utf8')
+};
 
 test('free page offer promises a real free live website', () => {
   assert.match(html, /Get a simple website live for free/);
@@ -98,6 +104,47 @@ test('free page brief submits directly into the live-site build queue with email
   assert.match(script, /Lead captured for automated build and email delivery/);
   assert.match(html, /Submit once\. We’ll return with the live site/);
   assert.match(html, /name="website"[^>]*hidden/);
+});
+
+test('free page offers one-click sample sites before the brief form', () => {
+  assert.match(html, /id="demo"/);
+  assert.match(html, /See one first/);
+  assert.match(html, /Sample · Food truck/);
+  assert.match(html, /Sample · Barber shop/);
+  assert.match(html, /Sample · Home cleaning/);
+  assert.match(html, /href="\.\/demo\/food-truck\.html"/);
+  assert.match(html, /href="\.\/demo\/barber\.html"/);
+  assert.match(html, /href="\.\/demo\/cleaning\.html"/);
+  assert.ok(
+    html.indexOf('id="demo"') < html.indexOf('id="brief"'),
+    'demo section must come before the brief form in reading order'
+  );
+  assert.match(styles, /\.demo-open/);
+});
+
+test('sample demo sites are complete, noindex, clearly samples, and hand back to a prefilled brief', () => {
+  const expectations = {
+    'food-truck': { name: /Sol Taco Truck/, offer: /I run a food truck/ },
+    barber: { name: /North Park Barber Co\./, offer: /I run a barber shop/ },
+    cleaning: { name: /BrightNest Home Cleaning/, offer: /I run a home cleaning service/ }
+  };
+  for (const [slug, demoHtml] of Object.entries(demoPages)) {
+    const expected = expectations[slug];
+    assert.match(demoHtml, /noindex,nofollow/, `${slug} must be noindex`);
+    assert.match(demoHtml, /Sample website/, `${slug} must be marked as a sample`);
+    assert.match(demoHtml, /invented for demonstration/, `${slug} must say its details are invented`);
+    assert.match(demoHtml, expected.name, `${slug} must show its sample business name`);
+    assert.match(demoHtml, /Hours/, `${slug} must show hours`);
+    assert.match(demoHtml, /href="tel:\+1/, `${slug} must have a working call action`);
+    assert.match(demoHtml, /Get yours free/, `${slug} must offer the free-site call to action`);
+    const cta = demoHtml.match(/href="\.\.\/\?offer=([^"#]+)#brief"/);
+    assert.ok(cta, `${slug} must link back to the brief with an offer prefill`);
+    assert.match(decodeURIComponent(cta[1]), expected.offer, `${slug} prefill must describe its business type`);
+  }
+  assert.match(demoStyles, /\.sample-bar/);
+  assert.match(demoStyles, /overflow-x:\s*clip/);
+  assert.match(script, /prefillOfferFromLink/);
+  assert.match(script, /URLSearchParams\(window\.location\.search\)\.get\('offer'\)/);
 });
 
 test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
