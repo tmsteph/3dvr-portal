@@ -4,6 +4,7 @@ import {
 } from '../src/analytics/freePage.js';
 
 const form = document.querySelector('#freePageBrief');
+const confirmationPanel = document.querySelector('#freePageConfirmation');
 const mailtoLink = document.querySelector('#mailtoLink');
 const handoffCopy = document.querySelector('#handoffCopy');
 const shareButton = document.querySelector('#shareFreePage');
@@ -169,6 +170,14 @@ async function submitDirectRequest(formData) {
   return payload;
 }
 
+function showConfirmation() {
+  if (form) form.hidden = true;
+  if (confirmationPanel) {
+    confirmationPanel.hidden = false;
+    confirmationPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
 function trackLeadIntent() {
   if (typeof window.gtag === 'function') {
     window.gtag('event', 'generate_lead', {
@@ -230,6 +239,7 @@ if (form && mailtoLink && handoffCopy) {
       handoffCopy.textContent = 'Request received. Check your email for confirmation now. We’ll email you again when the live site is ready.';
       if (submitButton) submitButton.textContent = 'Request received';
       form.reset();
+      showConfirmation();
     } catch (error) {
       handoffCopy.textContent = error.status === 400 || error.status === 429
         ? error.message
