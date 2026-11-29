@@ -84,7 +84,10 @@ export function createNameRegistry(options = {}) {
       const verdict = validateName(name);
       if (!verdict.ok) return { ok: false, status: verdict.status, reason: verdict.reason, record: null };
       if (!ownerPub) return { ok: false, status: 'invalid', reason: 'A claim needs an owner.', record: null };
-      if (targetType !== 'space' && targetType !== 'redirect') {
+      // 'sample' is reserved for server-created one-click sample sites
+      // (src/samples/handler.js); the member-facing names handler still
+      // only accepts 'space' and 'redirect' from signed claims.
+      if (targetType !== 'space' && targetType !== 'redirect' && targetType !== 'sample') {
         return { ok: false, status: 'invalid', reason: 'Choose where the name should point.', record: null };
       }
       const data = await load();

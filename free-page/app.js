@@ -232,6 +232,104 @@ function prefillOfferFromLink() {
 
 prefillOfferFromLink();
 
+const sampleButton = document.querySelector('#buildSampleSite');
+const sampleStatus = document.querySelector('#sampleStatus');
+
+function setSampleStatus(message) {
+  if (sampleStatus) sampleStatus.textContent = message;
+}
+
+// A signed-in visitor's public key and alias, read from the Gun session
+// this browser already holds. Cosmetic only: the sample wears their name,
+// and claiming anything real still goes through the signed names flow.
+// Resolves {} for anonymous visitors, and never blocks for long.
+function gunIdentityHint() {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value || {});
+    };
+    let user = null;
+    try {
+      user = crmGun?.user?.();
+    } catch (_error) {
+      user = null;
+    }
+    if (!user) {
+      finish({});
+      return;
+    }
+    const readIdentity = () => {
+      const is = user.is;
+      return is?.pub ? { pub: String(is.pub), alias: String(is.alias || '') } : {};
+    };
+    const timer = window.setTimeout(() => finish(readIdentity()), 1500);
+    try {
+      user.recall({ sessionStorage: false }, () => {
+        window.clearTimeout(timer);
+        finish(readIdentity());
+      });
+    } catch (_error) {
+      window.clearTimeout(timer);
+      finish(readIdentity());
+    }
+  });
+}
+
+const identityHintPromise = gunIdentityHint();
+
+async function saveSampleTouchToCrm(sample) {
+  if (!touchLogRoot) return false;
+  const now = new Date().toISOString();
+  const touch = {
+    id: `touch-sample-site-${sample.name}-${Date.now()}`,
+    recordId: `lead-sample-site-${sample.name}`,
+    contactName: sample.businessName || sample.name,
+    contactEmail: '',
+    type: 'inbound',
+    channel: 'free-page',
+    source: 'one-click-sample',
+    summary: 'One-click sample site created from the free page.',
+    outcome: `Sample live at ${sample.url}`,
+    message: JSON.stringify({ name: sample.name, url: sample.url, trade: sample.trade }),
+    created: now,
+    updated: now
+  };
+  return putGun(touchLogRoot.get(touch.id), touch);
+}
+
+sampleButton?.addEventListener('click', async () => {
+  const originalLabel = sampleButton.textContent;
+  sampleButton.disabled = true;
+  sampleButton.textContent = 'Building your site…';
+  setSampleStatus('Building your sample site…');
+  try {
+    const identity = await identityHintPromise;
+    const response = await fetch('/api/samples/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(identity)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload?.url) {
+      throw Object.assign(new Error(payload?.error || `Sample builder returned ${response.status}`), { status: response.status });
+    }
+    await Promise.race([
+      Promise.allSettled([saveSampleTouchToCrm(payload), trackFirstPartyEvent('sample_site_created')]),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+    window.location.assign(payload.url);
+  } catch (error) {
+    setSampleStatus(error.status === 429
+      ? 'So many samples are being built right now. Give it a minute and tap again.'
+      : 'The sample builder hit a snag. Try again in a moment, or use the one-minute brief below.');
+    sampleButton.disabled = false;
+    sampleButton.textContent = originalLabel;
+  }
+});
+
 if (form && mailtoLink && handoffCopy) {
   form.addEventListener('submit', async event => {
     event.preventDefault();

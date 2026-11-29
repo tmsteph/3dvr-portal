@@ -231,6 +231,14 @@ footer p {
   margin-top: 2rem;
 }
 
+.sample-status {
+  max-width: 660px;
+  margin: 0.9rem 0 0;
+  color: var(--muted, #4c5a50);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
