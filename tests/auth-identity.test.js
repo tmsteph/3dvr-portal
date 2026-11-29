@@ -318,4 +318,187 @@ describe('auth identity helper', () => {
     assert.equal(localStorage.getItem('alias'), 'pilot@3dvr');
     assert.equal(localStorage.getItem('password'), 'secret');
   });
+
+  function loadAuthIdentityForReload() {
+    const localStorage = createStorage();
+    const sessionStorage = createStorage();
+    const cacheApi = createCacheApi(['3dvr-html-v17']);
+    let reloadCount = 0;
+    // Pre-mark the recovery version so the load-time recovery stays quiet;
+    // each test then re-arms it explicitly.
+    localStorage.setItem('3dvr-auth-cache-recovery-version', '2026-06-30-auth-cache-v2');
+    const { api } = loadAuthIdentity({
+      localStorage,
+      sessionStorage,
+      caches: cacheApi,
+      navigator: {
+        serviceWorker: {
+          async getRegistrations() {
+            return [];
+          },
+        },
+      },
+      locationObj: {
+        hostname: 'portal.3dvr.tech',
+        origin: 'https://portal.3dvr.tech',
+        pathname: '/profile.html',
+        reload() {
+          reloadCount += 1;
+        },
+      },
+    });
+    return { api, localStorage, sessionStorage, cacheApi, reloads: () => reloadCount };
+  }
+
+  it('defers the cache-recovery reload while an auth flow is active', async () => {
+    const { api, localStorage, sessionStorage, cacheApi, reloads } = loadAuthIdentityForReload();
+
+    localStorage.removeItem('3dvr-auth-cache-recovery-version');
+    api.setAuthFlowActive(true);
+    const changed = await api.refreshPortalAuthCache({ storage: localStorage, reload: true });
+
+    // Caches are still refreshed and the recovery is marked done; only the
+    // page reload is deferred, and the once-per-session reload token is
+    // not burned, so a later visit can still pick up the fresh shell.
+    assert.equal(changed, true);
+    assert.deepEqual(cacheApi.deleted, ['3dvr-html-v17']);
+    assert.equal(localStorage.getItem('3dvr-auth-cache-recovery-version'), '2026-06-30-auth-cache-v2');
+    assert.equal(sessionStorage.getItem('3dvr-auth-cache-recovery-reload:2026-06-30-auth-cache-v2'), null);
+    assert.equal(reloads(), 0);
+  });
+
+  it('reloads for cache recovery once the auth flow is no longer active', async () => {
+    const { api, localStorage, reloads } = loadAuthIdentityForReload();
+
+    localStorage.removeItem('3dvr-auth-cache-recovery-version');
+    api.setAuthFlowActive(true);
+    api.setAuthFlowActive(false);
+    const changed = await api.refreshPortalAuthCache({ storage: localStorage, reload: true });
+
+    assert.equal(changed, true);
+    assert.equal(reloads(), 1);
+  });
+
+  it('suppresses the load-time recovery reload when interaction comes first', async () => {
+    const localStorage = createStorage();
+    const sessionStorage = createStorage();
+    const listeners = new Map();
+    let reloadCount = 0;
+    const sandbox = {
+      window: {
+        document: createCookieDocument(),
+        location: {
+          hostname: 'portal.3dvr.tech',
+          origin: 'https://portal.3dvr.tech',
+          pathname: '/index.html',
+          reload() {
+            reloadCount += 1;
+          },
+        },
+        localStorage,
+        sessionStorage,
+        caches: createCacheApi([]),
+        navigator: {
+          serviceWorker: {
+            async getRegistrations() {
+              return [];
+            },
+          },
+        },
+        addEventListener(type, handler) {
+          listeners.set(type, handler);
+        },
+      },
+    };
+    // First visit: no recovery version stored, so the load-time recovery
+    // runs. Its reload decision resolves asynchronously; a keystroke that
+    // lands before then (the user is already typing credentials) must
+    // suppress the reload.
+    vm.runInNewContext(authIdentitySource, sandbox, { filename: 'auth-identity.js' });
+    const keydown = listeners.get('keydown');
+    assert.equal(typeof keydown, 'function');
+    keydown({ type: 'keydown' });
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloadCount, 0);
+    assert.equal(localStorage.getItem('3dvr-auth-cache-recovery-version'), '2026-06-30-auth-cache-v2');
+  });
+
+  it('still reloads an untouched auth-critical page once on load when caches are stale', async () => {
+    const localStorage = createStorage();
+    const sessionStorage = createStorage();
+    let reloadCount = 0;
+    const sandbox = {
+      window: {
+        document: createCookieDocument(),
+        location: {
+          hostname: 'portal.3dvr.tech',
+          origin: 'https://portal.3dvr.tech',
+          pathname: '/index.html',
+          reload() {
+            reloadCount += 1;
+          },
+        },
+        localStorage,
+        sessionStorage,
+        caches: createCacheApi([]),
+        navigator: {
+          serviceWorker: {
+            async getRegistrations() {
+              return [];
+            },
+          },
+        },
+        addEventListener() {},
+      },
+    };
+    vm.runInNewContext(authIdentitySource, sandbox, { filename: 'auth-identity.js' });
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloadCount, 1);
+  });
+
+  it('never auto-reloads the sign-in page on load, even when untouched', async () => {
+    const localStorage = createStorage();
+    const sessionStorage = createStorage();
+    const cacheApi = createCacheApi(['3dvr-html-v17']);
+    let reloadCount = 0;
+    const sandbox = {
+      window: {
+        document: createCookieDocument(),
+        location: {
+          hostname: 'portal.3dvr.tech',
+          origin: 'https://portal.3dvr.tech',
+          pathname: '/sign-in.html',
+          reload() {
+            reloadCount += 1;
+          },
+        },
+        localStorage,
+        sessionStorage,
+        caches: cacheApi,
+        navigator: {
+          serviceWorker: {
+            async getRegistrations() {
+              return [];
+            },
+          },
+        },
+        addEventListener() {},
+      },
+    };
+    // First visit to the sign-in page with stale caches: the recovery must
+    // still clear caches and mark itself done, but the reload it performs
+    // on other auth-critical pages would destroy in-flight sign-in
+    // attempts here, so it is skipped entirely on this page.
+    vm.runInNewContext(authIdentitySource, sandbox, { filename: 'auth-identity.js' });
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloadCount, 0);
+    assert.deepEqual(cacheApi.deleted, ['3dvr-html-v17']);
+    assert.equal(localStorage.getItem('3dvr-auth-cache-recovery-version'), '2026-06-30-auth-cache-v2');
+  });
 });
