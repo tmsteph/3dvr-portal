@@ -174,3 +174,37 @@ test('account sync retries session restore instead of staying off for the page s
   assert.equal(await sync.save({ activeId: 'remote', conversations: [conversation('remote', '2026-08-01T02:00:00Z', 'Remote chat')] }), true);
   assert.equal(records.get('operator-v01/device-history/late-device').schemaVersion, 2);
 });
+
+test('account sync restores the Gun session from the credential an OAuth sign-in preserved', async () => {
+  const records = new Map();
+  const chain = path => ({
+    get(key){ return chain(`${path}/${key}`); },
+    once(callback){ callback(records.get(path) || null); },
+    put(value, callback){ records.set(path, structuredClone(value)); callback({ ok: 1 }); },
+    map(){ return { on(callback){ for (const [key, value] of records) if (key.startsWith(`${path}/`)) callback(value, key); }, off(){} }; }
+  });
+  const user = { is: null, _: {}, recall(){}, get(key){ return chain(key); },
+    auth(alias, password, callback){
+      if (alias === 'owner@3dvr' && password === 'gun-secret') {
+        user.is = { pub: 'account-pub' };
+        user._ = { sea: { priv: 'secret' } };
+        callback({ ok: 1 });
+      } else callback({ err: 'wrong alias or password' });
+    } };
+  const storageValues = { signedIn: 'true', alias: 'owner@example.com', gunAlias: 'owner@3dvr', gunPassword: 'gun-secret' };
+  const windowObj = {
+    Gun(){ return { user(){ return user; } }; },
+    SEA: { async encrypt(value){ return `encrypted:${value}`; }, async decrypt(value){ return value.replace('encrypted:', ''); } },
+    AuthIdentity: { syncStorageFromSharedIdentity(){} },
+    localStorage: { getItem(key){ return storageValues[key] ?? null; } },
+    sessionStorage: { getItem(){ return 'stash-device'; } },
+    __GUN_PEERS__: [],
+    setTimeout(callback, ms){ return setTimeout(callback, Math.min(ms, 10)); },
+    clearTimeout
+  };
+  records.set('operator-v01/conversations', { ciphertext: 'encrypted:' + JSON.stringify({ activeId: 'remote', conversations: [conversation('remote', '2026-08-01T02:00:00Z', 'Remote chat')] }) });
+  const sync = createOperatorSync({ windowObj });
+  assert.equal(await sync.ready, true);
+  const loaded = await sync.load({ conversations: [] });
+  assert.deepEqual(loaded.conversations.map(item => item.id), ['remote']);
+});
