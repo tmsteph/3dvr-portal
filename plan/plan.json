@@ -1,259 +1,272 @@
 {
-  "version": 4,
-  "updatedAt": "2026-09-24T08:40:00-07:00",
-  "updatedLabel": "Sep 24, 2026",
+  "version": 5,
+  "updatedAt": "2026-11-29T06:45:00-08:00",
+  "updatedLabel": "Nov 29, 2026",
   "horizon": "Rolling 90 days",
-  "theme": "Protect income. Care for home. Build our way forward.",
-  "northStar": "Keep the next few days obvious, the next couple of weeks easy to scan, and the longer direction available without making it dominate daily life.",
+  "theme": "Steady work. Care for home. Build our way forward.",
+  "northStar": "Keep today obvious, the next few days easy to see, and the long direction close without letting it crowd daily life.",
   "workNorthStar": "Protect dependable income while replacing lower-leverage hours with better work and repeatable 3DVR revenue, without letting the business consume home and family life.",
   "operatingRule": "Today first. Then the next few days. Protect recovery and home time before filling open space with more work.",
   "workOperatingRule": "Protect booked income, use open blocks for the highest-leverage work, and keep home/family commitments visible as real commitments.",
   "markers": [
     {
-      "label": "Dense work run",
-      "when": "Through Oct 1",
+      "label": "Mom's visit",
+      "when": "Dec 17–22 · time off protected",
+      "tone": "home",
+      "endDate": "2026-12-23"
+    },
+    {
+      "label": "Quiet work stretch",
+      "when": "December",
       "tone": "work",
-      "endDate": "2026-10-01"
-    },
-    {
-      "label": "Personal appointment",
-      "when": "Sep 25 after work",
-      "tone": "personal",
-      "endDate": "2026-09-25"
-    },
-    {
-      "label": "Family event after work",
-      "when": "Sep 26",
-      "tone": "home",
-      "endDate": "2026-09-26"
-    },
-    {
-      "label": "Recovery window",
-      "when": "Oct 2–4",
-      "tone": "home",
-      "endDate": "2026-10-04"
+      "endDate": "2026-12-31"
     }
   ],
   "today": {
-    "date": "2026-09-24",
-    "dayLabel": "Thursday · Sep 24",
+    "date": "2026-11-29",
+    "dayLabel": "Sunday · Nov 29",
     "title": "Work day",
-    "when": "7:30 AM–4:15 PM",
+    "when": "6:00 AM–2:30 PM · Manchester Grand Hyatt",
     "category": "work",
     "categoryLabel": "Work",
-    "sharedDetail": "Full work day in the middle of a dense stretch. Keep tonight mostly clear and recover for Friday.",
-    "detail": "Protect booked income and keep outside work asynchronous after the shift."
+    "sharedDetail": "Supervisor shift at the Hyatt. Solid, dependable work, done by mid-afternoon. The evening is yours.",
+    "detail": "Protect booked income and keep the evening light."
   },
   "nextDays": [
     {
-      "date": "2026-09-25",
-      "title": "Work day + personal appointment",
-      "when": "Fri · 7:30 AM–1:45 PM · appointment at 3 PM",
+      "date": "2026-11-30",
+      "title": "Open day",
+      "when": "Mon · no confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open",
+      "sharedDetail": "A clear day after the shift. Room to breathe.",
+      "detail": "A clear day after the shift. Room to breathe."
+    },
+    {
+      "date": "2026-12-01",
+      "title": "Personal appointment",
+      "when": "Tue · 3:00 PM",
       "category": "personal",
       "categoryLabel": "Personal",
-      "sharedDetail": "Work ends before the personal appointment. Keep the transition buffer protected.",
-      "detail": "Leave enough travel/reset time between commitments."
+      "sharedDetail": "One appointment in the afternoon. The rest of the day stays open.",
+      "detail": "One appointment in the afternoon. The rest of the day stays open."
     },
     {
-      "date": "2026-09-26",
-      "title": "Work day + family event",
-      "when": "Sat · 6 AM–5 PM · family event afterward",
-      "category": "work",
-      "categoryLabel": "Work",
-      "sharedDetail": "Long work day followed by a family commitment. Expect very little spare energy.",
-      "detail": "Protect the family event and avoid adding business work afterward."
-    },
-    {
-      "date": "2026-09-27",
-      "title": "Work day",
-      "when": "Sun · 9 AM–5 PM",
-      "category": "work",
-      "categoryLabel": "Work",
-      "sharedDetail": "Another booked day. Keep the evening light before Monday's long shift.",
-      "detail": "Stay in earn-and-recover mode."
+      "date": "2026-12-02",
+      "title": "Open day",
+      "when": "Wed · no confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open",
+      "sharedDetail": "Open space. Good for home, rest, or one small project step.",
+      "detail": "Open space. Good for home, rest, or one small project step."
     }
   ],
   "calendar": [
     {
-      "date": "2026-09-24",
-      "dayShort": "Thu",
-      "dateShort": "Sep 24",
+      "date": "2026-11-29",
+      "dayShort": "Sun",
+      "dateShort": "Nov 29",
       "title": "Work day",
-      "when": "7:30 AM–4:15 PM",
+      "when": "6:00 AM–2:30 PM · Manchester Grand Hyatt",
       "category": "work",
       "categoryLabel": "Work"
     },
     {
-      "date": "2026-09-25",
-      "dayShort": "Fri",
-      "dateShort": "Sep 25",
-      "title": "Work day + personal appointment",
-      "when": "7:30 AM–1:45 PM · appointment 3 PM",
+      "date": "2026-11-30",
+      "dayShort": "Mon",
+      "dateShort": "Nov 30",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
+    },
+    {
+      "date": "2026-12-01",
+      "dayShort": "Tue",
+      "dateShort": "Dec 1",
+      "title": "Personal appointment",
+      "when": "3:00 PM",
       "category": "personal",
       "categoryLabel": "Personal"
     },
     {
-      "date": "2026-09-26",
-      "dayShort": "Sat",
-      "dateShort": "Sep 26",
-      "title": "Work day + family event",
-      "when": "6 AM–5 PM · family event afterward",
-      "category": "work",
-      "categoryLabel": "Work"
-    },
-    {
-      "date": "2026-09-27",
-      "dayShort": "Sun",
-      "dateShort": "Sep 27",
-      "title": "Work day",
-      "when": "9 AM–5 PM",
-      "category": "work",
-      "categoryLabel": "Work"
-    },
-    {
-      "date": "2026-09-28",
-      "dayShort": "Mon",
-      "dateShort": "Sep 28",
-      "title": "Work day",
-      "when": "8 AM–6 PM",
-      "category": "work",
-      "categoryLabel": "Work"
-    },
-    {
-      "date": "2026-09-29",
-      "dayShort": "Tue",
-      "dateShort": "Sep 29",
-      "title": "Work day + personal appointment",
-      "when": "9 AM–5 PM · appointment 7 PM",
-      "category": "work",
-      "categoryLabel": "Work"
-    },
-    {
-      "date": "2026-09-30",
+      "date": "2026-12-02",
       "dayShort": "Wed",
-      "dateShort": "Sep 30",
-      "title": "Work day",
-      "when": "9 AM–5 PM",
-      "category": "work",
-      "categoryLabel": "Work"
+      "dateShort": "Dec 2",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-01",
+      "date": "2026-12-03",
       "dayShort": "Thu",
-      "dateShort": "Oct 1",
-      "title": "Work day",
-      "when": "10:30 AM–6:30 PM",
-      "category": "work",
-      "categoryLabel": "Work"
+      "dateShort": "Dec 3",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-02",
+      "date": "2026-12-04",
       "dayShort": "Fri",
-      "dateShort": "Oct 2",
-      "title": "Personal appointments / recovery",
-      "when": "Late morning + afternoon",
-      "category": "personal",
-      "categoryLabel": "Personal"
+      "dateShort": "Dec 4",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-03",
+      "date": "2026-12-05",
       "dayShort": "Sat",
-      "dateShort": "Oct 3",
-      "title": "Open / recovery day",
+      "dateShort": "Dec 5",
+      "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-04",
+      "date": "2026-12-06",
       "dayShort": "Sun",
-      "dateShort": "Oct 4",
-      "title": "Open / family day",
+      "dateShort": "Dec 6",
+      "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-05",
+      "date": "2026-12-07",
       "dayShort": "Mon",
-      "dateShort": "Oct 5",
+      "dateShort": "Dec 7",
       "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-06",
+      "date": "2026-12-08",
       "dayShort": "Tue",
-      "dateShort": "Oct 6",
+      "dateShort": "Dec 8",
       "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-07",
+      "date": "2026-12-09",
       "dayShort": "Wed",
-      "dateShort": "Oct 7",
+      "dateShort": "Dec 9",
       "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
     },
     {
-      "date": "2026-10-08",
+      "date": "2026-12-10",
       "dayShort": "Thu",
-      "dateShort": "Oct 8",
+      "dateShort": "Dec 10",
       "title": "Open day",
       "when": "No confirmed booking",
       "category": "open",
       "categoryLabel": "Open"
+    },
+    {
+      "date": "2026-12-11",
+      "dayShort": "Fri",
+      "dateShort": "Dec 11",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
+    },
+    {
+      "date": "2026-12-12",
+      "dayShort": "Sat",
+      "dateShort": "Dec 12",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
+    },
+    {
+      "date": "2026-12-13",
+      "dayShort": "Sun",
+      "dateShort": "Dec 13",
+      "title": "Open day",
+      "when": "No confirmed booking",
+      "category": "open",
+      "categoryLabel": "Open"
+    },
+    {
+      "date": "2026-12-16",
+      "dayShort": "Wed",
+      "dateShort": "Dec 16",
+      "title": "Time off starts",
+      "when": "Family time through Dec 23",
+      "category": "home",
+      "categoryLabel": "Home"
+    },
+    {
+      "date": "2026-12-17",
+      "dayShort": "Thu",
+      "dateShort": "Dec 17",
+      "title": "Mom's visit",
+      "when": "Visiting through Dec 22",
+      "category": "home",
+      "categoryLabel": "Home"
     }
   ],
   "next30": [
     {
-      "title": "Protect energy through the dense work run",
-      "label": "Sep 24–Oct 1",
-      "category": "life",
-      "categoryLabel": "Life",
-      "sharedDetail": "The calendar stays heavily booked through Oct 1. Keep evenings light, protect sleep and family time, and avoid turning every gap into more work.",
-      "detail": "Let automation and asynchronous systems carry routine business activity while booked work protects income.",
-      "endDate": "2026-10-01"
+      "title": "Mom's visit, fully off",
+      "label": "Dec 16–23",
+      "category": "home",
+      "categoryLabel": "Home",
+      "sharedDetail": "Eight days protected for family, already approved and covered. Nothing to arrange, just enjoy it.",
+      "detail": "Eight days protected for family, already approved and covered. Nothing to arrange, just enjoy it.",
+      "endDate": "2026-12-23"
     },
     {
-      "title": "Protect the first open stretch",
-      "label": "Oct 2–4",
-      "category": "life",
-      "categoryLabel": "Life",
-      "sharedDetail": "After the dense work run, keep the first open stretch intentionally lighter and available for personal commitments, home, family, and recovery.",
-      "detail": "Only add bounded high-leverage work after recovery needs are covered.",
-      "endDate": "2026-10-04"
+      "title": "A calmer December at work",
+      "label": "December",
+      "category": "work",
+      "categoryLabel": "Work",
+      "sharedDetail": "Shows slow down toward year end. Take the steady shifts, keep evenings light, and let the quieter weeks refill the tank.",
+      "detail": "Take the steady shifts, keep evenings light, and use open blocks only for high-leverage work."
     },
     {
-      "title": "Make income less fragile",
-      "label": "By mid-Oct",
+      "title": "One more steady income stream",
+      "label": "Building now",
       "category": "money",
       "categoryLabel": "Money",
-      "sharedDetail": "Keep dependable work while building at least one more repeatable source of income.",
+      "sharedDetail": "Dependable work stays the base. Each new repeat client makes next month start a little less from zero.",
       "detail": "Pursue another paying client or recurring opportunity and higher-value freelance work."
     }
   ],
   "next90": [
     {
-      "title": "More control over the schedule",
-      "label": "October",
+      "title": "More say over the schedule",
+      "label": "Winter",
       "category": "life",
       "categoryLabel": "Life",
-      "sharedDetail": "Create fewer chaotic weeks and more choice over which work Thomas says yes to.",
+      "sharedDetail": "Fewer chaotic weeks, more choice about which work to say yes to. It is already moving that way.",
       "detail": "Replace weaker work selectively while keeping the financial floor intact."
     },
     {
-      "title": "More predictable independent income",
-      "label": "November–December",
+      "title": "Income that repeats",
+      "label": "November–January",
       "category": "money",
       "categoryLabel": "Money",
-      "sharedDetail": "Shift some income toward recurring work so every month does not start from zero.",
+      "sharedDetail": "More of the month covered by work that comes back on its own, so less rides on any single week.",
       "detail": "Scale the service/channel that actually produces legitimate revenue with low support burden."
+    },
+    {
+      "title": "The farm fund grows",
+      "label": "Ongoing",
+      "category": "home",
+      "categoryLabel": "Home",
+      "sharedDetail": "Every paycheck moves a little toward land, trees, and the food forest. Slow is fine. It compounds.",
+      "detail": "Keep the per-paycheck sweep habit pointed at the first cushion, then the land fund."
     }
   ],
   "milestones": [
