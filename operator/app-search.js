@@ -53,6 +53,16 @@ const titleFromPath = href => {
   if (!path) return '3DVR Portal';
   return path.split('/').pop().replace(/\.html?$/i, '').split(/[-_]+/).filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 };
+const SEARCH_VERBS = new Set(['open', 'launch', 'start', 'find', 'show', 'go']);
+// The composer is for talking to the Operator first. Treat typing as an app
+// search only on explicit intent: a leading slash, or a launch verb such as
+// "open calendar". Plain messages never open the tools panel.
+function hasSearchIntent(rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (raw.startsWith('/')) return cleanQuery(raw).length >= 2;
+  const queryWords = words(raw);
+  return queryWords.length >= 2 && SEARCH_VERBS.has(queryWords[0]);
+}
 const safeInternalHref = href => {
   try {
     const url = new URL(href, location.origin);
@@ -163,7 +173,7 @@ function escapeHtml(value) {
 async function refresh() {
   const generation = ++searchGeneration;
   const query = input.value.trim();
-  if (!query || query.length < 2) return hideResults();
+  if (!query || query.length < 2 || !hasSearchIntent(query)) return hideResults();
   renderResults(searchIndex, query);
   if (!indexReady) {
     await searchIndexPromise;
