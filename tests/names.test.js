@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -345,4 +345,151 @@ test('names page, launcher entries, and shared module wiring are in place', asyn
   const server = await read('scripts/self-host-server.mjs');
   assert.match(server, /\/api\/names\/claim/);
   assert.match(server, /decideNameHostRoute/);
+});
+
+test('registry fails closed on a malformed registry file and never overwrites it', async () => {
+  const registry = await tempRegistry();
+  const garbage = '{ this is not json';
+  await writeFile(registry.path, garbage, 'utf8');
+
+  await assert.rejects(() => registry.get('alice'), /refusing to use it/);
+  await assert.rejects(() => registry.check('alice'), /refusing to use it/);
+  await assert.rejects(() => registry.listByOwner('pub-a'), /refusing to use it/);
+  await assert.rejects(
+    () => registry.claim({ name: 'alice', ownerPub: 'pub-a', targetType: 'space' }),
+    /refusing to use it/
+  );
+  await assert.rejects(
+    () => registry.release({ name: 'alice', ownerPub: 'pub-a' }),
+    /refusing to use it/
+  );
+  await assert.rejects(() => registry.updateDnsStatus('alice', 'active'), /refusing to use it/);
+
+  // The malformed file survives byte for byte: the failed claim did not
+  // "recover" by replacing everyone's ownership records with its own.
+  assert.equal(await readFile(registry.path, 'utf8'), garbage);
+});
+
+test('registry fails closed on a well-formed file with the wrong shape', async () => {
+  const registry = await tempRegistry();
+  await writeFile(registry.path, JSON.stringify({ version: 1, names: 'everyone' }), 'utf8');
+  await assert.rejects(
+    () => registry.claim({ name: 'alice', ownerPub: 'pub-a', targetType: 'space' }),
+    /expected \{ names/
+  );
+  await writeFile(registry.path, JSON.stringify(['alice']), 'utf8');
+  await assert.rejects(() => registry.get('alice'), /refusing to use it/);
+});
+
+test('a missing registry file still reads as empty and accepts claims', async () => {
+  const registry = await tempRegistry();
+  assert.equal((await registry.check('alice')).status, 'available');
+  const claimed = await registry.claim({ name: 'alice', ownerPub: 'pub-a', targetType: 'space' });
+  assert.equal(claimed.ok, true);
+  assert.equal((await registry.check('alice')).status, 'claimed');
+});
+
+test('handler serializes release DNS cleanup with a reclaim of the same name', async () => {
+  const registry = await tempRegistry();
+  const zone = new Set();
+  const order = [];
+  let openCleanupGate;
+  let signalCleanupStarted;
+  const cleanupGate = new Promise(resolve => { openCleanupGate = resolve; });
+  const cleanupStarted = new Promise(resolve => { signalCleanupStarted = resolve; });
+  const addDns = async ({ name }) => { order.push(`add:${name}`); zone.add(name); return 'active'; };
+  const removeDns = async ({ name }) => {
+    order.push(`remove-start:${name}`);
+    signalCleanupStarted();
+    await cleanupGate;
+    zone.delete(name);
+    order.push(`remove-done:${name}`);
+    return true;
+  };
+  const handler = makeHandler(registry, { addDns, removeDns });
+  const ownerA = await SEA.pair();
+  const ownerB = await SEA.pair();
+
+  const claimRes = mockRes();
+  await handler({
+    method: 'POST',
+    query: { route: 'claim' },
+    headers: {},
+    body: await signedBody(ownerA, NAMES_ACTIONS.claim, { name: 'racey', targetType: 'space', targetUrl: '' })
+  }, claimRes);
+  assert.equal(claimRes.statusCode, 201);
+  assert.equal(zone.has('racey'), true);
+
+  // Owner A releases; the release's DNS cleanup stalls in flight.
+  const releaseRes = mockRes();
+  const releasePromise = handler({
+    method: 'POST',
+    query: { route: 'release' },
+    headers: {},
+    body: await signedBody(ownerA, NAMES_ACTIONS.release, { name: 'racey' })
+  }, releaseRes);
+  await cleanupStarted;
+
+  // Owner B claims the same name while the stale cleanup is still pending.
+  const reclaimRes = mockRes();
+  const reclaimPromise = handler({
+    method: 'POST',
+    query: { route: 'claim' },
+    headers: {},
+    body: await signedBody(ownerB, NAMES_ACTIONS.claim, { name: 'racey', targetType: 'space', targetUrl: '' })
+  }, reclaimRes);
+
+  openCleanupGate();
+  await releasePromise;
+  await reclaimPromise;
+
+  assert.equal(releaseRes.statusCode, 200);
+  assert.equal(reclaimRes.statusCode, 201);
+  assert.equal(reclaimRes.payload.claim.ownerPub, ownerB.pub);
+  assert.equal(reclaimRes.payload.claim.dnsStatus, 'active');
+  // The stale cleanup ran to completion before the reclaim created its DNS,
+  // so the new owner's record survives.
+  assert.deepEqual(order, ['add:racey', 'remove-start:racey', 'remove-done:racey', 'add:racey']);
+  assert.equal(zone.has('racey'), true);
+  const record = await registry.get('racey');
+  assert.equal(record.ownerPub, ownerB.pub);
+  assert.equal(record.dnsStatus, 'active');
+});
+
+test('handler skips release DNS cleanup when the name was re-claimed out of band', async () => {
+  const base = await tempRegistry();
+  const ownerA = await SEA.pair();
+  await base.claim({ name: 'phoenix', ownerPub: ownerA.pub, targetType: 'space' });
+  // Simulate a claim that lands outside this handler's lifecycle lock (for
+  // example a server-side sample creation) in the gap between the registry
+  // release and the release's DNS cleanup.
+  const registry = {
+    ...base,
+    release: async args => {
+      const result = await base.release(args);
+      if (result.ok) {
+        await base.claim({ name: args.name, ownerPub: 'pub-b', targetType: 'space', dnsStatus: 'active' });
+      }
+      return result;
+    }
+  };
+  let removeCalls = 0;
+  const handler = makeHandler(registry, {
+    addDns: async () => 'active',
+    removeDns: async () => { removeCalls += 1; return true; }
+  });
+
+  const releaseRes = mockRes();
+  await handler({
+    method: 'POST',
+    query: { route: 'release' },
+    headers: {},
+    body: await signedBody(ownerA, NAMES_ACTIONS.release, { name: 'phoenix' })
+  }, releaseRes);
+
+  assert.equal(releaseRes.statusCode, 200);
+  assert.equal(removeCalls, 0);
+  const record = await base.get('phoenix');
+  assert.equal(record.ownerPub, 'pub-b');
+  assert.equal(record.dnsStatus, 'active');
 });

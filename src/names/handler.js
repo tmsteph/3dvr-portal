@@ -67,6 +67,26 @@ export function createNamesHandler(options = {}) {
   const addDns = options.addDns || addNameDnsRecord;
   const removeDns = options.removeDns || removeNameDnsRecord;
 
+  // The registry serializes its own mutations, but DNS changes are external
+  // calls that happen after the registry write. Without a per-name lock, a
+  // release could still be awaiting DNS cleanup while the same name is
+  // re-claimed and gets its A record created; the stale cleanup would then
+  // delete the new owner's record (DNS removal matches on name and target,
+  // which every claim shares). Serialize the whole claim/release DNS
+  // lifecycle per name so a name's lifecycle never overlaps itself.
+  const nameChains = new Map();
+  function withNameLifecycle(name, job) {
+    const key = normalizeName(name);
+    const previous = nameChains.get(key) || Promise.resolve();
+    const run = previous.then(job, job);
+    const tail = run.catch(() => {});
+    nameChains.set(key, tail);
+    tail.finally(() => {
+      if (nameChains.get(key) === tail) nameChains.delete(key);
+    });
+    return run;
+  }
+
   async function authenticate(req, proof, action) {
     const result = await verify(proof, {
       scope: NAMES_AUTH_SCOPE,
@@ -122,27 +142,29 @@ export function createNamesHandler(options = {}) {
       targetUrl = verdict.url;
     }
 
-    const claimed = await registry.claim({
-      name,
-      ownerPub: auth.identity.pub,
-      ownerAlias: auth.identity.alias || '',
-      targetType,
-      targetUrl,
-      dnsStatus: 'pending'
-    });
-    if (!claimed.ok) {
-      return res.status(claimed.status === 'claimed' ? 409 : 400)
-        .json({ ok: false, status: claimed.status, error: claimed.reason });
-    }
+    return withNameLifecycle(name, async () => {
+      const claimed = await registry.claim({
+        name,
+        ownerPub: auth.identity.pub,
+        ownerAlias: auth.identity.alias || '',
+        targetType,
+        targetUrl,
+        dnsStatus: 'pending'
+      });
+      if (!claimed.ok) {
+        return res.status(claimed.status === 'claimed' ? 409 : 400)
+          .json({ ok: false, status: claimed.status, error: claimed.reason });
+      }
 
-    // DNS is best-effort: a failure leaves dnsStatus 'pending' and never
-    // fails the claim itself.
-    const dnsStatus = await addDns({ name, config });
-    let record = claimed.record;
-    if (dnsStatus === 'active') {
-      record = (await registry.updateDnsStatus(name, 'active')) || { ...record, dnsStatus };
-    }
-    return res.status(201).json({ ok: true, claim: record });
+      // DNS is best-effort: a failure leaves dnsStatus 'pending' and never
+      // fails the claim itself.
+      const dnsStatus = await addDns({ name, config });
+      let record = claimed.record;
+      if (dnsStatus === 'active') {
+        record = (await registry.updateDnsStatus(name, 'active')) || { ...record, dnsStatus };
+      }
+      return res.status(201).json({ ok: true, claim: record });
+    });
   }
 
   async function handleRelease(req, res) {
@@ -154,13 +176,29 @@ export function createNamesHandler(options = {}) {
     if (!name || normalizeName(body.name) !== name) {
       return res.status(400).json({ ok: false, error: 'Release details did not match the signed proof.' });
     }
-    const released = await registry.release({ name, ownerPub: auth.identity.pub });
-    if (!released.ok) {
-      return res.status(released.status === 'forbidden' ? 403 : 404)
-        .json({ ok: false, status: released.status, error: released.reason });
-    }
-    await removeDns({ name, config });
-    return res.status(200).json({ ok: true, released: name, fqdn: fqdnForName(name) });
+    return withNameLifecycle(name, async () => {
+      const released = await registry.release({ name, ownerPub: auth.identity.pub });
+      if (!released.ok) {
+        return res.status(released.status === 'forbidden' ? 403 : 404)
+          .json({ ok: false, status: released.status, error: released.reason });
+      }
+      // Only remove DNS while the name is positively unclaimed. A record
+      // present now is a newer claim (this release just removed the old
+      // one), possibly made outside this handler's lock, and its A record
+      // must survive. If current ownership cannot be verified, fail closed
+      // and leave DNS alone; a leftover record is an ops cleanup item.
+      let current = null;
+      let currentKnown = true;
+      try {
+        current = await registry.get(name);
+      } catch {
+        currentKnown = false;
+      }
+      if (currentKnown && !current) {
+        await removeDns({ name, config });
+      }
+      return res.status(200).json({ ok: true, released: name, fqdn: fqdnForName(name) });
+    });
   }
 
   async function handleMine(req, res) {
