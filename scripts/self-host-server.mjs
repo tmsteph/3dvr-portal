@@ -20,6 +20,9 @@ import workboardGithubHandler from '../src/workboard/github-feed.js';
 import { createOAuthProviderHandler } from '../src/oauth/provider-api.js';
 import { createOrganismBridgeHandler } from '../src/organism/bridge.js';
 import { createPresenceAudioHandler } from '../src/presence-audio/handler.js';
+import { createNamesHandler } from '../src/names/handler.js';
+import { createNameRegistry } from '../src/names/registry.js';
+import { decideNameHostRoute, renderNameAvailablePage, renderNameSpacePage } from '../src/names/routing.js';
 
 import { createOperatorDispatchHandler } from '../src/operator-runtime/dispatch.js';
 const operatorDispatchHandler = createOperatorDispatchHandler();
@@ -54,6 +57,8 @@ const LEGACY_API_ORIGIN = String(process.env.LEGACY_API_ORIGIN || '').replace(/\
 const COMPANION_APK_PATH = resolve(process.env.COMPANION_APK_PATH || '/home/debian/.3dvr/downloads/3dvr-companion-0.4.100.apk');
 const STANDBY_MODE = /^(1|true|yes|on)$/i.test(String(process.env.PORTAL_STANDBY || '').trim());
 const oauthProviderHandler = createOAuthProviderHandler();
+const nameRegistry = createNameRegistry();
+const namesHandler = createNamesHandler({ registry: nameRegistry });
 const organismBridgeHandler = createOrganismBridgeHandler();
 const presenceAudioHandler = createPresenceAudioHandler();
 const SECRETS_BROKER_ALLOWED_ORIGINS = new Set(String(
@@ -395,6 +400,17 @@ function rewriteForHost(url, host) {
   return url.pathname;
 }
 
+async function resolveNameHostRoute(host) {
+  const hostname = String(host || '').split(':')[0].toLowerCase();
+  if (!hostname.endsWith('.3dvr.tech')) return null;
+  const label = hostname.slice(0, -'.3dvr.tech'.length);
+  if (!label || label.includes('.')) return null;
+  let record = null;
+  try { record = await nameRegistry.get(label); } catch { record = null; }
+  const decision = decideNameHostRoute({ hostname, record });
+  return decision.type === 'passthrough' ? null : decision;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || `${HOST}:${PORT}`}`);
   applyBaseHeaders(res, url.pathname);
@@ -543,11 +559,47 @@ const server = createServer(async (req, res) => {
     return runRawApiHandler(stripeWebhookHandler, req, res, url, { errorMessage: 'Stripe webhook failed' });
   }
 
+  if (url.pathname === '/api/names/check') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'check' }, errorMessage: 'Names check failed' });
+  }
+
+  if (url.pathname === '/api/names/tls-ask') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'tls-ask' }, errorMessage: 'Names TLS check failed' });
+  }
+
+  if (url.pathname === '/api/names/claim') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary names service is unavailable.' });
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'claim' }, errorMessage: 'Names claim failed' });
+  }
+
+  if (url.pathname === '/api/names/release') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary names service is unavailable.' });
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'release' }, errorMessage: 'Names release failed' });
+  }
+
+  if (url.pathname === '/api/names/mine') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'mine' }, errorMessage: 'Names list failed' });
+  }
+
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) {
     return proxyLegacyApi(req, res, url);
   }
 
   if (!['GET', 'HEAD'].includes(req.method || '')) return json(res, 405, { error: 'Method Not Allowed' });
+
+  const nameRoute = await resolveNameHostRoute(req.headers.host);
+  if (nameRoute) {
+    if (nameRoute.type === 'redirect') {
+      res.statusCode = 302;
+      res.setHeader('Location', nameRoute.location);
+      return res.end();
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.end(nameRoute.type === 'space'
+      ? renderNameSpacePage(nameRoute.record)
+      : renderNameAvailablePage(nameRoute.name));
+  }
 
   const pathname = rewriteForHost(url, req.headers.host);
   if (isPrivateStaticPath(pathname)) return json(res, 404, { error: 'Not found' });

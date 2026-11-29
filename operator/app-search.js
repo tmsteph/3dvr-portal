@@ -39,6 +39,7 @@ const FEATURED = [
   { title: '3DVR Open Vehicle', href: '/compute/vehicle/', description: 'Open, repairable, user-owned transportation', aliases: 'vehicle car ev mobility automotive open source repair obd can bus' },
   { title: 'AV Operator', href: '/av-operator/', description: 'Tools for audiovisual work', aliases: 'audio video av show event work' },
   { title: 'Business Sites', href: '/business-sites/', description: 'Build and manage business websites', aliases: 'website web builder business' },
+  { title: 'Names', href: '/names/', description: 'Claim your own name, like you.3dvr.tech', aliases: 'names subdomain domain claim website address dns hosting' },
   { title: 'New Business Launch', href: '/new-business-launch/', description: 'Start a small business', aliases: 'launch startup business offer' },
   { title: 'Free Page', href: '/free-page/', description: 'Create a simple free website', aliases: 'website page builder free site' },
   { title: 'Open Source CRM', href: '/open-source-crm/', description: 'Open CRM project', aliases: 'crm open source project' }
