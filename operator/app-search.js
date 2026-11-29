@@ -102,7 +102,14 @@ async function buildIndex() {
   return [...map.values()];
 }
 
-let searchIndexPromise = buildIndex();
+// Keep core navigation available even if optional sitemap/homepage requests stall.
+let searchIndex = FEATURED;
+let indexReady = false;
+let searchGeneration = 0;
+const searchIndexPromise = buildIndex().then(items => {
+  searchIndex = items;
+  indexReady = true;
+}, () => { indexReady = true; });
 
 function score(item, rawQuery) {
   const query = cleanQuery(rawQuery);
@@ -125,7 +132,8 @@ function score(item, rawQuery) {
   return value;
 }
 
-function hideResults() {
+function hideResults(cancelPending = true) {
+  if (cancelPending) searchGeneration++;
   panel.hidden = true;
   list.innerHTML = '';
 }
@@ -138,7 +146,7 @@ function renderResults(items, rawQuery) {
     .slice(0, 8)
     .map(result => result.item);
 
-  if (!ranked.length) return hideResults();
+  if (!ranked.length) return hideResults(false);
   count.textContent = `${ranked.length} match${ranked.length === 1 ? '' : 'es'}`;
   list.innerHTML = ranked.map((item, index) => `
     <a class="app-search-result" href="${item.href}" ${index === 0 ? 'data-top-result="true"' : ''}>
@@ -153,9 +161,16 @@ function escapeHtml(value) {
 }
 
 async function refresh() {
+  const generation = ++searchGeneration;
   const query = input.value.trim();
   if (!query || query.length < 2) return hideResults();
-  renderResults(await searchIndexPromise, query);
+  renderResults(searchIndex, query);
+  if (!indexReady) {
+    await searchIndexPromise;
+    if (generation === searchGeneration && input.value.trim() === query) {
+      renderResults(searchIndex, query);
+    }
+  }
 }
 
 input.addEventListener('input', refresh);
@@ -192,6 +207,7 @@ window.addEventListener('pageshow', refresh);
 
 // Browse without replacing a draft or opening the portal homepage in a frame.
 window.addEventListener('operator:browse-apps',()=>{
+  searchGeneration++;
   const items=FEATURED.filter(item=>!['/','/operator/'].includes(item.href));
   count.textContent='Choose an app';
   list.innerHTML=items.map(item=>`<a class="app-search-result" href="${item.href}"><span class="app-search-icon" aria-hidden="true">↗</span><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.description)}</small></span></a>`).join('');
