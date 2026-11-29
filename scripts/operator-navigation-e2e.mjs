@@ -40,7 +40,8 @@ try {
       });
       const input = page.locator('#operator-input');
       await input.fill('');
-      await input.fill('helm');
+      // Explicit launch intent works with both the existing and main-branch composer contract.
+      await input.fill('open helm');
       const top = page.locator('.app-search-result[data-top-result]');
       try {
         await top.waitFor();
