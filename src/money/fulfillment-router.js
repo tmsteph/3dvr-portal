@@ -66,6 +66,9 @@ export function buildFulfillmentOrder(event = {}) {
   const metadata = session?.metadata && typeof session.metadata === 'object' ? session.metadata : {};
   const fields = readCheckoutFieldMap(session);
   const offer = normalizeOffer(metadata.offer || metadata.offer_id || metadata.product_key || metadata.custom_label) || 'autobusiness-order';
+  // Metadata may include arbitrary customer labels. Only known catalog slugs
+  // may be written to a public GitHub issue; keep the original offer private.
+  const publicOffer = OFFERS.has(offer) ? offer : 'autobusiness-order';
   const route = chooseFulfillmentLane({ offer, fields, metadata });
   const eventId = clean(event.id);
   const sessionId = clean(session.id);
@@ -76,7 +79,7 @@ export function buildFulfillmentOrder(event = {}) {
   const laneSteps = checklist(route.lane);
   const publicBody = [
     `<!-- ${marker} -->`, paid ? '## Paid fulfillment order' : '## No-payment-required fulfillment order', '',
-    `- **Offer:** ${offer}`, `- **Amount:** ${amount}`,
+    `- **Offer:** ${publicOffer}`, `- **Amount:** ${amount}`,
     `- **Routing lane:** ${route.lane}`, `- **Why:** ${route.reason}`,
     `- **Stripe event:** ${eventId || 'unknown'}`, `- **Checkout session:** ${sessionId || 'unknown'}`,
     '', '> Customer identity and checkout intake stay private in Stripe/email.', '',
@@ -92,7 +95,7 @@ export function buildFulfillmentOrder(event = {}) {
   return {
     marker, offer, lane: route.lane, routeReason: route.reason, amount, paymentClass, amountCents, currency,
     eventId, sessionId, customerEmail, fields, privateSummary,
-    safeTitle: `[Fulfillment:${route.lane}] ${offer.replace(/[-_]+/g, ' ')} — ${amount}`,
+    safeTitle: `[Fulfillment:${route.lane}] ${publicOffer.replace(/[-_]+/g, ' ')} — ${amount}`,
     publicBody
   };
 }
