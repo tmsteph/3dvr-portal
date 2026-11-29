@@ -18,7 +18,12 @@ function parseBool(value, fallback = false) {
 }
 
 function escapeCsv(value = '') {
-  const text = String(value ?? '');
+  // Public prospect fields are untrusted. Keep spreadsheet exports as text,
+  // even if a formula trigger follows leading whitespace or a control character.
+  // Preserve actual numeric values; never change the canonical queue or draft.
+  const raw = String(value ?? '');
+  const text = typeof value === 'string' && (/^[\s\uFEFF]*[=+\-@＝＋－＠]/u.test(raw) || /^[\t\r\n]/.test(raw))
+    ? "'" + raw : raw;
   if (!/[",\n\r]/.test(text)) return text;
   return `"${text.replace(/"/g, '""')}"`;
 }
