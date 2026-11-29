@@ -138,3 +138,39 @@ test('account sync still saves when the browser Gun graph cache has exhausted it
   assert.match(account.records.get('operator-v01/device-history/quota-device').ciphertext,
     /Keep this conversation/);
 });
+
+test('account sync retries session restore instead of staying off for the page session', async () => {
+  const records = new Map();
+  const chain = path => ({
+    get(key){ return chain(`${path}/${key}`); },
+    once(callback){ callback(records.get(path) || null); },
+    put(value, callback){ records.set(path, structuredClone(value)); callback({ ok: 1 }); },
+    map(){ return { on(callback){ for (const [key, value] of records) if (key.startsWith(`${path}/`)) callback(value, key); }, off(){} }; }
+  });
+  const user = { is: null, _: {}, recall(){}, get(key){ return chain(key); } };
+  const storageValues = { signedIn: 'true' };
+  const windowObj = {
+    Gun(){ return { user(){ return user; } }; },
+    SEA: { async encrypt(value){ return `encrypted:${value}`; }, async decrypt(value){ return value.replace('encrypted:', ''); } },
+    AuthIdentity: { syncStorageFromSharedIdentity(){} },
+    localStorage: { getItem(key){ return storageValues[key] ?? null; } },
+    sessionStorage: { getItem(){ return 'late-device'; } },
+    __GUN_PEERS__: [],
+    setTimeout(callback, ms){ return setTimeout(callback, Math.min(ms, 10)); },
+    clearTimeout
+  };
+  records.set('operator-v01/conversations', { ciphertext: 'encrypted:' + JSON.stringify({ activeId: 'remote', conversations: [conversation('remote', '2026-08-01T02:00:00Z', 'Remote chat')] }) });
+  const statuses = [];
+  const sync = createOperatorSync({ windowObj, onStatus: value => statuses.push(value) });
+  assert.equal(await sync.ready, false);
+  assert.equal(await sync.load({ conversations: [] }), null);
+  assert.ok(statuses.includes('Saved on this device · Sync session could not be restored'));
+  // The Gun session lands after the page has loaded; the next sync use must pick it up.
+  user.is = { pub: 'account-pub' };
+  user._ = { sea: { priv: 'secret' } };
+  const loaded = await sync.load({ conversations: [] });
+  assert.deepEqual(loaded.conversations.map(item => item.id), ['remote']);
+  assert.equal(sync.isReady(), true);
+  assert.equal(await sync.save({ activeId: 'remote', conversations: [conversation('remote', '2026-08-01T02:00:00Z', 'Remote chat')] }), true);
+  assert.equal(records.get('operator-v01/device-history/late-device').schemaVersion, 2);
+});
