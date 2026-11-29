@@ -9,10 +9,27 @@ export const NAME_MIN_LENGTH = 1;
 export const NAME_MAX_LENGTH = 30;
 export const NAMES_BASE_DOMAIN = '3dvr.tech';
 
+// First-party host labels: subdomains that already serve 3DVR's own apps
+// and hosts. routing.js passes these straight through to the first-party
+// apps, so a member claim on one could never be honored. The canonical
+// list lives here because validation.js is the one names module the
+// browser may import; routing.js re-exports it from here so there is
+// exactly one source of truth.
+export const FIRST_PARTY_LABELS = new Set([
+  // Named in the Names v1 spec.
+  'portal', 'operator', 'helm', 'ladies', 'calendar', 'meet', 'mail',
+  'apefrequency', 'esai', 'www',
+  // Hosts the self-host server already rewrites to first-party apps.
+  'crm', 'purpose', 'growth', 'danny', 'thomas-av', 'thomas-cs', 'wenzo',
+  'selfhost'
+]);
+
 // Names 3DVR keeps for itself: infrastructure, product surfaces, and words
 // that would confuse or endanger people if a member held them. Reserved
 // names can never be claimed, which is also what keeps first-party hosts
-// (portal, operator, mail, ...) safe from the member-name routing.
+// (portal, operator, mail, ...) safe from the member-name routing. Every
+// FIRST_PARTY_LABELS entry is folded in below by construction, so a host
+// can never be routable as first-party yet claimable by a member.
 export const RESERVED_NAMES = new Set([
   'www', 'mail', 'portal', 'operator', 'helm', 'ladies', 'calendar', 'meet',
   'api', 'admin', 'support', 'help', 'blog', 'app', 'os', 'gun', 'relay',
@@ -24,7 +41,8 @@ export const RESERVED_NAMES = new Set([
   'beta', 'alpha', 'demo', 'example', 'null', 'undefined', 'me', 'my', 'the',
   'get', 'go', 'try', 'use', 'join', 'claim', 'names', 'name', 'domain',
   'domains', 'dns', 'hosting', 'host', 'server', 'servers', 'cloud', 'mail2',
-  'email'
+  'email',
+  ...FIRST_PARTY_LABELS
 ]);
 
 export function normalizeName(value = '') {

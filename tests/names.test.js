@@ -7,10 +7,11 @@ import SEA from 'gun/sea.js';
 
 import { createNamesHandler, NAMES_ACTIONS, NAMES_AUTH_SCOPE } from '../src/names/handler.js';
 import { createNameRegistry } from '../src/names/registry.js';
-import { decideNameHostRoute } from '../src/names/routing.js';
+import { decideNameHostRoute, FIRST_PARTY_LABELS } from '../src/names/routing.js';
 import {
   isReservedName,
   nameFromHost,
+  RESERVED_NAMES,
   validateName,
   validateRedirectUrl
 } from '../src/names/validation.js';
@@ -82,6 +83,24 @@ test('reserved names are refused as reserved, never invalid or available', () =>
     assert.equal(isReservedName(reserved), true, reserved);
   }
   assert.equal(isReservedName('alice'), false);
+});
+
+test('every first-party host label is reserved, unclaimable, and passes through', async () => {
+  const registry = await tempRegistry();
+  for (const label of FIRST_PARTY_LABELS) {
+    assert.equal(RESERVED_NAMES.has(label), true, label);
+    assert.equal(isReservedName(label), true, label);
+    assert.equal(validateName(label).status, 'reserved', label);
+    assert.equal((await registry.check(label)).status, 'reserved', label);
+    const claim = await registry.claim({ name: label, ownerPub: 'pub-a', targetType: 'space' });
+    assert.equal(claim.ok, false, label);
+    assert.equal(claim.status, 'reserved', label);
+    assert.equal(
+      decideNameHostRoute({ hostname: `${label}.3dvr.tech`, record: null }).type,
+      'passthrough',
+      label
+    );
+  }
 });
 
 test('redirect targets must be http or https URLs', () => {
