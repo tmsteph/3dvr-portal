@@ -14,7 +14,7 @@ Five materials. E-ink for the screen. Wood and metal for the body. Linen and cor
 
 This is not a style preference. It is a filter. Every physical thing we make gets judged against those five, and anything that needs a sixth has to argue for its life.
 
-The reasons are practical. These materials age instead of obsolescing: wood and metal wear in, linen softens, cork forgives. They can be repaired by the person who owns them. None of them glow at you in the dark. The Portal is an operating system that runs as background infrastructure. Its hardware should behave the same way: present, useful, and quiet.
+The reasons are practical. These materials age instead of obsolescing: wood and metal wear in, linen softens, cork forgives. They can be repaired by the person who owns them. None of them glow at you in the dark. The Portal runs as background infrastructure. Its hardware should behave the same way: present, useful, and quiet.
 
 ## E-ink: the screen that behaves like paper
 
@@ -26,7 +26,7 @@ The honest limits, because we do not sell fantasies:
 - **Color is muted.** Kaleido and Spectra panels do real color, but it is print color, not screen color. That is fine for us. Print is the aesthetic.
 - **It costs more, and supply is narrow.** Big panels are genuinely expensive, and most panels trace back to one maker. Small prototyping panels, though, are cheap.
 
-What is buyable right now, checked today: Dasung's Paperlike line and BOOX's Mira line sell e-ink monitors at 13.3 and 25.3 inches, several hundred dollars for the small ones, well over a thousand for the big ones. Waveshare sells e-paper panels and Raspberry Pi driver boards from under two inches to over thirteen, the small ones for tens of dollars. Electronic shelf labels, built on E Ink's Spectra panels, already run for years on a battery in every grocery store in America. And the Modos Paper Monitor dev kit is an open-hardware e-ink monitor, FPGA driver board and all, under the CERN Open Hardware License. Somebody is already proving the from-scratch route works.
+What is buyable right now, checked today: Dasung's Paperlike line and BOOX's Mira line sell e-ink monitors at 13.3 and 25.3 inches, several hundred dollars for the small ones, well over a thousand for the big ones. Waveshare sells e-paper panels and Raspberry Pi driver boards from under two inches to over thirteen, the small ones for tens of dollars. Electronic shelf labels, built on E Ink's Spectra panels, already run for years on a battery in every grocery store in America. And the Modos Paper Monitor dev kit is an open-hardware e-ink monitor, FPGA driver board and all, under the CERN Open Hardware License. The from-scratch route is already proven.
 
 ## Typing without the keyboard: smash input
 
@@ -38,9 +38,9 @@ The ancestor is stenography. Court reporters press many keys at once, one chord 
 
 The new idea is the swipe part. Swipe typing works because a sloppy path across the glass is still a unique signature for the word. A finger smash is the same thing in chord form: which keys went down, in what order, with what timing is a signature too. Software can decode the word you meant from the burst you actually made. Sloppy is not the failure mode. Sloppy is the input.
 
-The layout bargain matters as much as the decoding. QWERTY letters stay exactly where they are, for spelling, for shortcuts, for every habit your hands already own. Chords ride on top, for whole common words. Nothing to unlearn before it starts paying you back.
+The layout bargain matters as much as the decoding. QWERTY letters stay where they are, for spelling, for shortcuts, for every habit your hands already own. Chords ride on top, for whole common words. Nothing to unlearn before it pays you back.
 
-And the near-term deliverable is software, not hardware: a chorded program that runs as a Chrome extension or a Linux-first multiplatform app, capturing bursts on the keyboard you already own. No new device, no crowdfunding, no waiting. This is step one, ahead of every hardware idea in this paper, because the hands are hurting now and software ships first.
+And the near-term deliverable is software, not hardware: a chorded program that runs as a Chrome extension or a Linux-first multiplatform app, capturing bursts on the keyboard you already own. This is step one, ahead of every hardware idea in this paper, because the hands are hurting now and software ships first.
 
 ## Keycaps that tell the truth
 
@@ -52,7 +52,7 @@ Alternative layouts die on switching cost: weeks of being slow before you are fa
 
 The later form of the same idea is keycaps that relabel themselves. E-ink beats LED for this, and it is not close: a legend changes rarely, so e-ink's slow refresh never matters, it spends power only on the change, and it reads in sunlight like print instead of glowing like a gaming rig. The keyboard reshapes its own labels for chords, for layouts, for whoever sits down at it. That is the malleable-interfaces paper, in hardware.
 
-The graveyard deserves one honest paragraph. Sonder announced an e-ink keyboard in 2015 and never shipped it. Nemeio crowdfunded one, spent years in delays, only recently reached production, and released its full source code as open source in 2025. The lesson is not that relabeling keys is impossible. It is that eighty tiny displays are a manufacturing wall, and you do not start there. You start with printed dual legends and software, and let the e-ink board be the research track it honestly is.
+The graveyard deserves one honest paragraph. Sonder announced an e-ink keyboard in 2015 and never shipped it. Nemeio crowdfunded one, spent years in delays, only recently reached production, and released its full source code as open source in 2025. The lesson is not that relabeling keys is impossible. It is that eighty tiny displays are a manufacturing wall, and you do not start there. Start with printed dual legends and software; let the e-ink board be the research track it honestly is.
 
 ## Where e-ink fits this life
 
@@ -67,7 +67,7 @@ The graveyard deserves one honest paragraph. Sonder announced an e-ink keyboard 
 
 From scratch means we build the layers we can honestly build: the boards, the firmware, the enclosures, the software. A bought e-ink panel is a material, like the wood. Nobody mills their own microchips, and pretending otherwise is theater. What we refuse is the black box: if we cannot open it, document it, and teach a member to rebuild it, it does not go in.
 
-Community based means members build, not just buy. Open source means the designs, the code, and the process are public by default. The operating rule is Thomas's: planning, schedules, and releases live in public GitHub issues. Nothing behind closed doors, no private roadmap the community hears about later.
+Community based means members build, not just buy. Open source means the designs, the code, and the process are public by default. The operating rule is Thomas's: planning, schedules, and releases live in public GitHub issues. No private roadmap the community hears about later.
 
 ## Member 0
 
