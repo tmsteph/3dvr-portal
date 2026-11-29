@@ -123,12 +123,17 @@ function readStoredPortalIdentity() {
   return { alias, expectedPub };
 }
 
-function readStoredPortalAuth() {
+export function readStoredPortalAuth() {
   const identity = readStoredPortalIdentity();
   if (!identity) return null;
   const password = normalizeText(globalThis.localStorage?.getItem?.('password'), 1000);
-  if (!identity.alias || !password) return null;
-  return { ...identity, password };
+  if (identity.alias && password) return { ...identity, password };
+  // An OAuth sign-in replaces the identity alias and clears the primary
+  // password slot, preserving any Gun credential under gunAlias/gunPassword.
+  const gunAlias = normalizeText(globalThis.localStorage?.getItem?.('gunAlias'), 200);
+  const gunPassword = normalizeText(globalThis.localStorage?.getItem?.('gunPassword'), 1000);
+  if (!gunAlias || !gunPassword) return null;
+  return { ...identity, alias: gunAlias, password: gunPassword };
 }
 
 export function developerIdentityMatches({

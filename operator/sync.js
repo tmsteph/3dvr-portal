@@ -78,10 +78,15 @@ export function createOperatorSync({windowObj=window,onStatus=()=>{}}={}){
       const user=gun.user();
       user.recall?.({sessionStorage:true,localStorage:true});
       for(let attempt=0;attempt<12&&!user.is;attempt+=1)await delay(windowObj,150);
-      if(!user.is?.pub){
-        const alias=windowObj.localStorage?.getItem('alias')?.trim();
-        const password=windowObj.localStorage?.getItem('password')||'';
-        if(alias&&password&&typeof user.auth==='function'){
+      if(!user.is?.pub&&typeof user.auth==='function'){
+        // Primary pair first, then the Gun credential an OAuth sign-in preserved
+        // under gunAlias/gunPassword when it replaced the identity alias.
+        const attempts=[
+          [windowObj.localStorage?.getItem('alias')?.trim(),windowObj.localStorage?.getItem('password')||''],
+          [windowObj.localStorage?.getItem('gunAlias')?.trim(),windowObj.localStorage?.getItem('gunPassword')||'']
+        ].filter(([alias,password])=>alias&&password);
+        for(const [alias,password] of attempts){
+          if(user.is?.pub)break;
           await new Promise(resolve=>{
             let settled=false;
             const finish=()=>{if(settled)return;settled=true;resolve()};
