@@ -6,16 +6,12 @@
 // first-party hosts always pass through to the normal portal routing, even
 // though they can never be claimed (they are all reserved names too).
 
-import { nameFromHost, normalizeName } from './validation.js';
+import { FIRST_PARTY_LABELS, nameFromHost, normalizeName } from './validation.js';
 
-export const FIRST_PARTY_LABELS = new Set([
-  // Named in the Names v1 spec.
-  'portal', 'operator', 'helm', 'ladies', 'calendar', 'meet', 'mail',
-  'apefrequency', 'esai', 'www',
-  // Hosts the self-host server already rewrites to first-party apps.
-  'crm', 'purpose', 'growth', 'danny', 'thomas-av', 'thomas-cs', 'wenzo',
-  'selfhost'
-]);
+// Re-exported for existing importers. The canonical list lives in
+// validation.js, which also folds every entry into RESERVED_NAMES, so a
+// first-party host can never be claimed as a member name.
+export { FIRST_PARTY_LABELS };
 
 // decision: { type: 'passthrough' }
 //         | { type: 'redirect', name, location }
