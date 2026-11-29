@@ -160,6 +160,19 @@ test('free page leads with the samples and links them from inside the brief', ()
   assert.match(styles, /\.sample-strip/);
 });
 
+test("free page states the expanded free plan and the member lane honestly", () => {
+  assert.match(html, /id="plans"/);
+  assert.match(html, /Free forever\. Member when you want more\./);
+  assert.match(html, /Claim your name/);
+  assert.match(html, /you\.3dvr\.tech/);
+  assert.match(html, /Download your sample site and host it anywhere/);
+  assert.match(html, /A Portal account with the basic apps/);
+  assert.ok(html.includes('Member · $5/mo'));
+  assert.match(html, /mailbox at yourname@3dvr\.tech, included with the plan and set up on request/);
+  assert.match(html, /Point your name at your own hosting, set up with you on request/);
+  assert.match(html, /no sample banner/);
+});
+
 test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
   assert.match(html, /id="freePageConfirmation"[^>]*hidden/);
   assert.match(html, /confirm-heading">Request received/);
