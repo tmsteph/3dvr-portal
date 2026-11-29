@@ -481,3 +481,32 @@ test('direct do-not-email and take-me-off requests suppress without mistaking fe
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('malformed cached inbox rows do not starve a later linked buyer reply', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-invalid-row-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const buyer = createProspect(db, { name: 'Synthetic Buyer', contact: 'buyer@example.test' }).prospect;
+    for (const state of ['verified', 'eligible', 'sent']) {
+      transitionProspect(db, { prospectId: buyer.id, toState: state, idempotencyKey: 'invalid-row:' + state });
+    }
+    reserveDeliveryAttempt(db, { prospectId: buyer.id, attemptId: 'invalid-row:outbound' });
+    finishDeliveryAttempt(db, { attemptId: 'invalid-row:outbound', status: 'acknowledged',
+      messageId: '<outbound@example.test>', transport: 'synthetic-test' });
+    const inbox = path.join(tmp, 'inbox-state.json');
+    fs.writeFileSync(inbox, JSON.stringify({ messages: {
+      'bad-null': null, 'bad-array': [], 'bad-string': 'not a message',
+      'valid-reply': { fromEmail: 'buyer@example.test', subject: 'Re: discovery',
+        inReplyTo: '<outbound@example.test>' },
+    } }));
+    const result = consumeInboxState(db, inbox);
+    assert.equal(result.scanned, 1);
+    assert.equal(result.matched, 1);
+    assert.equal(result.unmatched, 0);
+    assert.deepEqual(result.errors, ['bad-null: invalid inbox message record',
+      'bad-array: invalid inbox message record', 'bad-string: invalid inbox message record']);
+    assert.equal(db.prepare('SELECT state FROM prospects WHERE id=?').get(buyer.id).state, 'replied');
+    assert.equal(consumeInboxState(db, inbox).matched, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type='inbox_replied'").get().n, 1);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
