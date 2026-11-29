@@ -288,6 +288,13 @@ footer p {
   padding-left: 1.2rem;
 }
 
+.plan-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
 .examples,
 .brief-section,
 .handoff,
