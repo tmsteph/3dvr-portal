@@ -23,6 +23,9 @@ import { createPresenceAudioHandler } from '../src/presence-audio/handler.js';
 import { createNamesHandler } from '../src/names/handler.js';
 import { createNameRegistry } from '../src/names/registry.js';
 import { decideNameHostRoute, renderNameAvailablePage, renderNameSpacePage } from '../src/names/routing.js';
+import { createSampleSitesHandler } from '../src/samples/handler.js';
+import { renderSampleSite } from '../src/samples/render.js';
+import { createSampleStore } from '../src/samples/store.js';
 
 import { createOperatorDispatchHandler } from '../src/operator-runtime/dispatch.js';
 const operatorDispatchHandler = createOperatorDispatchHandler();
@@ -59,6 +62,14 @@ const STANDBY_MODE = /^(1|true|yes|on)$/i.test(String(process.env.PORTAL_STANDBY
 const oauthProviderHandler = createOAuthProviderHandler();
 const nameRegistry = createNameRegistry();
 const namesHandler = createNamesHandler({ registry: nameRegistry });
+const sampleStore = createSampleStore();
+const sampleSitesHandler = createSampleSitesHandler({
+  registry: nameRegistry,
+  store: sampleStore,
+  protection: publicRequestProtection,
+  sourceFor,
+  audit: entry => console.info(JSON.stringify(entry))
+});
 const organismBridgeHandler = createOrganismBridgeHandler();
 const presenceAudioHandler = createPresenceAudioHandler();
 const SECRETS_BROKER_ALLOWED_ORIGINS = new Set(String(
@@ -559,6 +570,11 @@ const server = createServer(async (req, res) => {
     return runRawApiHandler(stripeWebhookHandler, req, res, url, { errorMessage: 'Stripe webhook failed' });
   }
 
+  if (url.pathname === '/api/samples/create') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary sample builder is unavailable.' });
+    return runJsonApiHandler(sampleSitesHandler, req, res, url, { query: { route: 'create' }, errorMessage: 'Sample site creation failed' });
+  }
+
   if (url.pathname === '/api/names/check') {
     return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'check' }, errorMessage: 'Names check failed' });
   }
@@ -594,9 +610,22 @@ const server = createServer(async (req, res) => {
       res.setHeader('Location', nameRoute.location);
       return res.end();
     }
+    if (nameRoute.type === 'sample') {
+      const sample = await sampleStore.get(nameRoute.name).catch(() => null);
+      if (sample) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        if (url.searchParams.get('download')) {
+          res.setHeader('Content-Disposition', `attachment; filename="${nameRoute.name}.html"`);
+        }
+        return res.end(renderSampleSite(sample));
+      }
+      // A sample record without stored content should not happen; fall
+      // through to the member space page rather than a dead end.
+    }
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.end(nameRoute.type === 'space'
+    return res.end(nameRoute.type === 'space' || nameRoute.type === 'sample'
       ? renderNameSpacePage(nameRoute.record)
       : renderNameAvailablePage(nameRoute.name));
   }

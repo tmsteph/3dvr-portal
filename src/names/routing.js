@@ -20,6 +20,7 @@ export const FIRST_PARTY_LABELS = new Set([
 // decision: { type: 'passthrough' }
 //         | { type: 'redirect', name, location }
 //         | { type: 'space', name, record }
+//         | { type: 'sample', name, record }
 //         | { type: 'available', name }
 export function decideNameHostRoute({ hostname = '', record = null } = {}) {
   const label = nameFromHost(hostname);
@@ -28,6 +29,9 @@ export function decideNameHostRoute({ hostname = '', record = null } = {}) {
   if (record && normalizeName(record.name) === label) {
     if (record.targetType === 'redirect' && record.targetUrl) {
       return { type: 'redirect', name: label, location: record.targetUrl };
+    }
+    if (record.targetType === 'sample') {
+      return { type: 'sample', name: label, record };
     }
     return { type: 'space', name: label, record };
   }
