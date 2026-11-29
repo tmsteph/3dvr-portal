@@ -52,6 +52,10 @@ Alternative layouts die on switching cost: weeks of being slow before you are fa
 
 The later form of the same idea is keycaps that relabel themselves. E-ink beats LED for this, and it is not close: a legend changes rarely, so e-ink's slow refresh never matters, it spends power only on the change, and it reads in sunlight like print instead of glowing like a gaming rig. The keyboard reshapes its own labels for chords, for layouts, for whoever sits down at it. That is the malleable-interfaces paper, in hardware.
 
+![Concept sketch of the keyboard: e-ink keycaps on a wood and metal board, linen wrist rest](assets/calm-hardware-keyboard.webp)
+
+*The board: e-ink keycaps that relabel themselves, wood, metal, linen. Nothing glows.*
+
 The graveyard deserves one honest paragraph. Sonder announced an e-ink keyboard in 2015 and never shipped it. Nemeio crowdfunded one, spent years in delays, only recently reached production, and released its full source code as open source in 2025. The lesson is not that relabeling keys is impossible. It is that eighty tiny displays are a manufacturing wall, and you do not start there. Start with printed dual legends and software; let the e-ink board be the research track it honestly is.
 
 ## Where e-ink fits this life
@@ -60,6 +64,14 @@ The graveyard deserves one honest paragraph. Sonder announced an e-ink keyboard 
 - **The farm and the preserves.** Off-grid is where e-ink laps everything. Gate boards, garden markers, signage that update once a day and run all season on solar and a coin cell.
 - **Events.** Thomas's day job runs on room signs and name badges. An e-ink badge or breakout-room board updates from a spreadsheet and never needs a power drop run to it.
 - **The calm dashboard.** The Portal day view on a wall panel that refreshes every few minutes and spends almost nothing to exist. The operating system, on paper.
+
+![Concept sketch of the study booklet: e-ink lessons in a linen cover, on a wooden table](assets/calm-hardware-booklet.webp)
+
+*The study booklet: lessons on e-ink, bound in linen.*
+
+![Concept sketch of the calm dashboard: the Portal day view on an e-ink panel in a wood frame](assets/calm-hardware-dashboard.webp)
+
+*The calm dashboard: the Portal day view on paper, in a wood frame.*
 
 ## From scratch, community, open source
 
