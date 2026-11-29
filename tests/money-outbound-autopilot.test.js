@@ -295,3 +295,18 @@ test('outbound workflow runs manual diagnostic queue generation', async () => {
   assert.match(workflow, /email-delivery\.json/);
   assert.doesNotMatch(workflow, /sendTelegram true/);
 });
+
+
+test('outbound CSV exports neutralize formula-like prospect fields without mutating drafts', () => {
+  for (const value of ['=1+1', '+1+1', '-1+1', '@SUM(1+1)', '  =1+1', '\tplain', '＝1+1']) {
+    const queue = [{ id: 'safe', score: 42, name: value }];
+    assert.ok(queueToCsv(queue).includes("safe,42,'" + value + ','));
+    assert.ok(outcomeTrackerToCsv(queue).includes("safe,'" + value + ','));
+    assert.equal(queue[0].name, value);
+  }
+  const queue = [{ id: 'safe', score: 42, name: 'Smith, Jane', revenue: 150 }];
+  assert.ok(queueToCsv(queue).includes('safe,42,"Smith, Jane",'));
+  assert.ok(outcomeTrackerToCsv(queue).includes('safe,"Smith, Jane",'));
+  assert.ok(outcomeTrackerToCsv(queue).includes(',150,'));
+  assert.ok(queueToCsv([{ id: 'safe', score: 42, name: 'ordinary' }]).includes('safe,42,ordinary,'));
+});
