@@ -142,7 +142,7 @@ test('operator report email can send through the portal endpoint instead of SMTP
           ok: true,
           status: 200,
           async text() {
-            return JSON.stringify({ ok: true, sent: true });
+            return JSON.stringify({ success: true, mode: 'operator-alert' });
           }
         };
       }
@@ -287,4 +287,34 @@ test('operator report email html says no action is needed for merged green runs'
   assert.match(html, /Created a tiny report update\./);
   assert.match(html, /The email is easier to skim\./);
   assert.match(html, /Open PR/);
+});
+
+test('operator report portal requires explicit matching success receipt', async () => {
+  for (const body of ['', '<html>login</html>', '{}', 'null',
+    '{"success":false,"mode":"operator-alert"}',
+    '{"success":true,"mode":"wrong-mode"}',
+    '{"success":true,"mode":"operator-alert","sent":false}',
+    '{"success":true,"mode":"operator-alert","ok":false}']) {
+    await withTempRoot(async root => {
+      const reportPath = await writeReport(root);
+      let calls = 0;
+      const result = await sendOperatorReportEmail({
+        rootDir: root, reportPath,
+        env: { HOME: root, OPERATOR_EMAIL_TO: 'owner@example.invalid',
+          OPERATOR_REPORT_EMAIL_ENDPOINT: 'https://example.invalid/operator',
+          OPERATOR_REPORT_EMAIL_TOKEN: 'synthetic-token' },
+        async fetchImpl() {
+          calls++;
+          return { ok: true, status: 200, async text() { return body; } };
+        }
+      });
+      assert.equal(calls, 1);
+      assert.equal(result.sent, false, body);
+      assert.equal(result.failed, true);
+      assert.match(result.reason, /unconfirmed portal delivery receipt/);
+      const log = await readFile(result.logPath, 'utf8');
+      assert.equal(JSON.parse(log.trim()).status, 'failed');
+      assert.equal(log.includes('synthetic-token'), false);
+    });
+  }
 });

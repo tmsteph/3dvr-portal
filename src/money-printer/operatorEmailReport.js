@@ -170,7 +170,13 @@ async function sendViaPortalEndpoint({
     throw new Error(payload?.error || responseText || `portal endpoint returned ${response.status}`);
   }
 
-  return payload || { ok: true };
+  // A successful HTTP status alone does not establish delivery. The
+  // operator-alert endpoint returns this explicit acknowledgment.
+  if (payload?.success !== true || payload.mode !== 'operator-alert'
+      || payload.sent === false || payload.ok === false) {
+    throw new Error('unconfirmed portal delivery receipt; reconcile before retrying');
+  }
+  return payload;
 }
 
 function buildOperatorReportSummary(report = {}) {
