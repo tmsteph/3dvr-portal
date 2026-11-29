@@ -5,6 +5,9 @@ import {
 
 const form = document.querySelector('#freePageBrief');
 const confirmationPanel = document.querySelector('#freePageConfirmation');
+const confirmationEmail = document.querySelector('#confirmationEmail');
+const confirmationResetButton = document.querySelector('#confirmationReset');
+const emailWarning = document.querySelector('#emailWarning');
 const mailtoLink = document.querySelector('#mailtoLink');
 const handoffCopy = document.querySelector('#handoffCopy');
 const shareButton = document.querySelector('#shareFreePage');
@@ -170,13 +173,57 @@ async function submitDirectRequest(formData) {
   return payload;
 }
 
-function showConfirmation() {
+let placeholderWarningEmail = '';
+
+function looksLikePlaceholderEmail(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const parts = normalized.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (/(^|\.)example\.(com|org|net|test)$/.test(domain)) return true;
+  if (domain === 'test' || domain.endsWith('.test') || domain.endsWith('.example')) return true;
+  return /^(test|testing|fake|asdf|qwerty|xxx+|none|no-?reply|placeholder|your-?email|sample|example)/.test(local);
+}
+
+function showPlaceholderEmailWarning(email) {
+  if (!emailWarning) return;
+  emailWarning.textContent = `That email looks like a placeholder. Your confirmation and live link will be sent to ${email}, so double-check it. If that address is right, tap submit again to send it anyway.`;
+  emailWarning.hidden = false;
+  emailWarning.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function hidePlaceholderEmailWarning() {
+  if (emailWarning) emailWarning.hidden = true;
+}
+
+function showConfirmation(email) {
+  if (confirmationEmail) confirmationEmail.textContent = email || '';
   if (form) form.hidden = true;
   if (confirmationPanel) {
     confirmationPanel.hidden = false;
     confirmationPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
+
+function showBriefFormAgain() {
+  placeholderWarningEmail = '';
+  hidePlaceholderEmailWarning();
+  if (confirmationPanel) confirmationPanel.hidden = true;
+  if (!form) return;
+  form.hidden = false;
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (submitButton) {
+    submitButton.disabled = false;
+    submitButton.textContent = 'Request my free live site';
+  }
+  if (handoffCopy) {
+    handoffCopy.textContent = 'Your request goes straight to the automated build queue. We’ll email you right away to confirm we got it, then email you again when the live site is ready.';
+  }
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  form.querySelector('input[name="email"]')?.focus({ preventScroll: true });
+}
+
+confirmationResetButton?.addEventListener('click', showBriefFormAgain);
 
 function trackLeadIntent() {
   if (typeof window.gtag === 'function') {
@@ -334,6 +381,13 @@ if (form && mailtoLink && handoffCopy) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const formData = new FormData(form);
+    const leadEmail = valueFor(formData, 'email', '');
+    if (looksLikePlaceholderEmail(leadEmail) && placeholderWarningEmail !== leadEmail) {
+      placeholderWarningEmail = leadEmail;
+      showPlaceholderEmailWarning(leadEmail);
+      return;
+    }
+    hidePlaceholderEmailWarning();
     const href = buildMailto(formData);
     const submitButton = form.querySelector('button[type="submit"]');
     mailtoLink.href = href;
@@ -352,7 +406,7 @@ if (form && mailtoLink && handoffCopy) {
       handoffCopy.textContent = 'Request received. Check your email for confirmation now. We’ll email you again when the live site is ready.';
       if (submitButton) submitButton.textContent = 'Request received';
       form.reset();
-      showConfirmation();
+      showConfirmation(leadEmail);
     } catch (error) {
       handoffCopy.textContent = error.status === 400 || error.status === 429
         ? error.message
@@ -363,5 +417,13 @@ if (form && mailtoLink && handoffCopy) {
 
   form.addEventListener('input', () => {
     mailtoLink.href = buildMailto(new FormData(form));
+  });
+
+  const emailInput = form.querySelector('input[name="email"]');
+  emailInput?.addEventListener('input', () => {
+    if (placeholderWarningEmail && emailInput.value.trim().toLowerCase() !== placeholderWarningEmail) {
+      placeholderWarningEmail = '';
+      hidePlaceholderEmailWarning();
+    }
   });
 }
