@@ -5,6 +5,12 @@
   const AUTH_CACHE_RECOVERY_KEY = '3dvr-auth-cache-recovery-version';
   const AUTH_CACHE_RECOVERY_RELOAD_KEY = `3dvr-auth-cache-recovery-reload:${AUTH_CACHE_RECOVERY_VERSION}`;
   const AUTH_CRITICAL_PATHS = new Set(['/', '/index.html', '/profile.html', '/sign-in.html']);
+  // The sign-in page is never auto-reloaded: a reload there can land while
+  // credentials are being entered or verified and silently destroys the
+  // attempt. Its stale caches and service workers are still cleared, and
+  // the page is short-lived, so the fresh shell is picked up on the next
+  // visit or on the post-sign-in navigation.
+  const AUTH_NO_AUTO_RELOAD_PATHS = new Set(['/sign-in.html']);
 
   function normalizeText(value) {
     return typeof value === 'string' ? value.trim() : '';
@@ -30,6 +36,34 @@
       ? locationObj.pathname
       : '';
     return AUTH_CRITICAL_PATHS.has(pathname || '/');
+  }
+
+  // The cache-recovery reload must never yank an auth-critical page away
+  // while the person is using it: a reload that lands mid sign-in destroys
+  // the in-flight Gun verification, and that attempt cannot be resumed.
+  // Any interaction with the page, or an explicitly active auth flow,
+  // defers the reload to a later visit; the stale caches and service
+  // workers are still cleared either way.
+  let authFlowActive = false;
+  let userInteractedWithPage = false;
+
+  function noteUserInteraction() {
+    userInteractedWithPage = true;
+  }
+
+  function setAuthFlowActive(active) {
+    authFlowActive = !!active;
+  }
+
+  if (typeof global.addEventListener === 'function') {
+    ['pointerdown', 'keydown', 'touchstart', 'submit'].forEach(eventName => {
+      try {
+        global.addEventListener(eventName, noteUserInteraction, { capture: true, passive: true });
+      } catch (_err) {
+        // Interaction tracking is best-effort; the reload guard still
+        // honors explicit auth-flow activity via setAuthFlowActive.
+      }
+    });
   }
 
   function shouldRunAuthCacheRecovery(storage = global.localStorage) {
@@ -112,6 +146,15 @@
     sessionStorageObj = global.sessionStorage,
   } = {}) {
     if (!isAuthCriticalPath(locationObj) || !locationObj || typeof locationObj.reload !== 'function') {
+      return false;
+    }
+
+    const pathname = typeof locationObj.pathname === 'string' ? locationObj.pathname : '';
+    if (AUTH_NO_AUTO_RELOAD_PATHS.has(pathname || '/')) {
+      return false;
+    }
+
+    if (authFlowActive || userInteractedWithPage) {
       return false;
     }
 
@@ -328,6 +371,7 @@
     clearSharedIdentity,
     syncStorageFromSharedIdentity,
     refreshPortalAuthCache,
+    setAuthFlowActive,
     resolveSharedCookieDomain,
   };
 

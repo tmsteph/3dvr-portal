@@ -1060,6 +1060,7 @@
         setOauthStatus(result.error || 'OAuth sign-in could not be completed.', 'error');
         return;
       }
+      markAuthFlowActive(true);
       setOauthStatus(`Finishing ${String(result.provider || 'OAuth')} sign-in…`, 'info');
       try {
         await finishOAuthLogin(result);
@@ -1101,6 +1102,7 @@
         return;
       }
       setOauthStatus(`Opening ${provider}…`, 'info');
+      markAuthFlowActive(true);
       window.PortalOAuth.begin(provider, {
         intent: 'signin',
         scopeKey: 'identity',
@@ -1113,6 +1115,19 @@
     let authAttemptState = 'idle';
     let authAttemptTimer;
     let authWasCreation = false;
+    // Keep the auth-cache recovery in auth-identity.js from reloading this
+    // page while an attempt is running: its reload would destroy the Gun
+    // verification below, which cannot be resumed in place.
+    function markAuthFlowActive(active) {
+      try {
+        const identity = typeof window !== 'undefined' ? window.AuthIdentity : null;
+        if (identity && typeof identity.setAuthFlowActive === 'function') {
+          identity.setAuthFlowActive(active);
+        }
+      } catch (err) {
+        // Coordination is best-effort; never block sign-in on it.
+      }
+    }
     const createAccountControl = document.getElementById('create-account');
     createAccountControl.checked = false; // Restored form state is not new signup intent.
     createAccountControl.addEventListener('change', () => {
@@ -1124,6 +1139,7 @@
     function requireAuthReload(message) {
       if (authAttemptState === 'terminal') return;
       authAttemptState = 'terminal';
+      markAuthFlowActive(false);
       clearTimeout(authAttemptTimer);
       setAuthBusy(true, 'Reload required');
       setAuthStatus(message + ' Reload this page before trying again.' + (authWasCreation ? ' Creation may have completed; try signing in after reloading, rather than creating again.' : ' No account was created.'), 'error');
@@ -1163,9 +1179,13 @@
       authWasCreation = creating;
       createAccountControl.disabled = true;
       authAttemptState = 'relay'; // Before await; Enter cannot submit twice.
+      markAuthFlowActive(true);
       setAuthBusy(true, 'Connecting…');
       setAuthStatus('Connecting to secure account storage…');
-      authAttemptTimer = setTimeout(() => requireAuthReload('Account verification timed out.'), 25000);
+      // 60s budget: a cold browser may spend up to 9s waiting for the relay,
+      // then still needs the account-node fetch and SEA password work, which
+      // are slow on older hardware and hotel-grade networks.
+      authAttemptTimer = setTimeout(() => requireAuthReload('Account verification timed out.'), 60000);
       try {
         if (gunIsStub || !await waitForGunRelay()) {
           requireAuthReload('The secure sync relay is unavailable.');
