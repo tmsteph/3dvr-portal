@@ -6,6 +6,11 @@ function consumeInboxState(db, filePath) {
   const state = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };
   for (const [messageId, message] of Object.entries(state.messages || {})) {
+    // A malformed cached row must not starve later, independent buyer replies.
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      result.errors.push(`${messageId}: invalid inbox message record`);
+      continue;
+    }
     const contacts = Array.isArray(message.bounceEmails) && message.bounceEmails.length
       ? message.bounceEmails
       : [message.prospectEmail || message.fromEmail];

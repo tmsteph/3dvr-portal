@@ -14,26 +14,50 @@ const modules = new Map(await Promise.all(['shell.js', 'shell-navigation.js', 'a
 const browser = await chromium.launch({ headless: true });
 try {
   for (const width of [390, 1280]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 } });
-    await page.route(`${origin}/**`, route => {
-      const path = new URL(route.request().url()).pathname;
+    const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: 'block' });
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
       if (modules.has(path)) return route.fulfill({ contentType: 'text/javascript', body: modules.get(path) });
       if (path === '/operator/') return route.fulfill({ contentType: 'text/html', body: markup });
       if (path === '/sitemap.xml') return route.fulfill({ contentType: 'application/xml', body: '<urlset/>' });
       if (path.endsWith('.css') || path.endsWith('.png') || path.endsWith('.webmanifest')) return route.abort();
       return route.fulfill({ contentType: 'text/html', body: '<h1>Standalone app</h1>' });
     });
+    async function searchHelm() {
+      // Explicitly await real module evaluation; fail on import errors instead of an opaque locator timeout.
+      await page.evaluate(async () => {
+        await import('/operator/shell.js');
+        await import('/operator/app-search.js');
+      });
+      const input = page.locator('#operator-input');
+      await input.fill('');
+      await input.fill('helm');
+      const top = page.locator('.app-search-result[data-top-result]');
+      try {
+        await top.waitFor();
+      } catch (error) {
+        const state = await page.evaluate(() => ({
+          input: document.querySelector('#operator-input')?.value,
+          hidden: document.querySelector('#app-search-results')?.hidden,
+          matches: document.querySelector('#app-search-count')?.textContent,
+          links: document.querySelector('#app-search-list')?.querySelectorAll('a').length
+        }));
+        throw new Error(`App search failed at ${width}px: ${JSON.stringify({ state, pageErrors })}`, { cause: error });
+      }
+      assert.equal(await top.getAttribute('href'), '/helm/');
+    }
     await page.goto(`${origin}/operator/`);
-    // Confirm modules have loaded, including the search UI.
-    await page.locator('#operator-input').fill('helm');
-    await page.locator('.app-search-result[data-top-result]').waitFor();
+    await searchHelm();
     for (const selector of ['.header-actions a[href="/helm/"]', '.app-search-result[data-top-result]']) {
       await page.locator(selector).click();
       await page.waitForURL(`${origin}/helm/`);
       assert.equal(page.frames().length, 1, 'Helm is the top-level page');
       await page.goBack();
-      await page.locator('#operator-input').fill('helm');
-      await page.locator('.app-search-result[data-top-result]').waitFor();
+      await searchHelm();
     }
     await page.locator('#app-search-close').click();
     await page.locator('.operator-start__tools a[href="/calendar/"]').click();
