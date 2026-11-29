@@ -92,7 +92,11 @@ export function createOperatorSync({windowObj=window,onStatus=()=>{}}={}){
       }
       secret=user?._?.sea||null;
       if(!user.is?.pub||!secret||typeof windowObj.SEA.encrypt!=='function'||typeof windowObj.SEA.decrypt!=='function'){
-        onStatus('Saved on this device · Sign in to sync');
+        // The header identity can be signed in (for example via Google) while no
+        // Gun session exists in this browser; name the state we are actually in.
+        let signedIn=false;
+        try{signedIn=windowObj.localStorage?.getItem('signedIn')==='true'}catch{}
+        onStatus(signedIn?'Saved on this device · Sync session could not be restored':'Saved on this device · Sign in to sync');
         return false;
       }
       const root=user.get(SYNC_NODE);
@@ -115,11 +119,23 @@ export function createOperatorSync({windowObj=window,onStatus=()=>{}}={}){
       return false;
     }
   };
-  const readyPromise=init();
+  // Init used to run exactly once, so a slow relay or a session restored a
+  // moment too late disabled sync for the whole page session. Retry on each
+  // use until it succeeds; both pages re-call load/save on focus/reconnect.
+  let initPromise=null,initSettled=false;
+  const ensureReady=()=>{
+    if(ready)return Promise.resolve(true);
+    if(initPromise&&!initSettled)return initPromise;
+    initSettled=false;
+    initPromise=Promise.resolve().then(init).then(result=>{initSettled=true;return result},()=>{initSettled=true;return false});
+    return initPromise;
+  };
+  const readyPromise=ensureReady();
   return{
     ready:readyPromise,
+    retry:ensureReady,
     async load(localStore){
-      if(!(await readyPromise)||!node)return null;
+      if(!(await ensureReady())||!node)return null;
       onStatus('Checking account history…');
       const [legacy,records]=await Promise.all([once(node,windowObj),deviceRecords(devices,windowObj)]);
       if(legacy?.ciphertext)records.unshift(legacy);
@@ -140,7 +156,7 @@ export function createOperatorSync({windowObj=window,onStatus=()=>{}}={}){
       // Snapshot now and serialize encryption/writes so an older reply cannot finish last.
       const snapshot=structuredClone(store);
       const task=saveQueue.then(async()=>{
-        if(!(await readyPromise)||!writer)return false;
+        if(!(await ensureReady())||!writer)return false;
         try{
           const previous=await once(writer,windowObj);
           let merged=mergeOperatorStores(snapshot,{});
