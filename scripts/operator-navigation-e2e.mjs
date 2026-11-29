@@ -16,6 +16,9 @@ try {
   for (const width of [390, 1280]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: 'block' });
     const pageErrors = [];
+    // Intentionally keep optional discovery pending until the core Helm result is visible.
+    let releaseSitemap;
+    const sitemapGate = new Promise(resolve => { releaseSitemap = resolve; });
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -23,7 +26,9 @@ try {
       const path = url.pathname;
       if (modules.has(path)) return route.fulfill({ contentType: 'text/javascript', body: modules.get(path) });
       if (path === '/operator/') return route.fulfill({ contentType: 'text/html', body: markup });
-      if (path === '/sitemap.xml') return route.fulfill({ contentType: 'application/xml', body: '<urlset/>' });
+      if (path === '/sitemap.xml') {
+        return sitemapGate.then(() => route.fulfill({ contentType: 'application/xml', body: '<urlset/>' }));
+      }
       if (path.endsWith('.css') || path.endsWith('.png') || path.endsWith('.webmanifest')) return route.abort();
       return route.fulfill({ contentType: 'text/html', body: '<h1>Standalone app</h1>' });
     });
@@ -51,7 +56,11 @@ try {
       assert.equal(await top.getAttribute('href'), '/helm/');
     }
     await page.goto(`${origin}/operator/`);
-    await searchHelm();
+    try {
+      await searchHelm();
+    } finally {
+      releaseSitemap();
+    }
     for (const selector of ['.header-actions a[href="/helm/"]', '.app-search-result[data-top-result]']) {
       await page.locator(selector).click();
       await page.waitForURL(`${origin}/helm/`);
