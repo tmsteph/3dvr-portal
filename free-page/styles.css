@@ -484,6 +484,36 @@ textarea {
   line-height: 1.7;
 }
 
+.confirm-email {
+  margin: 0;
+  color: var(--free-ink);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.confirm-email strong {
+  color: var(--free-forest);
+  overflow-wrap: anywhere;
+}
+
+.email-warning {
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgba(146, 104, 0, 0.5);
+  border-radius: 14px;
+  color: #5f4500;
+  background: rgba(240, 187, 88, 0.25);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.email-warning[hidden] {
+  display: none;
+}
+
 .handoff,
 .keep-live {
   display: flex;

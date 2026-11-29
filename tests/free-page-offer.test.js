@@ -166,8 +166,29 @@ test('free page replaces the brief form with an unmissable confirmation panel on
   assert.match(html, /Check your email for a confirmation now/);
   assert.match(html, /live link as soon as your site is ready/);
   assert.match(script, /freePageConfirmation/);
-  assert.match(script, /function showConfirmation\(\)/);
-  assert.match(script, /showConfirmation\(\);/);
+  assert.match(script, /function showConfirmation\(email\)/);
+  assert.match(script, /showConfirmation\(leadEmail\);/);
   assert.match(styles, /\.confirm-card/);
   assert.match(styles, /\.confirm-card\[hidden\]/);
+});
+
+test('free page confirmation echoes the delivery email and offers a wrong-email path', () => {
+  assert.match(html, /id="confirmationEmail"/);
+  assert.match(html, /We’ll send your live link to/);
+  assert.match(html, /id="confirmationReset"/);
+  assert.match(html, /Wrong email\? Submit again/);
+  assert.match(script, /confirmationReset/);
+  assert.match(script, /showBriefFormAgain/);
+  assert.match(script, /confirmationEmail\.textContent = email/);
+  assert.match(styles, /\.confirm-email/);
+});
+
+test('free page warns on placeholder emails without hard-blocking the submit', () => {
+  assert.match(html, /id="emailWarning"/);
+  assert.match(script, /function looksLikePlaceholderEmail/);
+  assert.match(script, /example\\\./);
+  assert.match(script, /showPlaceholderEmailWarning/);
+  assert.match(script, /tap submit again to send it anyway/);
+  assert.match(script, /placeholderWarningEmail !== leadEmail/);
+  assert.match(styles, /\.email-warning/);
 });
