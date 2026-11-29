@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smash Type — chorded smash-input prototype | 3DVR</title>
+  <meta name="description" content="Prototype for 3DVR issue #3948: smash a handful of keys where a word lives on QWERTY and the word is decoded from the burst.">
+  <meta name="robots" content="noindex">
+  <style>
+    :root {
+      --bg: #0c1210;
+      --panel: #131c18;
+      --panel-2: #182420;
+      --ink: #e9f2ec;
+      --muted: #9db4a7;
+      --accent: #d8b36a;
+      --accent-ink: #221a08;
+      --line: #2a3a32;
+      --good: #8fd0a0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Georgia, 'Times New Roman', serif;
+      line-height: 1.5;
+    }
+    main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+    .kicker {
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+      color: var(--accent);
+    }
+    h1 { font-size: 40px; margin: 6px 0 8px; font-weight: 600; }
+    .lede { color: var(--muted); max-width: 62ch; margin: 0 0 24px; }
+    .pad {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+      outline: none;
+      cursor: text;
+    }
+    .pad:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(216,179,106,.18); }
+    .pad .hint {
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 12px; color: var(--muted); letter-spacing: .08em;
+      text-transform: uppercase; margin-bottom: 10px;
+    }
+    #output {
+      font-size: 30px; line-height: 1.45; min-height: 96px;
+      word-wrap: break-word; white-space: pre-wrap;
+    }
+    #output .pending {
+      background: rgba(216,179,106,.22);
+      border-bottom: 2px solid var(--accent);
+      border-radius: 3px; padding: 0 2px;
+    }
+    #output .placeholder { color: var(--muted); font-size: 22px; font-style: italic; }
+    .candidates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; min-height: 40px; }
+    .candidate {
+      font-family: ui-monospace, Menlo, monospace; font-size: 16px;
+      background: var(--panel-2); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 999px;
+      padding: 7px 14px; cursor: pointer;
+    }
+    .candidate.best { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+    .candidate small { opacity: .65; margin-right: 6px; }
+    .readout {
+      margin-top: 18px; display: grid; gap: 6px;
+      font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; color: var(--muted);
+    }
+    .readout b { color: var(--ink); font-weight: 600; }
+    .readout .burst-letters { color: var(--accent); letter-spacing: .18em; }
+    .row { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+    button.action {
+      font-family: ui-monospace, Menlo, monospace; font-size: 14px;
+      background: transparent; color: var(--ink);
+      border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; cursor: pointer;
+    }
+    button.action:hover { border-color: var(--accent); }
+    section.notes { margin-top: 36px; color: var(--muted); max-width: 66ch; }
+    section.notes h2 { color: var(--ink); font-size: 20px; }
+    section.notes li { margin-bottom: 6px; }
+    code { font-family: ui-monospace, Menlo, monospace; color: var(--accent); }
+    footer { margin-top: 40px; color: var(--muted); font-size: 14px; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">3DVR · Calm Hardware · Prototype</p>
+    <h1>Smash Type</h1>
+    <p class="lede">
+      Smash a handful of keys where the word lives. Instead of pressing one key per letter,
+      land your fingers on the patch of keyboard the word sits on, all at once. The burst of
+      keys is the signature; the word is decoded from it. Prototype for
+      <a href="https://github.com/tmsteph/3dvr-portal/issues/3948">issue #3948</a>.
+    </p>
+
+    <div class="pad" id="pad" tabindex="0" role="textbox" aria-label="Smash typing capture surface">
+      <div class="hint">Click here, then type or smash</div>
+      <div id="output"><span class="placeholder">Your words land here…</span></div>
+      <div class="candidates" id="candidates" aria-live="polite"></div>
+      <div class="readout">
+        <div>last burst: <span class="burst-letters" id="burstReadout">—</span></div>
+        <div id="decodeReadout">Bursts of one key type normally. A multi-key burst decodes to the closest word; <b>1–4</b> or a click picks an alternate, <b>Space</b> commits.</div>
+      </div>
+      <div class="row">
+        <button class="action" id="clearBtn" type="button">Clear</button>
+        <button class="action" id="demoBtn" type="button">Try a demo smash: “hello”</button>
+      </div>
+    </div>
+
+    <section class="notes">
+      <h2>How it works</h2>
+      <ul>
+        <li>Keys that land together (overlapping presses, or within about 120&nbsp;ms) are grouped as <b>one burst</b>.</li>
+        <li>The burst's letter set is scored against a built-in list of common English words: how many of the word's letters the burst covers, how much of the burst the word explains, and how close the lengths are. Keys next door on QWERTY count for half, because a smash lands wide.</li>
+        <li>The best match is placed as a pending word (underlined). The next matches sit beside it as alternates. Nothing is hidden: the raw burst is always shown above.</li>
+        <li>Single keys still type single letters, so ordinary typing works on the same surface.</li>
+      </ul>
+      <h2>Honest limits</h2>
+      <ul>
+        <li>QWERTY only, and it needs a physical desktop keyboard. On a phone or tablet there is nothing to smash; this page will just sit there.</li>
+        <li>The word list is a few hundred common words embedded in this page. A word outside the list cannot be decoded yet.</li>
+        <li>Fast ordinary typing can occasionally group into a burst. That is the prototype being a prototype; the alternates are the correction path.</li>
+        <li>No editor, no accounts, nothing leaves the page. It is a decoding experiment, step one of the Calm Hardware milestone.</li>
+      </ul>
+    </section>
+
+    <footer>
+      From the white paper <a href="https://github.com/tmsteph/3dvr-portal/blob/main/docs/whitepapers/calm-hardware-from-scratch.md">Calm Hardware, From Scratch</a> · <a href="../">3DVR Portal</a>
+    </footer>
+  </main>
+
+<script>
+// === SMASH CORE START ===
+// Pure decode logic: no DOM in this block, so it can be lifted out and tested.
+const SMASH_WORDS = ("the of and a an to in is you that it he was for on are as with his they i at be this have from or one had by word but not what all were we when your can said there use each which she do how their if will up other about out many then them these so some her would make like him into time has look two more write go see number no way could people my than first water been call who oil its now find long down day did get come made may part over new sound take only little work know place year live me back give most very after thing our just name good sentence man think say great where help through much before line right too mean old any same tell boy follow came want show also around form three small set put end does another well large must big even such because turn here why ask went men read need land different home us move try kind hand picture again change off play spell air away animal house point page letter mother answer found study still learn should world high every near add food between own below country plant last school father keep tree never start city earth eye light thought head under story saw left few while along might close something seem next hard open example begin life always those both paper together got group often run hello keyboard smash type typing words letters fingers hands hand fast slow calm wood metal linen cork paper screen study lesson think thinking guide open source community member scratch build built page site web free own stack portal operator helm test demo prototype yes no thanks please good morning night today tomorrow week month year work home life love make made time day way man world thing see saw look looked want wanted need needed know knew feel felt think thought tell told ask asked help helped play played move moved live lived try tried talk talked turn turned start started show showed hear heard let lets put set end ended read mean means keep kept begin began seem seemed talk help turn start show hear play run runs ran dog cat sun moon star rain snow wind fire sea hill tree flower garden farm field river road town city village book books story stories song sing dance happy sad glad angry tired hungry thirsty sleep dream wake eat drink cook bread fruit apple banana orange grape lemon milk cheese egg rice bean corn fish bird duck horse cow pig sheep goat bear wolf fox deer mouse rabbit snake frog money price free cost buy sell pay paid shop store market school teacher student friend family mother father sister brother baby child children people person body head eye ear nose mouth tooth tongue neck arm leg foot feet toe finger hair face smile laugh cry walk jump swim fly drive ride bike car bus train boat plane ship door window room house kitchen bed chair table floor wall roof key lock watch clock phone computer mouse screen button sound music picture color red blue green yellow orange purple pink brown black white gray gold silver question answer problem idea mind heart day night week month year spring summer fall winter morning evening today tomorrow yesterday").split(/\s+/);
+
+const QWERTY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const SMASH_NEIGHBORS = {};
+for (const row of QWERTY_ROWS) {
+  for (let i = 0; i < row.length; i++) {
+    const ch = row[i];
+    const n = [];
+    if (i > 0) n.push(row[i - 1]);
+    if (i < row.length - 1) n.push(row[i + 1]);
+    SMASH_NEIGHBORS[ch] = n;
+  }
+}
+// A couple of cross-row neighbours a real smash catches (index/middle fingers drift vertically).
+const EXTRA_NEIGHBORS = { e: ["d"], d: ["e"], r: ["f"], f: ["r"], t: ["g"], g: ["t"], u: ["j"], j: ["u"], i: ["k"], k: ["i"], o: ["l"], l: ["o"], h: ["g", "j"], b: ["g", "h"], n: ["h", "j"], v: ["f", "g"], c: ["d", "f"], x: ["s", "d"], z: ["a", "s"] };
+for (const [ch, extra] of Object.entries(EXTRA_NEIGHBORS)) {
+  SMASH_NEIGHBORS[ch] = Array.from(new Set([...(SMASH_NEIGHBORS[ch] || []), ...extra]));
+}
+
+function smashScore(word, burstSet) {
+  const wset = new Set(word);
+  let exact = 0, soft = 0;
+  for (const ch of wset) {
+    if (burstSet.has(ch)) { exact += 1; soft += 1; }
+    else if ([...burstSet].some((b) => (SMASH_NEIGHBORS[b] || []).includes(ch))) soft += 0.5;
+  }
+  const exactCoverage = exact / wset.size;
+  const softCoverage = soft / wset.size;
+  let useful = 0;
+  for (const b of burstSet) {
+    if (wset.has(b)) useful += 1;
+    else if ((SMASH_NEIGHBORS[b] || []).some((n) => wset.has(n))) useful += 0.5;
+  }
+  const precision = useful / burstSet.size;
+  // A smash lands wide, so burst size overstates the intended length; only penalise past a slack of 3.
+  const lenPenalty = Math.max(0, Math.abs(word.length - burstSet.size) - 3) * 0.03;
+  return exactCoverage * 0.5 + softCoverage * 0.2 + precision * 0.3 - lenPenalty;
+}
+
+function smashDecode(burstLetters, limit = 4) {
+  const burstSet = new Set(burstLetters);
+  if (burstSet.size === 0) return [];
+  if (burstSet.size === 1) return [{ word: burstLetters[0], score: 1 }];
+  const scored = [];
+  for (const word of SMASH_WORDS) {
+    if (word.length > burstSet.size + 4) continue;
+    const s = smashScore(word, burstSet);
+    if (s > 0.25) scored.push({ word, score: Math.round(s * 1000) / 1000 });
+  }
+  scored.sort((a, b) => b.score - a.score || a.word.length - b.word.length || a.word.localeCompare(b.word));
+  // De-duplicate and cap.
+  const seen = new Set();
+  const out = [];
+  for (const item of scored) {
+    if (seen.has(item.word)) continue;
+    seen.add(item.word);
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+// === SMASH CORE END ===
+</script>
+
+<script>
+(function () {
+  const pad = document.getElementById('pad');
+  const output = document.getElementById('output');
+  const candidatesEl = document.getElementById('candidates');
+  const burstReadout = document.getElementById('burstReadout');
+  const decodeReadout = document.getElementById('decodeReadout');
+
+  const BURST_WINDOW_MS = 120;   // keys landing within this window of the burst start group together
+  const BURST_MAX_MS = 400;      // a burst is force-closed this long after it starts
+
+  let committed = '';            // finished text
+  let pending = null;            // { candidates: [{word, score}], chosen: index, burst: [letters] }
+  const pressed = new Set();     // physically held keys right now
+  let burst = null;              // { letters: [], startedAt: number, timer: id }
+
+  function render() {
+    output.innerHTML = '';
+    if (!committed && !pending) {
+      const span = document.createElement('span');
+      span.className = 'placeholder';
+      span.textContent = 'Your words land here…';
+      output.appendChild(span);
+    } else {
+      output.appendChild(document.createTextNode(committed));
+      if (pending) {
+        const span = document.createElement('span');
+        span.className = 'pending';
+        span.textContent = pending.candidates[pending.chosen].word;
+        output.appendChild(span);
+      }
+    }
+    candidatesEl.innerHTML = '';
+    if (pending && pending.candidates.length > 1) {
+      pending.candidates.forEach((cand, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'candidate' + (idx === pending.chosen ? ' best' : '');
+        const num = document.createElement('small');
+        num.textContent = String(idx + 1);
+        btn.appendChild(num);
+        btn.appendChild(document.createTextNode(cand.word));
+        btn.addEventListener('click', () => { pending.chosen = idx; render(); pad.focus(); });
+        candidatesEl.appendChild(btn);
+      });
+    }
+  }
+
+  function commitPending(withSpace) {
+    if (!pending) return;
+    committed += pending.candidates[pending.chosen].word;
+    pending = null;
+    if (withSpace) committed += ' ';
+    render();
+  }
+
+  function finishBurst() {
+    if (!burst) return;
+    const letters = burst.letters.slice();
+    burst = null;
+    if (letters.length === 0) return;
+    burstReadout.textContent = letters.join(' ');
+    if (letters.length === 1) {
+      if (pending) commitPending(true);
+      committed += letters[0];
+      decodeReadout.innerHTML = 'Single key: typed as-is.';
+      render();
+      return;
+    }
+    const candidates = smashDecode(letters, 4);
+    if (pending) commitPending(true);
+    if (candidates.length === 0) {
+      // Nothing close in the word list: fall back to the literal letters so nothing is lost.
+      committed += letters.join('');
+      decodeReadout.innerHTML = 'No word in the list is close to that burst, so the raw letters were typed. The list is a few hundred common words; this one may not be in it yet.';
+      render();
+      return;
+    }
+    pending = { candidates, chosen: 0, burst: letters };
+    decodeReadout.innerHTML = 'Burst of <b>' + letters.length + '</b> keys decoded. Best match <b>' +
+      candidates[0].word + '</b> (score ' + candidates[0].score + '). Press <b>1–4</b> or click for an alternate, <b>Space</b> to commit.';
+    render();
+  }
+
+  function startBurst(letter) {
+    burst = { letters: [letter], startedAt: performance.now(), timer: null };
+    burst.timer = setTimeout(finishBurst, BURST_MAX_MS);
+  }
+
+  function feedKey(letter) {
+    const now = performance.now();
+    if (!burst) { startBurst(letter); return; }
+    if (now - burst.startedAt <= BURST_WINDOW_MS || pressed.size > 0) {
+      if (!burst.letters.includes(letter)) burst.letters.push(letter);
+      return;
+    }
+    finishBurst();
+    startBurst(letter);
+  }
+
+  pad.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (key === ' ' || key === 'Enter') {
+      event.preventDefault();
+      if (pending) commitPending(true);
+      else if (key === ' ') committed += ' ';
+      render();
+      return;
+    }
+    if (key === 'Backspace') {
+      event.preventDefault();
+      if (pending) { pending = null; decodeReadout.textContent = 'Pending word discarded.'; }
+      else committed = committed.slice(0, -1);
+      render();
+      return;
+    }
+    if (pending && /^[1-4]$/.test(key)) {
+      const idx = Number(key) - 1;
+      if (idx < pending.candidates.length) { pending.chosen = idx; render(); }
+      event.preventDefault();
+      return;
+    }
+    if (/^[a-zA-Z]$/.test(key)) {
+      event.preventDefault();
+      const letter = key.toLowerCase();
+      pressed.add(letter);
+      feedKey(letter);
+    }
+  });
+
+  pad.addEventListener('keyup', (event) => {
+    const letter = event.key.toLowerCase();
+    pressed.delete(letter);
+    if (burst && pressed.size === 0) {
+      // All fingers up: if we are past the grouping window, close the burst now;
+      // if still inside it, let the window close it so near-simultaneous keys group.
+      const elapsed = performance.now() - burst.startedAt;
+      if (elapsed >= BURST_WINDOW_MS) {
+        clearTimeout(burst.timer);
+        finishBurst();
+      } else {
+        clearTimeout(burst.timer);
+        burst.timer = setTimeout(finishBurst, BURST_WINDOW_MS - elapsed);
+      }
+    }
+  });
+
+  pad.addEventListener('blur', () => { if (burst) { clearTimeout(burst.timer); finishBurst(); } });
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    committed = ''; pending = null; burst = null; pressed.clear();
+    burstReadout.textContent = '—';
+    decodeReadout.textContent = 'Cleared.';
+    render(); pad.focus();
+  });
+
+  document.getElementById('demoBtn').addEventListener('click', () => {
+    // A canned smash around h-e-l-l-o: the word's letters plus the neighbours a wide landing catches.
+    const demo = ['h', 'e', 'l', 'o', 'g', 'j', 'k', 'p'];
+    burstReadout.textContent = demo.join(' ');
+    if (pending) commitPending(true);
+    const candidates = smashDecode(demo, 4);
+    if (candidates.length) {
+      pending = { candidates, chosen: 0, burst: demo };
+      decodeReadout.innerHTML = 'Demo burst decoded. Best match <b>' + candidates[0].word + '</b>. Press <b>Space</b> to commit it.';
+    }
+    render(); pad.focus();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
