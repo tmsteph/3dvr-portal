@@ -16,6 +16,24 @@ const require = createRequire(import.meta.url);
 const { runOnce: runPrivateWorkerOnce } = require('../scripts/ops/operator-private-worker.cjs');
 const workerQueue = require('../apps/agent/thomas-agent/node/agent-task-queue.js');
 
+test('private worker does not count a lost claim or skipped attempt as processed', async () => {
+  const task = { id: 'operator-http-synthetic-claim-race', status: 'queued', backend: 'codex', unsafe: false };
+  let attempts = 0;
+  const queue = {
+    listTasks: async () => [task],
+    canWorkerRunTask: () => ({ ok: true }),
+    runQueuedTask: async () => {
+      attempts++;
+      return { ok: false, skipped: true, reason: 'claimed by another worker' };
+    },
+  };
+  assert.equal(await runPrivateWorkerOnce(queue), 0);
+  assert.equal(attempts, 1);
+  assert.equal(await runPrivateWorkerOnce({
+    ...queue, runQueuedTask: async () => ({ ok: true, result: { stdout: 'synthetic result' } }),
+  }), 1);
+});
+
 function isolatedCrmFixture(dir) {
   const gunModule = require.resolve('gun');
   const childOpts = { cwd: dir, env: { HOME: dir, PATH: process.env.PATH || '',
