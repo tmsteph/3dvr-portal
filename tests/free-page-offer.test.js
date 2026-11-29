@@ -18,7 +18,7 @@ const demoPages = {
 };
 
 test('free page offer promises a real free live website', () => {
-  assert.match(html, /Get a simple website live for free/);
+  assert.match(html, /Get a free one-page website/);
   assert.match(html, /publish it on a 3DVR-hosted address/);
   assert.match(html, /email you the live link/);
   assert.match(html, /Request my free live site/);
@@ -145,6 +145,19 @@ test('sample demo sites are complete, noindex, clearly samples, and hand back to
   assert.match(demoStyles, /overflow-x:\s*clip/);
   assert.match(script, /prefillOfferFromLink/);
   assert.match(script, /URLSearchParams\(window\.location\.search\)\.get\('offer'\)/);
+});
+
+test('free page leads with the samples and links them from inside the brief', () => {
+  assert.match(html, /Get a free one-page website/);
+  assert.match(html, /Tap a sample, see a finished site/);
+  assert.match(html, /class="hero-samples"/);
+  assert.ok(
+    html.indexOf('id="demo"') < html.indexOf('id="how"'),
+    'samples must sit in the hero, before the how-it-works section'
+  );
+  assert.match(html, /Not sure what to write\? Start from a sample/);
+  assert.match(styles, /\.hero-samples/);
+  assert.match(styles, /\.sample-strip/);
 });
 
 test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
