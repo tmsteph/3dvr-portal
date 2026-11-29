@@ -99,3 +99,15 @@ test('free page brief submits directly into the live-site build queue with email
   assert.match(html, /Submit once\. We’ll return with the live site/);
   assert.match(html, /name="website"[^>]*hidden/);
 });
+
+test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
+  assert.match(html, /id="freePageConfirmation"[^>]*hidden/);
+  assert.match(html, /confirm-heading">Request received/);
+  assert.match(html, /Check your email for a confirmation now/);
+  assert.match(html, /live link as soon as your site is ready/);
+  assert.match(script, /freePageConfirmation/);
+  assert.match(script, /function showConfirmation\(\)/);
+  assert.match(script, /showConfirmation\(\);/);
+  assert.match(styles, /\.confirm-card/);
+  assert.match(styles, /\.confirm-card\[hidden\]/);
+});

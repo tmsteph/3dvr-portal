@@ -395,6 +395,48 @@ textarea {
   resize: vertical;
 }
 
+.brief-card[hidden],
+.confirm-card[hidden] {
+  display: none;
+}
+
+.confirm-card {
+  grid-column: 2;
+  align-content: start;
+  justify-items: start;
+  border-color: rgba(31, 95, 67, 0.45);
+}
+
+.confirm-badge {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border: 2px solid rgba(19, 35, 27, 0.28);
+  border-radius: 999px;
+  color: #fff9e9;
+  background: var(--free-forest);
+  box-shadow: 6px 6px 0 rgba(19, 35, 27, 0.12);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.6rem;
+  font-weight: 900;
+}
+
+.confirm-heading {
+  margin: 0;
+  font-size: clamp(2.2rem, 4vw, 3.2rem);
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+}
+
+.confirm-copy {
+  margin: 0;
+  color: var(--free-muted);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.05rem;
+  line-height: 1.7;
+}
+
 .handoff,
 .keep-live {
   display: flex;
@@ -490,6 +532,10 @@ footer {
   .brief-section,
   .example-grid {
     grid-template-columns: 1fr;
+  }
+
+  .confirm-card {
+    grid-column: auto;
   }
 
   .hero {
