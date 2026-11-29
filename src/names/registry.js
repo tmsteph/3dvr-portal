@@ -11,6 +11,11 @@
 //
 // Writes are atomic (write a temp file, then rename over the registry) and
 // serialized in-process, so a crash mid-write can never tear the file.
+//
+// Loads fail closed: only a missing file means "no claims yet". A registry
+// that exists but cannot be read or parsed raises an error instead of
+// reading as empty, because treating it as empty would let the next claim
+// save over every existing ownership record.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,16 +45,35 @@ export function createNameRegistry(options = {}) {
     return run;
   };
 
+  function loadError(problem, cause) {
+    const error = new Error(
+      `Names registry at ${registryPath} ${problem}; refusing to use it so existing claims are not lost.`
+    );
+    error.code = 'NAMES_REGISTRY_LOAD_FAILED';
+    error.statusCode = 503;
+    if (cause) error.cause = cause;
+    return error;
+  }
+
   async function load() {
+    let raw;
     try {
-      const parsed = JSON.parse(await readFile(registryPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && parsed.names && typeof parsed.names === 'object') {
-        return { version: 1, names: parsed.names };
-      }
-    } catch {
-      // A missing or unreadable registry reads as empty; claims recreate it.
+      raw = await readFile(registryPath, 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') return emptyRegistry();
+      throw loadError('could not be read', error);
     }
-    return emptyRegistry();
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw loadError('does not contain valid JSON', error);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+      || !parsed.names || typeof parsed.names !== 'object' || Array.isArray(parsed.names)) {
+      throw loadError('does not match the expected { names: { ... } } shape');
+    }
+    return { version: 1, names: parsed.names };
   }
 
   async function save(data) {
