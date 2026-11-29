@@ -217,6 +217,21 @@ copyButton?.addEventListener('click', async () => {
   }
 });
 
+function prefillOfferFromLink() {
+  if (!form || !mailtoLink) return;
+  const offer = String(new URLSearchParams(window.location.search).get('offer') || '')
+    .replace(/[\u0000-\u001f<>]/g, '')
+    .trim()
+    .slice(0, 600);
+  if (!offer) return;
+  const offerField = form.querySelector('textarea[name="offer"]');
+  if (!offerField || offerField.value.trim()) return;
+  offerField.value = offer;
+  mailtoLink.href = buildMailto(new FormData(form));
+}
+
+prefillOfferFromLink();
+
 if (form && mailtoLink && handoffCopy) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
