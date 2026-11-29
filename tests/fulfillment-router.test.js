@@ -170,3 +170,27 @@ test('incomplete or malformed issue lookup cannot trigger fulfillment creation',
     assert.notEqual(calls[0].options.method, 'POST');
   }
 });
+
+
+test('unrecognized offer metadata stays private even in the GitHub issue payload', async () => {
+  for (const key of ['offer', 'offer_id', 'product_key', 'custom_label']) {
+    const event = checkoutEvent({
+      metadata: { source: 'autobusiness', [key]: 'private@example.invalid @customer-test <script>' }
+    });
+    const calls = [];
+    const result = await dispatchPaidCheckout(event, {
+      config: { GITHUB_TOKEN: 'synthetic' },
+      fetchImpl: async (url, options = {}) => {
+        calls.push({ url, options });
+        return { ok: true, json: async () => url.includes('/search/issues') ? { items: [] } : { number: 123 } };
+      }
+    });
+    assert.equal(result.ticket.status, 'created');
+    assert.equal(calls.length, 2);
+    assert.match(result.order.privateSummary, /private@example\.invalid/);
+    const payload = JSON.parse(calls[1].options.body);
+    assert.match(payload.body, /Offer:\*\* autobusiness-order/);
+    assert.match(payload.title, /autobusiness order/);
+    assert.doesNotMatch(payload.title + payload.body, /private@example\.invalid|@customer-test|<script>/);
+  }
+});
