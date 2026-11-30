@@ -27,6 +27,36 @@ def event(method, **params):
 
 
 class NativeTests(unittest.TestCase):
+    def test_native_failure_receipt_is_bounded_and_operator_only(self):
+        private = {'taskMode': True}
+        cases = [(native.NativeProtocolFailure(code), code) for code in
+                 ('stream_eof', 'interactive_request', 'rpc_rejected', 'turn_rejected', 'turn_incomplete')]
+        cases += [(native.NativeEmptyReply('SECRET'), 'empty_final_reply'),
+                  (TimeoutError('SECRET'), 'native_timeout'),
+                  (native.NativeProtocolFailure('SECRET'), 'native_unknown'),
+                  (RuntimeError('SECRET'), 'native_unknown')]
+        for error, code in cases:
+            with self.subTest(code=code):
+                result = native.failure_receipt(error, private)
+                self.assertFalse(result['ok'])
+                self.assertTrue(result['error'].endswith('[' + code + ']'))
+                self.assertNotIn('SECRET', result['error'])
+                self.assertNotIn('[', native.failure_receipt(error, {})['error'])
+
+    def test_empty_completed_turn_reports_distinct_failure_without_success(self):
+        request = {'message': 'synthetic', 'taskMode': True}
+        prefix = [{'id': 1, 'result': {'turn': {'id': 'one'}}}]
+        for events, code in [
+            ([{'id': 1, 'error': {'message': 'SECRET'}}], 'turn_rejected'),
+            (prefix + [event('turn/completed', turn={'id': 'one', 'status': 'failed'})], 'turn_incomplete'),
+            (prefix + [event('turn/completed', turn={'id': 'one', 'status': 'completed'})], 'empty_final_reply')]:
+            with self.subTest(code=code), self.assertRaises((RuntimeError, ValueError)) as failure:
+                native.run_turn(Events(events), 'thread-one', request, lambda _: None)
+            result = native.failure_receipt(failure.exception, request)
+            self.assertFalse(result['ok'])
+            self.assertTrue(result['error'].endswith('[' + code + ']'))
+            self.assertNotIn('SECRET', result['error'])
+
     def test_final_receipt_requires_completed_turn_and_authoritative_item(self):
         prefix = [{'id': 1, 'result': {'turn': {'id': 'turn-one'}}},
                   event('item/agentMessage/delta', itemId='message-one', delta='Partial'),

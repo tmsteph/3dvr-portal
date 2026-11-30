@@ -22,6 +22,34 @@ MAX_LINE = 1024 * 1024
 MAX_WIRE = 32 * 1024 * 1024
 MAX_REPLY = 120000
 
+
+class NativeProtocolFailure(RuntimeError):
+    pass
+
+
+class NativeEmptyReply(ValueError):
+    pass
+
+
+# Only constant diagnostic categories may leave the native process. Never
+# forward provider error text, stderr, prompts, paths or response bodies.
+NATIVE_PROTOCOL_CODES = frozenset(('stream_eof', 'interactive_request',
+    'rpc_rejected', 'turn_rejected', 'turn_incomplete'))
+
+
+def failure_receipt(error, request):
+    message = 'Native Codex did not complete this request. Check History before resending; use New chat after an uncertain turn.'
+    if isinstance(request, dict) and request.get('taskMode') is True:
+        code = 'native_unknown'
+        if isinstance(error, NativeProtocolFailure) and len(error.args) == 1 and isinstance(error.args[0], str) and error.args[0] in NATIVE_PROTOCOL_CODES:
+            code = error.args[0]
+        elif isinstance(error, NativeEmptyReply):
+            code = 'empty_final_reply'
+        elif isinstance(error, TimeoutError):
+            code = 'native_timeout'
+        message += ' [' + code + ']'
+    return {'ok': False, 'error': message}
+
 # Human-scale activity lines for tool items, forwarded to the client as
 # live progress while a turn runs (the handler stores the latest one on
 # the turn's receipt as its preview activity). Only item kinds that mean
@@ -131,7 +159,7 @@ class Client:
                 raise TimeoutError('Codex deadline')
             chunk = os.read(self.process.stdout.fileno(), 65536)
             if not chunk:
-                raise RuntimeError('Codex stream ended')
+                raise NativeProtocolFailure('stream_eof')
             self.received += len(chunk)
             self.buffer += chunk
             if self.received > MAX_WIRE or (b'\n' not in self.buffer and len(self.buffer) > MAX_LINE):
@@ -143,7 +171,7 @@ class Client:
         if 'method' in message and 'id' in message:
             # No approval, user-input, or dynamic tool request may silently succeed.
             self.write({'id': message['id'], 'error': {'code': -32601, 'message': 'Unavailable in Helm chat pilot'}})
-            raise RuntimeError('Unsupported interactive request')
+            raise NativeProtocolFailure('interactive_request')
         return message
 
     def rpc(self, method, params):
@@ -152,7 +180,7 @@ class Client:
             message = self.read()
             if message.get('id') == request_id:
                 if 'error' in message:
-                    raise RuntimeError('Codex request failed')
+                    raise NativeProtocolFailure('rpc_rejected')
                 return message['result']
 
     def close(self):
@@ -197,7 +225,7 @@ def run_turn(client, thread_id, request, on_delta, on_activity=None, model=MODEL
         params = event.get('params', {})
         if event.get('id') == request_id:
             if 'error' in event:
-                raise RuntimeError('Turn rejected')
+                raise NativeProtocolFailure('turn_rejected')
             turn_id = event['result']['turn']['id']
         method = event.get('method')
         if method is None:
@@ -235,10 +263,12 @@ def run_turn(client, thread_id, request, on_delta, on_activity=None, model=MODEL
         elif method == 'turn/completed':
             turn = params['turn']
             if not turn_id or turn.get('id') != turn_id or turn.get('status') != 'completed':
-                raise RuntimeError('Turn did not complete')
+                raise NativeProtocolFailure('turn_incomplete')
             reply = '\n\n'.join(final.values())
-            if not reply.strip() or len(reply.encode()) > MAX_REPLY:
-                raise ValueError('Empty or oversized final reply')
+            if not reply.strip():
+                raise NativeEmptyReply('Empty final reply')
+            if len(reply.encode()) > MAX_REPLY:
+                raise ValueError('Oversized final reply')
             return reply
 
 
@@ -375,9 +405,10 @@ def interrupted(_signum, _frame):
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
+    request = None
     try:
         raw = sys.argv[1]
         request = json.loads(base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)))
         print(json.dumps(main(request)), flush=True)
-    except Exception:
-        print(json.dumps({'ok': False, 'error': 'Native Codex did not complete this request. Check History before resending; use New chat after an uncertain turn.'}), flush=True)
+    except Exception as error:
+        print(json.dumps(failure_receipt(error, request)), flush=True)
