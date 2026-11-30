@@ -18,6 +18,11 @@ const PRIVATE_ROOT_FILES = new Set([
 
 export function isPrivateStaticPath(pathname) {
   const clean = String(pathname || '/');
+  // OpenShow ships its local SQLite backend alongside its browser application.
+  if (clean.startsWith('/show-control/open-show/')) {
+    const relative = clean.slice('/show-control/open-show/'.length);
+    return !/^(?:index\.html|LICENSE|DEVELOPMENT_MAP\.md|mvp\/(?:index\.html|src\/[a-zA-Z]+\.mjs)?|src\/engine\/cueState\.mjs)?$/.test(relative);
+  }
   if (PUBLIC_SHARED_MODULES.has(clean)) return false;
   return PRIVATE_ROOT_FILES.has(clean)
     || PRIVATE_PREFIXES.some(prefix => clean === prefix.slice(0, -1) || clean.startsWith(prefix));

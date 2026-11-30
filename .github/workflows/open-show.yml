@@ -1,0 +1,27 @@
+name: OpenShow
+
+on:
+  pull_request:
+    paths: ['show-control/open-show/**', '.github/workflows/open-show.yml']
+  push:
+    paths: ['show-control/open-show/**', '.github/workflows/open-show.yml']
+    branches:
+      - main
+
+jobs:
+  lint-and-test:
+    defaults:
+      run:
+        working-directory: show-control/open-show
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: show-control/open-show/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run validate:showfile
+      - run: npm test

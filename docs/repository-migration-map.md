@@ -19,6 +19,7 @@ Independent deployment, packaging, installation, or release is not by itself a r
 
 | Repository | Canonical continuation | Treatment |
 | --- | --- | --- |
+| `open-show` | `show-control/open-show/` | Playback desk, cue engine, assets, local SQLite API and tests. Standalone repository retains history and prior issues. |
 | `browser-life` | `life-lab/` | Keep as project ancestry/reference. Life Lab now owns active artificial-life work. |
 | `3dvr-digital-organism` | `apps/agent/` + Portal organism surfaces | Keep as public architecture/reference while runtime work stays in Portal. |
 | `tommyOS` / DaedalOS lineage | `3dvr-os/` + `apps/computing/` | Keep as Labs/reference; proven ideas graduate into 3DVR OS. |
