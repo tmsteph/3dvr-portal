@@ -236,3 +236,10 @@ const cases = [
 for (const [name, d, cs, ls, seen, expected] of cases) {
   test(name, () => assert.deepEqual(correlateFreeSiteBounce({ ...dsn, ...d }, cs.map(c => ({ ...confirmation, ...c })), ls.map(l => ({ ...lead, ...l })), seen), expected));
 }
+
+test('request ID collision across different outbound messages fails closed', () => {
+  assert.deepEqual(correlateFreeSiteBounce(dsn, [confirmation, { ...confirmation, messageId: '<other@3dvr.tech>', recipient: 'other@example.invalid', leadId: 'other' }], [lead]), { outcome: 'unresolved' });
+});
+test('request ID collision does not get reported as a harmless duplicate', () => {
+  assert.deepEqual(correlateFreeSiteBounce(dsn, [confirmation, { ...confirmation, messageId: '<other@3dvr.tech>' }], [lead], ['free-site-bounce-req-1']), { outcome: 'unresolved' });
+});
