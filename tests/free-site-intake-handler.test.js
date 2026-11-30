@@ -28,7 +28,7 @@ function fixture(t, sendOverride, realLimits = false) {
     await handler({method:'POST',headers:{'idempotency-key':retryKey},body:{name:'Synthetic',email:'a+b@example.invalid',offer:'Synthetic test website',...overrides}},response);
     return response;
   }
-  return { request, calls, buckets, db };
+  return { request, calls, buckets, db, intakeStore };
 }
 test('actual HTTP handler replays identical request without a second SMTP send', async t=>{
   const {request,calls,buckets}=fixture(t);
@@ -92,4 +92,21 @@ test('real limiter: even accepted read-only replays remain IP limited', async t=
   for(let i=0;i<8;i++) assert.equal((await request()).code,200);
   assert.equal((await request()).code,429);
   assert.equal(calls.length,2);
+});
+
+test('real limiter: a reserved replay that could send mail still needs send allowance', async t=>{
+  const {request,calls,intakeStore}=fixture(t,undefined,true);
+  const key=randomUUID();
+  const {requestId}=intakeStore.reserve({clientKey:key,name:'Synthetic',email:'a+b@example.invalid',offer:'Synthetic test website',owner:'owner@example.invalid'});
+  assert.equal((await request()).code,200);
+  assert.equal((await request({},randomUUID())).code,200);
+  assert.equal((await request({},key)).code,429);
+  assert.equal(intakeStore.owners.get(requestId).state,'reserved');
+  assert.equal(intakeStore.confirmations.get(requestId).state,'reserved');
+  assert.equal(calls.length,4);
+  assert.equal(intakeStore.owners.begin(requestId),true);
+  assert.equal(intakeStore.owners.markAccepted(requestId),true);
+  assert.equal((await request({},key)).code,429);
+  assert.equal(intakeStore.confirmations.get(requestId).state,'reserved');
+  assert.equal(calls.length,4);
 });
