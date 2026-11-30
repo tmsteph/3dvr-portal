@@ -23,7 +23,7 @@ export function createFreeSiteIntakeStore(db) {
     markAccepted: id => transition(id, 'sending', 'accepted'),
     markUncertain: id => transition(id, 'sending', 'uncertain')
   };
-  function reserve({ clientKey, name, email, offer, owner }) {
+  function normalizeIntake({ clientKey, name, email, offer, owner }) {
     // Caller passes the same validated, normalized fields used to compose mail.
     if (typeof clientKey !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientKey)
       || ![name,email,offer,owner].every(v => typeof v === 'string' && v.length > 0)
@@ -34,6 +34,24 @@ export function createFreeSiteIntakeStore(db) {
     email = normalize(email);
     owner = normalize(owner);
     const hash = createHash('sha256').update(JSON.stringify([name,email,offer,owner])).digest('hex');
+    return { clientKey, email, owner, hash };
+  }
+  // This path never reserves, claims or sends mail. Only exact matching
+  // payloads can read back a terminal or in-flight outcome.
+  function replayStatus(input) {
+    const { clientKey, hash } = normalizeIntake(input);
+    const existing = lookup.get(clientKey);
+    if (!existing) return 'missing';
+    if (existing.payloadHash !== hash) return 'conflict';
+    const confirmation = confirmations.get(existing.requestId);
+    if (!confirmation) return 'pending';
+    if (existing.state === 'reserved') return 'requires-send';
+    if (existing.state !== 'accepted') return 'pending';
+    if (confirmation.state === 'reserved') return 'requires-send';
+    return confirmation.state === 'accepted' ? 'accepted' : 'pending';
+  }
+  function reserve(input) {
+    const { clientKey, email, owner, hash } = normalizeIntake(input);
     db.exec('BEGIN IMMEDIATE');
     try {
       const existing = lookup.get(clientKey);
@@ -56,7 +74,7 @@ export function createFreeSiteIntakeStore(db) {
       throw error;
     }
   }
-  return { reserve, owners, confirmations };
+  return { reserve, replayStatus, owners, confirmations };
 }
 
 // Accept only exact SMTP envelopes. One owner claim and one confirmation claim.
