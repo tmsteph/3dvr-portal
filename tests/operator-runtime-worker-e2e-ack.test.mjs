@@ -29,7 +29,8 @@ function fakeResponse(status, result) {
 }
 function simulate({ env = baseEnv, admission = fakeResponse(202, {ok:true}),
   preflight = fakeResponse(404, {ok:false, missing:true}),
-  statuses = [fakeResponse(200, {ok:true, record:receipt})], expectedDigest = expectedRequestDigest } = {}) {
+  statuses = [fakeResponse(200, {ok:true, record:receipt})], expectedDigest = expectedRequestDigest,
+  statusDelayMs = 0 } = {}) {
   const requests = [];
   const logs = [];
   // Keep the injected admission clock on the same epoch as the receipt fixtures.
@@ -57,6 +58,7 @@ function simulate({ env = baseEnv, admission = fakeResponse(202, {ok:true}),
     if (!admissionSeen) return preflight;
     const status = statuses[Math.min(statusIndex++, statuses.length - 1)];
     const payload = await status.json();
+    clock += statusDelayMs;
     return fakeResponse(status.status, {...payload, requestId: payload.requestId ?? body.requestId});
   };
   const run = () => runOperatorRuntimeE2E({ env, fetchImpl, log: message => logs.push(message),
@@ -309,4 +311,17 @@ test('synthetic prospect rejects altered, extra, missing or truncated result fie
     await assert.rejects(probe.run(),/exact synthetic prospect/);
     assert.ok(!probe.logs.includes('E2E_PASS=true'));
   }
+});
+
+
+test('a completion returned at or after the polling deadline is not a successful bounded canary', async () => {
+  for (const statusDelayMs of [1000, 1001, 15000]) {
+    const probe = simulate({ statusDelayMs });
+    await assert.rejects(probe.run(), /Signed task did not complete/);
+    assert.deepEqual(probe.requests.map(r => r.action), ['status', 'enqueue', 'status']);
+    assert.ok(!probe.logs.includes('E2E_PASS=true'));
+  }
+  const beforeDeadline = simulate({ statusDelayMs: 999 });
+  await beforeDeadline.run();
+  assert.ok(beforeDeadline.logs.includes('E2E_PASS=true'));
 });
