@@ -104,6 +104,10 @@ export function createRevenueLeadWorkItem(input = {}) {
   if (stage === 'won') {
     throw new TypeError('won revenue stage requires an authenticated payment provider adapter');
   }
+  // A closed lead is terminal and must never be eligible for a worker lease.
+  if (stage === 'lost' && input.state && input.state !== 'done') {
+    throw new TypeError('lost revenue stage requires a completed work item');
+  }
   if (input.state === 'done' && stage !== 'lost') {
     throw new TypeError('completed revenue lead requires a verified terminal stage');
   }
@@ -115,7 +119,7 @@ export function createRevenueLeadWorkItem(input = {}) {
     domain: 'revenue',
     workflow: 'lead-to-sale',
     priority: input.priority || 'normal',
-    state: input.state || 'ready',
+    state: input.state || (stage === 'lost' ? 'done' : 'ready'),
     risk: input.risk || 'low',
     owner: input.owner || 'revenue-manager',
     dependencies: input.dependencies,
