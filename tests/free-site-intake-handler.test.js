@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { createFreeSiteRequestEmailHandler } from '../api/calendar/reminder-email.js';
+import { createFreeSiteIntakeStore } from '../src/outreach/free-site-intake-store.js';
+
+function fixture(t, sendOverride) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const intakeStore = createFreeSiteIntakeStore(db);
+  const calls = [];
+  const buckets = [];
+  const accept = mail => ({messageId:mail.messageId,accepted:[mail.to],rejected:[]});
+  const handler = createFreeSiteRequestEmailHandler({
+    config: { GMAIL_USER:'owner@example.invalid' }, intakeStore,
+    mailTransport: { async sendMail(mail) {
+      calls.push(mail);
+      return sendOverride ? sendOverride(mail,calls.length,accept) : accept(mail);
+    }},
+    sourceFor: ()=>'synthetic',
+    protection: { consume(value) { buckets.push(value); return 0; }, fingerprint:()=> 'synthetic' }
+  });
+  const key = randomUUID();
+  async function request(overrides={}, retryKey=key) {
+    const response = { code:0, payload:null, setHeader(){}, status(code){this.code=code;return this;}, json(payload){this.payload=payload;return this;} };
+    await handler({method:'POST',headers:{'idempotency-key':retryKey},body:{name:'Synthetic',email:'a+b@example.invalid',offer:'Synthetic test website',...overrides}},response);
+    return response;
+  }
+  return { request, calls, buckets, db };
+}
+test('actual HTTP handler replays identical request without a second SMTP send', async t=>{
+  const {request,calls,buckets}=fixture(t);
+  const first=await request();
+  assert.equal(first.code,200);
+  assert.equal(first.payload.confirmationSent,true);
+  assert.equal((await request()).code,200);
+  assert.equal(calls.length,2);
+  assert.equal(new Set(calls.map(m=>m.messageId)).size,2);
+  assert.equal(calls[0].to,'owner@example.invalid');
+  assert.equal(calls[1].to,'a+b@example.invalid');
+  assert.ok(buckets.some(group=>group.some(bucket=>bucket.key.startsWith('free-site:recipient:'))));
+  assert.equal((await request({offer:'Changed description'})).code,409);
+  assert.equal(calls.length,2);
+});
+test('actual handler validates retry key before any SMTP', async t=>{
+  const {request,calls}=fixture(t);
+  assert.equal((await request({},'bad')).code,400);
+  assert.equal(calls.length,0);
+});
+test('concurrent handler retries cannot claim the same envelope twice', async t=>{
+  const {request,calls}=fixture(t,async(mail,n,accept)=>{await Promise.resolve();return accept(mail);});
+  const results=await Promise.all([request(),request()]);
+  assert.ok(results.some(r=>r.code===200));
+  assert.ok(results.every(r=>[200,503].includes(r.code)));
+  assert.equal((await request()).code,200);
+  assert.equal(calls.length,2);
+});
+test('ambiguous owner send stays blocked on retry', async t=>{
+  const {request,calls}=fixture(t,async()=>{throw Error('synthetic timeout');});
+  assert.equal((await request()).code,503);
+  assert.equal((await request()).code,503);
+  assert.equal(calls.length,1);
+});
+test('ambiguous confirmation does not replay either envelope', async t=>{
+  const {request,calls}=fixture(t,async(mail,n,accept)=>{if(n===2)throw Error('synthetic timeout');return accept(mail);});
+  assert.equal((await request()).code,503);
+  assert.equal((await request()).code,503);
+  assert.equal(calls.length,2);
+});
