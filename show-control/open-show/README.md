@@ -4,6 +4,10 @@ Browser-first show control platform for live production workflows.
 
 Imported from tmsteph/open-show at c1f2614ba662a34293c309594091964117233fb8. Active development lives here. Run the commands below from this directory. The portal hosts the browser app; SQLite persistence uses your local OpenShow API.
 
+## Audio engineers and contributors
+
+[Try the open-source Qu-16 fader tool](audio/qu16/README.md). Run the hardware-free protocol tests or [share a rehearsal readback](https://github.com/tmsteph/3dvr-portal/issues/3991).
+
 ## Local Development
 ```bash
 npm ci
