@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
+import { sendFreeSiteIntake } from '../../src/outreach/free-site-intake-store.js';
 import { createBookingRequestHandler } from '../../src/calendar/booking-request-email.js';
 import { canonicalRecipient, createPublicRequestProtection, requestSource } from '../../src/security/public-request-protection.js';
 import suppressionModule from '../../src/outreach/suppression.cjs';
@@ -978,7 +979,8 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
     mailTransport,
     protection = createPublicRequestProtection(),
     sourceFor = requestSource,
-    audit
+    audit,
+    intakeStore
   } = options;
 
   function getTransport() {
@@ -1029,6 +1031,13 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
       return res.status(400).json({ error: 'Describe what the website should explain.' });
     }
 
+    // Only the explicitly injected durable store enables the new path. Production
+    // wiring and migration are separate release gates.
+    const clientKey = normalizeText(getRequestHeader(req, 'idempotency-key'));
+    if (intakeStore && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientKey)) {
+      return res.status(400).json({ error: 'A valid request retry key is required.' });
+    }
+
     const inbox = normalizeEmail(config.GMAIL_USER);
     if (!inbox) {
       return res.status(503).json({ error: 'Free-site intake email is not configured.' });
@@ -1058,33 +1067,48 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
       'Please build the smallest useful version and email me the live URL.'
     ].join('\n');
 
+    const confirmationText = [
+      `We got your request for ${name}.`,
+      '',
+      '3DVR is building your free one-page site now.',
+      'We will email you again when the live site is ready.',
+      '',
+      'If you need to add or correct anything, just reply to this email.',
+      '',
+      '— 3DVR'
+    ].join('\n');
+    const ownerMail = {
+      from: `"3DVR Free Site" <${inbox}>`,
+      replyTo: email,
+      subject: `Free 3DVR website request — ${name}`,
+      text
+    };
+    const confirmationMail = {
+      from: `"3DVR Free Site" <${inbox}>`,
+      replyTo: inbox,
+      subject: `We’re building your 3DVR site — ${name}`,
+      text: confirmationText
+    };
+
     try {
-      await transport.sendMail({
-        from: `"3DVR Free Site" <${inbox}>`,
-        to: [inbox],
-        replyTo: email,
-        subject: `Free 3DVR website request — ${name}`,
-        text
-      });
-
-      const confirmationText = [
-        `We got your request for ${name}.`,
-        '',
-        '3DVR is building your free one-page site now.',
-        'We will email you again when the live site is ready.',
-        '',
-        'If you need to add or correct anything, just reply to this email.',
-        '',
-        '— 3DVR'
-      ].join('\\n');
-
-      await transport.sendMail({
-        from: `"3DVR Free Site" <${inbox}>`,
-        to: email,
-        replyTo: inbox,
-        subject: `We’re building your 3DVR site — ${name}`,
-        text: confirmationText
-      });
+      if (intakeStore) {
+        const reservation = intakeStore.reserve({ clientKey, name, email, offer, owner: inbox });
+        if (reservation.outcome === 'conflict') {
+          return res.status(409).json({ error: 'This retry key belongs to a different request.' });
+        }
+        const result = await sendFreeSiteIntake({
+          store: intakeStore, requestId: reservation.requestId,
+          transport, ownerMail, confirmationMail
+        });
+        if (result.outcome !== 'accepted') {
+          audit?.('mail-pending', protection.fingerprint(req, source));
+          return res.status(503).json({ error: 'Request delivery is awaiting verification. Do not submit a new request.' });
+        }
+      } else {
+        // Existing behavior until durable storage and browser retry keys are deployed together.
+        await transport.sendMail({ ...ownerMail, to: [inbox] });
+        await transport.sendMail({ ...confirmationMail, to: email });
+      }
 
       audit?.('queued', protection.fingerprint(req, source));
       return res.status(200).json({
