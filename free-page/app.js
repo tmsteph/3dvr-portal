@@ -171,20 +171,22 @@ async function submitDirectRequest(formData) {
     throw Object.assign(new Error('Your previous request may already be queued. Restore the original brief to retry it, or contact us before starting another request.'), { status: 409 });
   }
   if (!pendingBrief) {
-    pendingBrief = { body, key: window.crypto.randomUUID() };
+    pendingBrief = { body, key: window.crypto.randomUUID(), attempts: 0 };
   }
+  const attempt = pendingBrief;
+  const firstAttempt = ++attempt.attempts === 1;
   const response = await fetch('/api/calendar/reminder-email', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': pendingBrief.key },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt.key },
     body
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload?.success) {
     // Only a validation rejection proves this submission did not send mail.
-    if (response.status === 400) pendingBrief = null;
+    if (response.status === 400 && firstAttempt && attempt.attempts === 1 && pendingBrief === attempt) pendingBrief = null;
     throw Object.assign(new Error(payload?.error || `Free-site intake returned ${response.status}`), { status: response.status });
   }
-  pendingBrief = null;
+  if (pendingBrief === attempt) pendingBrief = null;
   return payload;
 }
 
