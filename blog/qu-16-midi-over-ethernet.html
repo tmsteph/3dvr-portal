@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How we moved fader 11 on an Allen &amp; Heath Qu-16 | 3DVR</title>
+<title>From fader 11 to an AI-assisted panel mix | 3DVR</title>
 <link rel="stylesheet" href="./styles.css">
 <style>.scroll,pre{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.55rem;border-bottom:1px solid currentColor}pre{padding:.7rem}</style>
 </head><body><div class="wrap"><header class="top"><a class="brand" href="../">3DVR</a><nav><a href="./">Field guide</a></nav></header>
 <main><article class="article">
 <h1>How we moved fader 11 on an Allen &amp; Heath Qu-16</h1>
 <p><strong>Field note · November 30, 2026</strong></p>
-<p>When Thomas asked for channel 11 at zero, a Python program on his Linux laptop opened a TCP socket to the desk, sent 12 MIDI bytes, and asked the desk to report its settings again. The reply confirmed that input 11’s main left/right fader was at unity gain. Mixing Station was never in the signal path.</p>
+<p>When Thomas asked for channel 11 at zero, a Python program on his Linux laptop opened a TCP socket to the desk, sent 12 MIDI bytes, and asked the desk to report its settings again. The reply confirmed that input 11’s main left/right fader was at unity gain. That test answered the first question: can we move a specific fader and verify the result? It also raised a harder one. <a href="#mixing-a-panel">Could the system hear a show and decide when to move it?</a></p>
 <h2>Two connections, two jobs</h2>
 <div class="scroll"><table><tr><th scope="col">Connection</th><th scope="col">Job in this session</th></tr>
 <tr><td>ChatGPT to the laptop</td><td>Desktop Commander ran a short Python program on the laptop. Wi-Fi provided the laptop’s default internet route.</td></tr>
@@ -33,6 +33,21 @@ Qu → Laptop   F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
 <tr><td>Nudge input 11 up</td><td>0</td><td>3</td><td>3</td></tr>
 <tr><td>Set input 11 to unity</td><td>3</td><td>98</td><td>98</td></tr></table></div>
 <p>For each move the program read the current position, wrote one target, then requested the system state again. The matching readback verified the mixer’s stored parameter. Room loudness and physical fader travel were outside that measurement.</p>
+<h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
+<p>Imagine the moderator saying, “Sam, take this one.” The camera stays on the moderator for another second, but Sam is already answering. An engineer who waits for the camera cut will miss Sam’s first word. That handoff is the first show cue we’d like to rehearse.</p>
+<p>The proposed setup gives a multimodal model a mic plot, the run of show, isolated microphone feeds, the stereo program return, and a wide shot of the stage. Each answers a different question. The mic plot says which input belongs to Sam. The isolated feed tells us when Sam starts speaking. The program return lets us hear how much of that first word reached the audience mix. Putting those feeds and the desk’s fader positions on one timeline lets us replay a missed cue and find out why it happened.</p>
+<p>The model would propose a cue identifying the input, destination mix, target level, and when the cue expires. A controller on the laptop would handle fade timing, apply the move only to channels the lead audio engineer (A1) has armed, and read the result back. If the A1 takes a fader by hand, the controller would yield that channel. An old cue would expire even if the model came back online mid-sentence.</p>
+<h3>Taking the same cue to another board</h3>
+<p>“Bring Sam’s mic up in the main mix” can travel between shows. The input number, fader curve, and control messages belong to the particular setup. Our design calls for an adapter per console family that declares which controls it can read, write, and verify. The next hardware milestone is to run the same read–move–verify test on a second family. Today’s hardware result covers the Qu-16 input fader.</p>
+<h3>What would earn it a live rehearsal?</h3>
+<p>Start with a recorded panel and an A1’s reference mix. Have the system suggest moves during interruptions, applause, and camera cuts. Listen for clipped first syllables and unnatural fades, count wrong-mic openings, and measure handoff timing. Then try the same cues at rehearsal with a few armed input faders and the A1 at the desk. A successful readback tells us the fader reached its target. Listening tells us whether the move served the show.</p>
+<p>Follow the work on GitHub:</p>
+<ul>
+<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3973">Console adapters and second-board verification</a></li>
+<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3974">Synchronized audio, video, and desk state</a></li>
+<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3975">Model-proposed cues and manual takeover</a></li>
+<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3976">Panel rehearsal and listening tests</a></li>
+</ul>
 <h2>References</h2>
 <ul><li><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath Qu MIDI Protocol V1.9+, issue 2</a> — fader encoding on page 5 and TCP setup and state requests on page 10.</li><li><a href="https://github.com/tmsteph/3dvr-portal/issues/3971">3DVR #3971 · Linux connection and diagnostics</a></li><li><a href="https://github.com/tmsteph/3dvr-portal/issues/3972">3DVR #3972 · Operator fader control and verification</a></li></ul>
 </article></main></div></body></html>
