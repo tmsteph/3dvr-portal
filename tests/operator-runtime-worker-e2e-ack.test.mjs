@@ -325,3 +325,14 @@ test('a completion returned at or after the polling deadline is not a successful
   await beforeDeadline.run();
   assert.ok(beforeDeadline.logs.includes('E2E_PASS=true'));
 });
+
+
+test('worker veto skip is terminal and does not consume the polling deadline', async () => {
+  const probe = simulate({
+    env: {...baseEnv, OPERATOR_RUNTIME_E2E_TIMEOUT_MS: '10000'},
+    statuses: [fakeResponse(200, {ok:true, record:{...receipt, status:'skipped'}})]
+  });
+  await assert.rejects(probe.run(), /last state: skipped/);
+  assert.deepEqual(probe.requests.map(r => r.action), ['status','enqueue','status']);
+  assert.ok(!probe.logs.includes('E2E_PASS=true'));
+});
