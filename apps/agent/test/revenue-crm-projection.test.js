@@ -1023,3 +1023,39 @@ test('real loopback Gun projection is independently readable after the writer ex
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+
+test('all local canary prospect events remain isolated after initial verification', async () => {
+  const db = openLedger({ filePath: ':memory:' });
+  let writes = 0;
+  const write = async payload => {
+    writes++;
+    return { records: payload.records.length, touches: payload.touches.length, errors: [] };
+  };
+  try {
+    const lead = createProspect(db, {
+      name: 'Synthetic Local Canary', sourceUrl: 'https://operator-canary.invalid/listing',
+      campaignId: 'operator-local-canary'
+    }).prospect;
+    transitionProspect(db, {
+      prospectId: lead.id, toState: 'verified', type: 'operator_local_canary_verified',
+      idempotencyKey: 'isolation-first'
+    });
+    const initial = await projectPendingCrm(db, { write });
+    assert.equal(initial.failed, 1);
+    assert.equal(writes, 0);
+    assert.equal((await projectPendingCrm(db, { isolated: true, write })).succeeded, 1);
+    transitionProspect(db, {
+      prospectId: lead.id, toState: 'drafted', type: 'candidate_drafted',
+      idempotencyKey: 'isolation-later'
+    });
+    const later = await projectPendingCrm(db, { write });
+    assert.equal(later.failed, 1);
+    assert.match(later.errors[0], /Local canary projection requires isolated CRM/);
+    assert.equal(writes, 1, 'later event cannot reach normal CRM writer');
+    assert.equal(pendingProjections(db).length, 1);
+    assert.equal((await projectPendingCrm(db, { isolated: true, write })).succeeded, 1);
+    assert.equal(writes, 2);
+    assert.equal(pendingProjections(db).length, 0);
+  } finally { db.close(); }
+});
