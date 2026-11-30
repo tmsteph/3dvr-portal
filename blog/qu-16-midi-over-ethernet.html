@@ -26,6 +26,10 @@ RX  F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
 <h2 id="soundcheck">Run the Qu-16 soundcheck yourself</h2>
 <p>Use any Windows, macOS, or Linux computer with Python 3. For the hardware test, connect it to the same network as the Qu-16. You can do step 1 without a console. For the hardware steps, use a spare, unpatched input during rehearsal. Select the <strong>LR mix</strong> and the input layer on the Qu so you can watch the same fader the script addresses.</p>
 
+<h3>Use ChatGPT from front of house</h3>
+<p>On Windows or macOS, open the <a href="https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app">ChatGPT desktop app</a> on your show computer. Choose a session that can run local commands on that computer and reach the console over the show network. In our Linux test, Desktop Commander provided that access. You can give ChatGPT this prompt, substituting your desk IP and spare input:</p>
+<blockquote>Use the OpenShow Qu-16 tool from the download links below. Run its offline tests on this computer. Then read input 11’s main LR fader at 192.168.1.60 over the wired network. Tell me the raw value and wait for my next cue.</blockquote>
+<p>Paste the two file links below with the prompt. Once ChatGPT reports the starting value, you can say <em>“Set that spare fader to unity, read it back, and tell me the elapsed time.”</em> Finish with <em>“Restore the original value and verify it.”</em> If your ChatGPT session only offers a cloud terminal, use the local commands below.</p>
 <h3>1. Get the tool and check it offline</h3>
 <p>Save <a href="https://raw.githubusercontent.com/tmsteph/3dvr-portal/2717cae6ece018118b335b2f32d2b78e0dc56a97/show-control/open-show/audio/qu16/qu16.py" download>qu16.py</a> and <a href="https://raw.githubusercontent.com/tmsteph/3dvr-portal/2717cae6ece018118b335b2f32d2b78e0dc56a97/show-control/open-show/audio/qu16/test_qu16.py" download>test_qu16.py</a> in the same folder. If your browser displays the source, use Save As and keep the <code>.py</code> extension. Open PowerShell or Terminal in that folder.</p>
 <p>On Windows, run:</p><pre><code>py -3 -m unittest -v test_qu16</code></pre>
