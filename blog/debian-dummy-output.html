@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When Debian shows only Dummy Output | 3DVR</title>
+<meta name="description" content="How we traced a missing laptop speaker to an input-only audio profile and verified the repair without playing a test tone.">
+<link rel="stylesheet" href="./styles.css"><style>pre{overflow-x:auto;padding:.7rem}</style>
+</head><body><div class="wrap"><header class="top"><a class="brand" href="../">3DVR</a><nav><a href="./">Field guide</a></nav></header>
+<main><article class="article">
+<h1>When Debian shows only Dummy Output</h1>
+<p>GNOME offered one speaker choice on our laptop: <em>Dummy Output</em>. Meanwhile, an app was already playing. Where were its samples going?</p>
+<p>We used ChatGPT with Desktop Commander connected to the laptop. That gave the assistant a terminal on the machine with the problem. You can follow the same steps in GNOME Terminal as your regular user.</p>
+<h2>Follow the audio from the hardware to the app</h2>
+<pre><code>aplay -l
+pactl info
+pactl list short sinks
+pactl list cards | grep 'Active Profile'</code></pre>
+<p>ALSA listed an <code>ALC3204 Analog</code> playback device. One layer up, <code>pactl info</code> identified PipeWire and showed <code>auto_null</code> as the default sink. A sink is where an app sends playback. The only sink was the dummy one, and it was running.</p>
+<p>The clue was the card’s active profile, <code>input:analog-stereo</code>. The microphone had a route. The speakers had none. WirePlumber, the session manager that configures devices for PipeWire, was already running.</p>
+<h2>Restart the session manager</h2>
+<p>If you see the same pattern, wait for a break in any call or recording. Restarting WirePlumber can briefly interrupt audio or make an already-playing stream audible.</p>
+<pre><code>systemctl --user restart wireplumber</code></pre>
+<h2>Verify the route without playing a tone</h2>
+<pre><code>pactl get-default-sink
+pactl list sinks | grep -E 'Active Port:|Mute:'
+pactl list short sinks
+pactl list short sink-inputs</code></pre>
+<p>After the restart, the default sink ended in <code>analog-stereo</code>. Its active port was <code>analog-output-speaker</code> and its mute flag was <code>no</code>. The existing stream now pointed to sink 201, the same ID the sink list gave the analog output. Those IDs vary by session. If nothing is playing, the stream list can be empty.</p>
+<p>That verified the software route without a test tone. The observations explain why the laptop was silent that time. What originally put the card into the input-only profile is still an open question.</p>
+</article></main></div></body></html>
