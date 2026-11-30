@@ -313,6 +313,11 @@ function endCapture() {
   captureAction = null;
   if (shortcutsPanelEl) renderShortcutsPanel();
 }
+function shortcutsVisible() { // capture may only be live while the panel is on screen
+  const el = winEls.get('shortcuts');
+  return Boolean(el && el.classList.contains('open')) && !overlay.classList.contains('open');
+}
+function disarmCapture() { if (captureAction) endCapture(); }
 function renderShortcutsPanel() {
   if (!shortcutsPanelEl) return;
   const fixed = [
@@ -390,6 +395,7 @@ function render() {
     el.style.zIndex = w.z;
     applyRect(el, fitRect(w));
   }
+  if (captureAction && !shortcutsVisible()) endCapture(); // panel closed or left behind: never leave capture armed
   document.getElementById('current-desktop-name').textContent = activeDesktop().name;
   dock.innerHTML = '';
   for (const def of WINDOW_DEFS) {
@@ -408,6 +414,7 @@ function render() {
 }
 function switchDesktop(id) {
   if (!state.desktops.some(d => d.id === id)) return;
+  disarmCapture();
   state.activeId = id;
   const top = Object.entries(state.windows).filter(([, w]) => w.desktop === id && w.open).sort((a, b) => b[1].z - a[1].z)[0];
   for (const [wid, w] of Object.entries(state.windows)) w.focused = top ? wid === top[0] : false;
@@ -547,15 +554,20 @@ function startRename(card, d) {
   input.addEventListener('keydown', event => { if (event.key === 'Enter') input.blur(); if (event.key === 'Escape') { input.value = d.name; input.blur(); } event.stopPropagation(); });
   input.addEventListener('click', event => event.stopPropagation());
 }
-function openOverlay() { renderCards(); overlay.classList.add('open'); }
-function closeOverlay() { overlay.classList.remove('open'); }
+function openOverlay() { disarmCapture(); renderCards(); overlay.classList.add('open'); }
+function closeOverlay() { disarmCapture(); overlay.classList.remove('open'); }
 document.getElementById('desktops-btn').addEventListener('click', openOverlay);
 document.getElementById('overlay-close').addEventListener('click', closeOverlay);
 overlay.addEventListener('click', event => { if (event.target === overlay) closeOverlay(); });
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown', event => {
-  if (captureAction) { handleCaptureKey(event); return; }
+  if (captureAction) {
+    const target = event.target;
+    const typingTarget = Boolean(target) && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable);
+    if (shortcutsVisible() && !typingTarget) { handleCaptureKey(event); return; }
+    endCapture(); // stale arm (panel hidden) or the key is text input: disarm and let the key through
+  }
   if (event.key === 'Escape' && overlay.classList.contains('open')) { closeOverlay(); return; }
   const combo = comboFromEvent(event);
   // A bare-key binding must not fire while typing in a note or a name field.
