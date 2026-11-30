@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111315">
+  <title>Portal — Workspaces demo</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0f1113;--panel:#171a1d;--panel2:#1e2226;--line:#30363c;--text:#f2f4f5;--muted:#9aa3aa;--accent:#80d6a2;--shadow:0 18px 60px rgba(0,0,0,.42);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}body{overflow:hidden}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}
+    .desktop{height:100dvh;min-height:560px;position:relative;overflow:hidden;background:radial-gradient(circle at 76% 12%,rgba(128,214,162,.10),transparent 34%),linear-gradient(145deg,#111416,#0b0d0f 74%)}
+    .topbar{height:46px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(15,17,19,.78);backdrop-filter:blur(14px);position:relative;z-index:100}
+    .brand{font-weight:750;letter-spacing:.02em}.brand span{color:var(--muted);font-weight:500}
+    .demo-pill{font-size:11px;color:var(--accent);border:1px solid rgba(128,214,162,.35);border-radius:999px;padding:3px 9px;white-space:nowrap}
+    .topclock{position:absolute;left:50%;transform:translateX(-50%);text-align:center;line-height:1.15;pointer-events:none}
+    .topclock .t{font-variant-numeric:tabular-nums;font-size:13px;font-weight:650}
+    .topclock .d{font-size:11px;color:var(--muted)}
+    .spacer{flex:1}
+    .topbtn{border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);border-radius:9px;padding:6px 12px;font-size:13px;color:var(--text)}
+    .topbtn:hover,.topbtn:focus-visible{background:rgba(255,255,255,.11);outline:none}
+    .current-desktop{font-size:12px;color:var(--muted);white-space:nowrap}
+    .current-desktop b{color:var(--text);font-weight:650}
+    .workspace{position:absolute;inset:46px 0 72px;padding:18px;overflow:hidden}
+    .welcome-note{position:absolute;left:22px;bottom:14px;color:var(--muted);font-size:12px;pointer-events:none;max-width:420px;line-height:1.5}
+    /* Window chrome copied from 3dvr-os (Daedalos shell) */
+    .window{position:absolute;display:none;flex-direction:column;border:1px solid var(--line);border-radius:13px;background:rgba(23,26,29,.97);box-shadow:var(--shadow);overflow:hidden;min-width:300px;min-height:220px;z-index:10}
+    .window.open{display:flex}
+    .window.focused{border-color:#4c555d}
+    .titlebar{height:40px;display:flex;align-items:center;gap:8px;padding:0 8px 0 13px;background:#1b1f22;border-bottom:1px solid var(--line);user-select:none;touch-action:none;flex-shrink:0}
+    .title{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .title-note{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .window-actions{margin-left:auto;display:flex;gap:5px;flex-shrink:0}
+    .window-actions button{width:29px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--muted)}
+    .window-actions button:hover,.window-actions button:focus-visible{background:#2a2f34;color:var(--text);outline:none}
+    .window-actions .close:hover{background:#562a2d;color:#ffc5c5}
+    .window-body{flex:1;min-height:0;overflow:auto;padding:14px;font-size:14px;line-height:1.55}
+    .window-body h2{margin:0 0 8px;font-size:19px;letter-spacing:-.02em}
+    .window-body p{margin:0 0 10px;color:var(--muted)}
+    .window-body a{color:var(--accent)}
+    .window-body ul{margin:0;padding-left:18px;color:var(--muted)}
+    .window-body li{margin-bottom:6px}
+    .window-body kbd{background:#2a2f34;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;font-size:12px;font-family:inherit;color:var(--text)}
+    .note-area{width:100%;height:100%;min-height:150px;background:transparent;border:0;outline:0;resize:none;line-height:1.55;color:var(--text)}
+    .big-clock{font-size:44px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin:2px 0 2px}
+    .big-date{color:var(--muted);margin-bottom:12px}
+    .dock{position:absolute;z-index:110;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:7px;padding:7px;border:1px solid rgba(255,255,255,.09);border-radius:16px;background:rgba(24,27,30,.84);backdrop-filter:blur(18px);box-shadow:0 10px 35px rgba(0,0,0,.3);max-width:calc(100% - 20px);overflow-x:auto}
+    .dock button{border:0;background:transparent;border-radius:11px;min-width:54px;height:46px;padding:5px 9px;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;white-space:nowrap}
+    .dock button:hover,.dock button:focus-visible,.dock button.active{background:rgba(255,255,255,.08);color:var(--text);outline:none}
+    .dock .icon{font-size:18px;line-height:1}.dock small{font-size:9px}
+    /* Desktops overlay */
+    .overlay{position:absolute;inset:0;z-index:200;display:none;background:rgba(8,10,11,.72);backdrop-filter:blur(10px);padding:70px 22px 22px;overflow:auto}
+    .overlay.open{display:block}
+    .overlay h2{margin:0 0 4px;font-size:22px;letter-spacing:-.02em}
+    .overlay .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+    .cards{display:flex;gap:14px;flex-wrap:wrap;align-items:stretch}
+    .card{width:230px;min-height:150px;border:1px solid var(--line);border-radius:14px;background:rgba(23,26,29,.96);padding:12px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
+    .card.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+    .card.dragging{opacity:.45}
+    .card.drop-target{border-color:#fff}
+    .card-head{display:flex;align-items:center;gap:6px}
+    .card-name{font-weight:700;font-size:15px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .card-name-input{flex:1;background:#0b0e10;border:1px solid var(--accent);border-radius:7px;padding:3px 7px;font-size:14px;min-width:0}
+    .card-head button{width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--muted);flex-shrink:0}
+    .card-head button:hover{background:#2a2f34;color:var(--text)}
+    .chip{font-size:12px;color:var(--muted);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07);border-radius:8px;padding:4px 8px}
+    .chip.closed{opacity:.55}
+    .card .hint{margin-top:auto;font-size:11px;color:var(--muted)}
+    .add-card{width:230px;min-height:150px;border:1px dashed var(--line);border-radius:14px;background:transparent;color:var(--muted);font-size:15px}
+    .add-card:hover{color:var(--text);border-color:var(--muted)}
+    .overlay-close{position:absolute;top:14px;right:16px}
+    .toast{position:absolute;left:50%;bottom:84px;transform:translateX(-50%) translateY(8px);background:#22262a;border:1px solid var(--line);color:var(--text);font-size:13px;border-radius:10px;padding:8px 14px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:300}
+    .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+    @media(max-width:680px){
+      .desktop{min-height:480px}.workspace{padding:8px;bottom:67px}
+      .window{left:7px!important;top:7px!important;width:calc(100% - 14px)!important;height:calc(100% - 14px)!important;min-width:0;min-height:0;border-radius:11px}
+      .title-note,.current-desktop,.demo-pill{display:none}
+      .topclock .d{display:none}
+      .card,.add-card{width:100%}
+      .welcome-note{display:none}
+    }
+  </style>
+</head>
+<body>
+  <main class="desktop" id="desktop">
+    <header class="topbar">
+      <div class="brand">Portal <span>3dvr-os</span></div>
+      <span class="demo-pill">Workspaces demo — preview of Portal shell spec #3954</span>
+      <div class="topclock" aria-label="Clock"><div class="t" id="top-time">--:--</div><div class="d" id="top-date"></div></div>
+      <div class="spacer"></div>
+      <span class="current-desktop">Desktop: <b id="current-desktop-name"></b></span>
+      <button class="topbtn" id="desktops-btn" type="button">Desktops</button>
+    </header>
+
+    <section class="workspace" id="workspace" aria-label="Desktop workspace">
+      <p class="welcome-note">Drag windows by their title bars. Ctrl+Alt+←/→ switches desktops; Ctrl+Alt+Shift+←/→ moves the focused window. Everything here is saved in your browser and restored on reload.</p>
+    </section>
+
+    <nav class="dock" id="dock" aria-label="Windows"></nav>
+
+    <div class="overlay" id="overlay" role="dialog" aria-label="Desktops overview">
+      <button class="topbtn overlay-close" id="overlay-close" type="button">Close ✕</button>
+      <h2>Desktops</h2>
+      <p class="sub">Click a card to switch. Drag cards to reorder, or use the ← → buttons. Double-click a name (or ✎) to rename.</p>
+      <div class="cards" id="cards"></div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+<script>
+'use strict';
+/* Portal workspaces demo — a fast, honest preview of shell spec #3954.
+   Window chrome, drag and focus behaviour are copied from 3dvr-os
+   (index.html + window-manager.js). State persists in localStorage. */
+const STORAGE_KEY = 'portal.desktops-demo.v1';
+const workspace = document.getElementById('workspace');
+const dock = document.getElementById('dock');
+const overlay = document.getElementById('overlay');
+const cardsEl = document.getElementById('cards');
+const toastEl = document.getElementById('toast');
+
+const WINDOW_DEFS = [
+  { id: 'welcome',   icon: '◎', title: 'Welcome',   note: 'about this demo', desktop: 0,
+    rect: { left: 60, top: 40, width: 470, height: 370 },
+    body: `<h2>Your desktops, your order.</h2>
+      <p>This is a quick web demo of <b style="color:var(--text)">Portal workspaces</b>: named desktops that keep your windows grouped the way you left them. It previews the shell spec in <a href="https://github.com/tmsteph/3dvr-portal/issues/3954" target="_blank" rel="noopener">issue #3954</a>.</p>
+      <p>Three desktops are seeded: <b style="color:var(--text)">Desk</b>, <b style="color:var(--text)">Studio</b> and <b style="color:var(--text)">Comms</b>. Open the Desktops overlay to rename them, reorder them, or add your own.</p>
+      <p>State is stored locally in this browser and restored when you reload. Nothing leaves the page.</p>` },
+  { id: 'notes',     icon: '✎', title: 'Notes',     note: 'type here — it saves', desktop: 0, textarea: true,
+    rect: { left: 570, top: 90, width: 420, height: 340 },
+    seed: 'Notes on Desk.\n\nTry: switch to Studio with Ctrl+Alt+→, then come back. This text and the window positions will still be here after a reload.\n' },
+  { id: 'links',     icon: '↗', title: 'Links',     note: 'around the portal', desktop: 1,
+    rect: { left: 120, top: 60, width: 430, height: 330 },
+    body: `<h2>Around Portal</h2><ul>
+      <li><a href="https://portal.3dvr.tech/" target="_blank" rel="noopener">Portal home</a></li>
+      <li><a href="https://portal.3dvr.tech/os/" target="_blank" rel="noopener">Portal OS launcher</a></li>
+      <li><a href="https://os.3dvr.tech/" target="_blank" rel="noopener">3dvr-os shell (Daedalos)</a></li>
+      <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3954" target="_blank" rel="noopener">Shell spec — issue #3954</a></li>
+      <li><a href="https://github.com/tmsteph/3dvr-portal" target="_blank" rel="noopener">Portal repo</a></li></ul>` },
+  { id: 'ideas',     icon: '✦', title: 'Ideas',     note: 'studio scratchpad', desktop: 1, textarea: true,
+    rect: { left: 600, top: 150, width: 420, height: 320 },
+    seed: 'Studio ideas.\n\n- Desktops named after places, not numbers.\n- The order stays mine: drag to rearrange, it persists.\n' },
+  { id: 'clock',     icon: '◷', title: 'Clock',     note: 'local time', desktop: 2, clock: true,
+    rect: { left: 90, top: 70, width: 400, height: 300 },
+    body: `<div class="big-clock" id="big-clock">--:--:--</div><div class="big-date" id="big-date"></div>
+      <p>The shell spec puts the clock and date at the top center of the bar — look up. This window is the same clock, bigger.</p>` },
+  { id: 'shortcuts', icon: '⌘', title: 'Shortcuts', note: 'keyboard first', desktop: 2,
+    rect: { left: 540, top: 60, width: 450, height: 350 },
+    body: `<h2>Keyboard</h2><ul>
+      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>→</kbd> next desktop</li>
+      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd> previous desktop</li>
+      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> move focused window right, and follow</li>
+      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> move focused window left, and follow</li>
+      <li><kbd>Esc</kbd> close the Desktops overlay</li></ul>
+      <p>Switching follows the visual order of the cards in the overlay, including after you reorder them.</p>` },
+];
+
+function seedState() {
+  return {
+    desktops: [
+      { id: 'd-desk', name: 'Desk' },
+      { id: 'd-studio', name: 'Studio' },
+      { id: 'd-comms', name: 'Comms' },
+    ],
+    activeId: 'd-desk',
+    windows: Object.fromEntries(WINDOW_DEFS.map((def, i) => [def.id, {
+      desktop: ['d-desk', 'd-studio', 'd-comms'][def.desktop],
+      open: true, focused: i === 0, z: 10 + i,
+      ...def.rect,
+      text: def.textarea ? def.seed : undefined,
+    }])),
+    zTop: 20,
+  };
+}
+function loadState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    if (!raw || !Array.isArray(raw.desktops) || !raw.desktops.length || typeof raw.windows !== 'object') return seedState();
+    for (const def of WINDOW_DEFS) if (!raw.windows[def.id]) raw.windows[def.id] = seedState().windows[def.id];
+    if (!raw.desktops.some(d => d.id === raw.activeId)) raw.activeId = raw.desktops[0].id;
+    return raw;
+  } catch { return seedState(); }
+}
+let state = loadState();
+function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { toast('Local storage is unavailable'); } }
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastEl._t); toastEl._t = setTimeout(() => toastEl.classList.remove('show'), 1800); }
+
+/* ---------- windows ---------- */
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+function area() { return { width: workspace.clientWidth, height: workspace.clientHeight }; }
+function fitRect(r) {
+  const a = area();
+  const width = Math.max(0, Math.min(r.width, a.width)), height = Math.max(0, Math.min(r.height, a.height));
+  return { width, height, left: clamp(r.left, 0, Math.max(0, a.width - width)), top: clamp(r.top, 0, Math.max(0, a.height - height)) };
+}
+function recoverRect(r) { // dragging: keep a 120px grip of the titlebar reachable (window-manager.js)
+  const a = area();
+  const width = Math.min(r.width, a.width), height = Math.min(r.height, a.height);
+  const grip = Math.min(120, width, a.width);
+  return { width, height, left: clamp(r.left, grip - width, a.width - grip), top: clamp(r.top, 0, Math.max(0, a.height - 40)) };
+}
+const winEls = new Map();
+function buildWindows() {
+  for (const def of WINDOW_DEFS) {
+    const el = document.createElement('section');
+    el.className = 'window'; el.id = 'window-' + def.id; el.dataset.win = def.id;
+    el.innerHTML = `<div class="titlebar"><span class="title">${def.title}</span><span class="title-note">${def.note}</span>
+      <div class="window-actions"><button type="button" class="close" data-close aria-label="Close ${def.title}">×</button></div></div>
+      <div class="window-body"></div>`;
+    const body = el.querySelector('.window-body');
+    if (def.textarea) {
+      const ta = document.createElement('textarea');
+      ta.className = 'note-area'; ta.value = state.windows[def.id].text ?? def.seed ?? '';
+      ta.setAttribute('aria-label', def.title);
+      ta.addEventListener('input', () => { state.windows[def.id].text = ta.value; save(); });
+      body.appendChild(ta);
+    } else {
+      body.innerHTML = def.body;
+    }
+    el.querySelector('[data-close]').addEventListener('click', () => { state.windows[def.id].open = false; render(); save(); });
+    el.addEventListener('pointerdown', () => focusWindow(def.id));
+    el.addEventListener('focusin', () => focusWindow(def.id));
+    attachDrag(el, def.id);
+    workspace.appendChild(el);
+    winEls.set(def.id, el);
+  }
+}
+function attachDrag(el, id) { // pointer pattern copied from window-manager.js
+  const bar = el.querySelector('.titlebar');
+  let drag = null;
+  bar.addEventListener('pointerdown', event => {
+    if (event.target.closest('button') || event.button !== 0 || window.innerWidth <= 680) return;
+    const w = state.windows[id];
+    drag = { x: event.clientX, y: event.clientY, box: { left: w.left, top: w.top, width: w.width, height: w.height } };
+    bar.setPointerCapture(event.pointerId);
+  });
+  bar.addEventListener('pointermove', event => {
+    if (!drag) return;
+    const r = recoverRect({ ...drag.box, left: drag.box.left + event.clientX - drag.x, top: drag.box.top + event.clientY - drag.y });
+    Object.assign(state.windows[id], r); applyRect(el, r);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(ev, () => { if (drag) { drag = null; save(); } });
+}
+function applyRect(el, r) { for (const k of ['left', 'top', 'width', 'height']) el.style[k] = r[k] + 'px'; }
+function focusWindow(id) {
+  const w = state.windows[id]; if (!w) return;
+  if (!w.focused) { w.z = ++state.zTop; }
+  for (const [wid, ww] of Object.entries(state.windows)) ww.focused = wid === id;
+  render(); save();
+}
+function activeDesktop() { return state.desktops.find(d => d.id === state.activeId) || state.desktops[0]; }
+function render() {
+  for (const def of WINDOW_DEFS) {
+    const w = state.windows[def.id], el = winEls.get(def.id);
+    const visible = w.open && w.desktop === state.activeId;
+    el.classList.toggle('open', visible);
+    el.classList.toggle('focused', Boolean(w.focused && visible));
+    el.style.zIndex = w.z;
+    applyRect(el, fitRect(w));
+  }
+  document.getElementById('current-desktop-name').textContent = activeDesktop().name;
+  dock.innerHTML = '';
+  for (const def of WINDOW_DEFS) {
+    const w = state.windows[def.id];
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (w.open && w.desktop === state.activeId && w.focused) b.className = 'active';
+    b.innerHTML = `<span class="icon">${def.icon}</span><small>${def.title}</small>`;
+    b.title = `${def.title} — on ${state.desktops.find(d => d.id === w.desktop)?.name || ''}`;
+    b.addEventListener('click', () => {
+      if (w.desktop !== state.activeId) switchDesktop(w.desktop);
+      state.windows[def.id].open = true; focusWindow(def.id);
+    });
+    dock.appendChild(b);
+  }
+}
+function switchDesktop(id) {
+  if (!state.desktops.some(d => d.id === id)) return;
+  state.activeId = id;
+  const top = Object.entries(state.windows).filter(([, w]) => w.desktop === id && w.open).sort((a, b) => b[1].z - a[1].z)[0];
+  for (const [wid, w] of Object.entries(state.windows)) w.focused = top ? wid === top[0] : false;
+  render(); save();
+}
+function stepDesktop(dir, moveFocused) {
+  const idx = state.desktops.findIndex(d => d.id === state.activeId);
+  const next = state.desktops[idx + dir];
+  if (!next) { toast(dir > 0 ? 'Last desktop' : 'First desktop'); return; }
+  if (moveFocused) {
+    const focused = Object.entries(state.windows).find(([, w]) => w.focused && w.open && w.desktop === state.activeId);
+    if (!focused) { toast('No focused window to move'); return; }
+    focused[1].desktop = next.id;
+  }
+  switchDesktop(next.id);
+}
+
+/* ---------- overlay ---------- */
+function renderCards() {
+  cardsEl.innerHTML = '';
+  state.desktops.forEach((d, i) => {
+    const card = document.createElement('div');
+    card.className = 'card' + (d.id === state.activeId ? ' active' : '');
+    card.draggable = true; card.dataset.id = d.id;
+    const wins = WINDOW_DEFS.filter(def => state.windows[def.id].desktop === d.id);
+    card.innerHTML = `<div class="card-head">
+        <button type="button" data-move="-1" aria-label="Move ${d.name} left" ${i === 0 ? 'disabled' : ''}>←</button>
+        <span class="card-name" title="${d.name}">${d.name}</span>
+        <button type="button" data-rename aria-label="Rename ${d.name}">✎</button>
+        <button type="button" data-move="1" aria-label="Move ${d.name} right" ${i === state.desktops.length - 1 ? 'disabled' : ''}>→</button>
+      </div>
+      ${wins.map(def => `<span class="chip${state.windows[def.id].open ? '' : ' closed'}">${def.title}${state.windows[def.id].open ? '' : ' (closed)'}</span>`).join('') || '<span class="chip">No windows</span>'}
+      <span class="hint">${d.id === state.activeId ? 'Current desktop' : 'Click to switch'} · drag to reorder</span>`;
+    card.addEventListener('click', event => {
+      if (event.target.closest('button') || event.target.closest('input') || event.target.closest('.card-name')) return;
+      switchDesktop(d.id); closeOverlay();
+    });
+    card.querySelector('[data-rename]').addEventListener('click', () => startRename(card, d));
+    card.querySelector('.card-name').addEventListener('dblclick', () => startRename(card, d));
+    card.querySelectorAll('[data-move]').forEach(btn => btn.addEventListener('click', () => {
+      const j = i + Number(btn.dataset.move);
+      if (j < 0 || j >= state.desktops.length) return;
+      [state.desktops[i], state.desktops[j]] = [state.desktops[j], state.desktops[i]];
+      renderCards(); render(); save();
+    }));
+    card.addEventListener('dragstart', event => { card.classList.add('dragging'); event.dataTransfer.setData('text/plain', d.id); event.dataTransfer.effectAllowed = 'move'; });
+    card.addEventListener('dragend', () => { card.classList.remove('dragging'); cardsEl.querySelectorAll('.card').forEach(c => c.classList.remove('drop-target')); });
+    card.addEventListener('dragover', event => { event.preventDefault(); card.classList.add('drop-target'); });
+    card.addEventListener('dragleave', () => card.classList.remove('drop-target'));
+    card.addEventListener('drop', event => {
+      event.preventDefault();
+      const fromId = event.dataTransfer.getData('text/plain');
+      const from = state.desktops.findIndex(x => x.id === fromId), to = state.desktops.findIndex(x => x.id === d.id);
+      if (from < 0 || to < 0 || from === to) return;
+      const [moved] = state.desktops.splice(from, 1);
+      state.desktops.splice(to, 0, moved);
+      renderCards(); render(); save();
+    });
+    cardsEl.appendChild(card);
+  });
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'add-card'; add.textContent = '+ Add desktop';
+  add.addEventListener('click', () => {
+    const id = 'd-' + Date.now().toString(36);
+    state.desktops.push({ id, name: 'Desktop ' + state.desktops.length });
+    renderCards(); render(); save();
+    const card = cardsEl.querySelector(`[data-id="${id}"]`);
+    if (card) startRename(card, state.desktops[state.desktops.length - 1]);
+  });
+  cardsEl.appendChild(add);
+}
+function startRename(card, d) {
+  const nameEl = card.querySelector('.card-name');
+  if (!nameEl || card.querySelector('.card-name-input')) return;
+  const input = document.createElement('input');
+  input.className = 'card-name-input'; input.value = d.name; input.maxLength = 40;
+  input.setAttribute('aria-label', 'Desktop name');
+  nameEl.replaceWith(input);
+  input.focus(); input.select();
+  const commit = () => {
+    const name = input.value.trim();
+    if (name) d.name = name;
+    renderCards(); render(); save();
+  };
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', event => { if (event.key === 'Enter') input.blur(); if (event.key === 'Escape') { input.value = d.name; input.blur(); } event.stopPropagation(); });
+  input.addEventListener('click', event => event.stopPropagation());
+}
+function openOverlay() { renderCards(); overlay.classList.add('open'); }
+function closeOverlay() { overlay.classList.remove('open'); }
+document.getElementById('desktops-btn').addEventListener('click', openOverlay);
+document.getElementById('overlay-close').addEventListener('click', closeOverlay);
+overlay.addEventListener('click', event => { if (event.target === overlay) closeOverlay(); });
+
+/* ---------- keyboard ---------- */
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && overlay.classList.contains('open')) { closeOverlay(); return; }
+  if (!event.ctrlKey || !event.altKey) return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  stepDesktop(event.key === 'ArrowRight' ? 1 : -1, event.shiftKey);
+});
+
+/* ---------- clocks ---------- */
+function tickClocks() {
+  const now = new Date();
+  document.getElementById('top-time').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  document.getElementById('top-date').textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const big = document.getElementById('big-clock'), bigDate = document.getElementById('big-date');
+  if (big) big.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  if (bigDate) bigDate.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
+buildWindows();
+render();
+tickClocks();
+setInterval(tickClocks, 1000);
+window.addEventListener('resize', render);
+</script>
+</body>
+</html>
