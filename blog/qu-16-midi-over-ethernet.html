@@ -7,47 +7,31 @@
 <main><article class="article">
 <h1>How we moved fader 11 on an Allen &amp; Heath Qu-16</h1>
 <p><strong>Field note · November 30, 2026</strong></p>
-<p>When Thomas asked for channel 11 at zero, a Python program on his Linux laptop opened a TCP socket to the desk, sent 12 MIDI bytes, and asked the desk to report its settings again. The reply confirmed that input 11’s main left/right fader was at unity gain. That test answered the first question: can we move a specific fader and verify the result? It also raised a harder one. <a href="#mixing-a-panel">Could the system hear a show and decide when to move it?</a></p>
-<h2>Two connections, two jobs</h2>
-<div class="scroll"><table><tr><th scope="col">Connection</th><th scope="col">Job in this session</th></tr>
-<tr><td>ChatGPT to the laptop</td><td>Desktop Commander ran a short Python program on the laptop. Wi-Fi provided the laptop’s default internet route.</td></tr>
-<tr><td>Laptop to the mixer</td><td>The wired interface had IPv4 address <code>192.168.1.100/24</code>. The Qu-16 had <code>192.168.1.60/24</code> with DHCP disabled. Python connected directly to TCP port <code>51325</code> on the desk.</td></tr></table></div>
-<p>The wired interface had a route to the mixer subnet and no IPv4 default gateway. With the cable connected, an internet HTTPS request over Wi-Fi succeeded. That check established that both paths could work together. The cause of the earlier apparent internet drop was never established.</p>
-<h2>What went over the cable</h2>
-<p>Ethernet carried IPv4, IPv4 carried TCP, and the TCP stream carried Allen &amp; Heath’s Qu MIDI messages. Two kinds of MIDI message did the work. <strong>SysEx</strong> (System Exclusive) carried the manufacturer-specific request for the desk’s state. <strong>NRPN</strong> (Non-Registered Parameter Number) used MIDI Control Change messages to address a particular mixer parameter and set its value. The exchange carried control data only.</p>
-<h3>1. Identify the desk and read its state</h3>
-<p>Actual messages, in hexadecimal:</p>
-<pre><code>Laptop → Qu   F0 00 00 1A 50 11 01 00 7F 10 00 F7
-Qu → Laptop   F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
-<p>The laptop used the all-call address (<code>7F</code>) because it had yet to learn the desk’s MIDI channel. The reply identified a Qu-16 and reported MIDI channel 1 (encoded as <code>00</code>). The desk then streamed its parameter values. The program looked up the main LR fader for input 11 in that stream.</p>
-<h3>2. Translate “channel 11 at zero” into bytes</h3>
-<p>These four messages, shown in transmission order, formed one fader command. All bytes below are hexadecimal.</p>
-<div class="scroll"><table><tr><th scope="col">Bytes</th><th scope="col">Meaning in this command</th></tr>
-<tr><td><code>B0 63 2A</code></td><td>Select mixer input 11. <code>B0</code> means Control Change on MIDI channel 1. The console input number is encoded separately as <code>2A</code>.</td></tr>
-<tr><td><code>B0 62 17</code></td><td>Select the fader-level parameter.</td></tr>
-<tr><td><code>B0 06 62</code></td><td>Supply the target value. Here <code>62</code> hex equals 98 decimal, the Qu’s value for 0 dB.</td></tr>
-<tr><td><code>B0 26 07</code></td><td>Supply the index for the main LR fader.</td></tr></table></div>
-<p>“Zero” has two meanings here. <strong>0 dB</strong> is unity gain at this fader. <strong>MIDI value 0</strong> puts the fader at the bottom. The earlier test nudge used the same command with <code>03</code> in the value field.</p>
-<h3>3. Verify that the desk accepted the change</h3>
-<div class="scroll"><table><tr><th scope="col">Requested action</th><th scope="col">Before</th><th scope="col">Target</th><th scope="col">Fresh desk readback</th></tr>
-<tr><td>Nudge input 11 up</td><td>0</td><td>3</td><td>3</td></tr>
-<tr><td>Set input 11 to unity</td><td>3</td><td>98</td><td>98</td></tr></table></div>
-<p>For each move the program read the current position, wrote one target, then requested the system state again. The matching readback verified the mixer’s stored parameter. Room loudness and physical fader travel were outside that measurement.</p>
+<p>Thomas plugged his Linux laptop into an Allen &amp; Heath Qu-16 sound mixer with an Ethernet cable. Then he asked ChatGPT to turn up fader 11. That fader sets how much of channel 11 goes into the main speaker mix.</p>
+<p>ChatGPT ran a small Python program on the laptop. It asked the mixer where the fader was, nudged it up from the bottom, and asked again. The mixer reported the new position.</p>
+<p>Thomas’s next request was “Put it at 0 plz.” On a mixer, the <strong>0 dB</strong> mark means the fader passes the signal through at its existing level. The laptop sent that setting, and the mixer confirmed it. That gave us a way to check each move from the laptop.</p>
+<details>
+  <summary>How the laptop talked to the mixer</summary>
+  <p>The laptop sent MIDI control messages over a TCP connection to the Qu-16 at <code>192.168.1.60</code> on port <code>51325</code>. A message called SysEx asked the desk for its settings. A second kind, NRPN, selected a control and set its value.</p>
+  <p>The command for channel 11 at 0 dB took 12 bytes:</p>
+  <pre><code>B0 63 2A   B0 62 17   B0 06 62   B0 26 07</code></pre>
+  <p>In order, those four groups select input 11, select its fader, supply the level, and select the main left/right mix. The Qu encodes 0 dB as 98. When the laptop requested the settings again, the desk returned 98.</p>
+  <p><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath’s MIDI protocol guide</a></p>
+</details>
 <h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
-<p>Imagine the moderator saying, “Sam, take this one.” The camera stays on the moderator for another second, but Sam is already answering. An engineer who waits for the camera cut will miss Sam’s first word. That handoff is the first show cue we’d like to rehearse.</p>
-<p>The proposed setup gives a multimodal model a mic plot, the run of show, isolated microphone feeds, the stereo program return, and a wide shot of the stage. Each answers a different question. The mic plot says which input belongs to Sam. The isolated feed tells us when Sam starts speaking. The program return lets us hear how much of that first word reached the audience mix. Putting those feeds and the desk’s fader positions on one timeline lets us replay a missed cue and find out why it happened.</p>
-<p>The model would propose a cue identifying the input, destination mix, target level, and when the cue expires. A controller on the laptop would handle fade timing, apply the move only to channels the lead audio engineer (A1) has armed, and read the result back. If the A1 takes a fader by hand, the controller would yield that channel. An old cue would expire even if the model came back online mid-sentence.</p>
-<h3>Taking the same cue to another board</h3>
-<p>“Bring Sam’s mic up in the main mix” can travel between shows. The input number, fader curve, and control messages belong to the particular setup. Our design calls for an adapter per console family that declares which controls it can read, write, and verify. The next hardware milestone is to run the same read–move–verify test on a second family. Today’s hardware result covers the Qu-16 input fader.</p>
-<h3>What would earn it a live rehearsal?</h3>
-<p>Start with a recorded panel and an A1’s reference mix. Have the system suggest moves during interruptions, applause, and camera cuts. Listen for clipped first syllables and unnatural fades, count wrong-mic openings, and measure handoff timing. Then try the same cues at rehearsal with a few armed input faders and the A1 at the desk. A successful readback tells us the fader reached its target. Listening tells us whether the move served the show.</p>
-<p>Follow the work on GitHub:</p>
-<ul>
-<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3973">Console adapters and second-board verification</a></li>
-<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3974">Synchronized audio, video, and desk state</a></li>
-<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3975">Model-proposed cues and manual takeover</a></li>
-<li><a href="https://github.com/tmsteph/3dvr-portal/issues/3976">Panel rehearsal and listening tests</a></li>
-</ul>
-<h2>References</h2>
-<ul><li><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath Qu MIDI Protocol V1.9+, issue 2</a> — fader encoding on page 5 and TCP setup and state requests on page 10.</li><li><a href="https://github.com/tmsteph/3dvr-portal/issues/3971">3DVR #3971 · Linux connection and diagnostics</a></li><li><a href="https://github.com/tmsteph/3dvr-portal/issues/3972">3DVR #3972 · Operator fader control and verification</a></li></ul>
+<p>Imagine a moderator saying, “Sam, take this one.” The camera is still on the moderator when Sam starts answering. Could the system bring up Sam’s mic in time for the audience to hear the first word?</p>
+<p>We’d start with a recorded panel. Give the system a list of who wore each mic, a separate audio track for each speaker, and a wide shot of the stage. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
+<p>If that goes well, we’d try it at rehearsal. The engineer would choose which faders the laptop could move and could take any of them back by hand. To try a different mixer, we’d first repeat the channel 11 test using that desk’s own control messages.</p>
+<p>That’s one step toward <a href="https://github.com/tmsteph/open-show">OpenShow</a>. The idea is to give the operator one laptop at front of house. For a walk-on, one rehearsed cue could fade the music, take the wide shot, and bring up the stage lights. The operator could call that cue with a button, a few typed words, or their voice.</p>
+<details>
+  <summary>Follow the work on GitHub</summary>
+  <ul>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3971">Connect to the Qu-16</a> and <a href="https://github.com/tmsteph/3dvr-portal/issues/3972">verify a fader move</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3973">Try a second mixer</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3974">Sync the microphones and camera</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3975">Suggest cues and support manual control</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3976">Rehearse a panel mix</a></li>
+    <li><a href="https://github.com/tmsteph/open-show/issues/24">Rehearse a cue across audio, video, and lighting</a></li>
+  </ul>
+</details>
 </article></main></div></body></html>
