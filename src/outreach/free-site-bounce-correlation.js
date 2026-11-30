@@ -18,6 +18,8 @@ export function correlateFreeSiteBounce(dsn, confirmations, leads, seenTouchIds 
   if (matches.length !== 1) return { outcome: 'unresolved' };
   const c = matches[0];
   if (c.purpose !== 'free-site-confirmation' || recipient(c.recipient) !== email || typeof c.leadId !== 'string' || !c.leadId || typeof c.requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(c.requestId)) return { outcome: 'unresolved' };
+  // A reused request ID would also reuse the idempotency touch key.
+  if (confirmations.filter(row => row?.requestId === c.requestId).length !== 1) return { outcome: 'unresolved' };
   const records = leads.filter(l => l?.id === c.leadId);
   if (records.length !== 1 || recipient(records[0].email) !== email) return { outcome: 'unresolved' };
   const touchId = `free-site-bounce-${c.requestId}`;
