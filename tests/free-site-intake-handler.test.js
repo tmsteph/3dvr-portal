@@ -4,8 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { createFreeSiteRequestEmailHandler } from '../api/calendar/reminder-email.js';
 import { createFreeSiteIntakeStore } from '../src/outreach/free-site-intake-store.js';
+import { createPublicRequestProtection } from '../src/security/public-request-protection.js';
 
-function fixture(t, sendOverride) {
+function fixture(t, sendOverride, realLimits = false) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const intakeStore = createFreeSiteIntakeStore(db);
@@ -19,7 +20,7 @@ function fixture(t, sendOverride) {
       return sendOverride ? sendOverride(mail,calls.length,accept) : accept(mail);
     }},
     sourceFor: ()=>'synthetic',
-    protection: { consume(value) { buckets.push(value); return 0; }, fingerprint:()=> 'synthetic' }
+    protection: realLimits ? createPublicRequestProtection({now:()=>1_000_000}) : { consume(value) { buckets.push(value); return 0; }, fingerprint:()=> 'synthetic' }
   });
   const key = randomUUID();
   async function request(overrides={}, retryKey=key) {
@@ -66,5 +67,29 @@ test('ambiguous confirmation does not replay either envelope', async t=>{
   const {request,calls}=fixture(t,async(mail,n,accept)=>{if(n===2)throw Error('synthetic timeout');return accept(mail);});
   assert.equal((await request()).code,503);
   assert.equal((await request()).code,503);
+  assert.equal(calls.length,2);
+});
+
+test('real limiter: accepted exact replay is read-only; fresh keys still consume recipient allowance', async t=>{
+  const {request,calls}=fixture(t,undefined,true);
+  assert.equal((await request()).code,200);
+  assert.equal((await request({},randomUUID())).code,200);
+  assert.equal((await request()).code,200);
+  assert.equal((await request({offer:'Changed description'})).code,409);
+  assert.equal((await request({},randomUUID())).code,429);
+  assert.equal(calls.length,4);
+});
+test('real limiter: ambiguous exact replay remains pending after recipient allowance is exhausted', async t=>{
+  const {request,calls}=fixture(t,async()=>{throw Error('synthetic timeout');},true);
+  assert.equal((await request()).code,503);
+  assert.equal((await request({},randomUUID())).code,503);
+  assert.equal((await request()).code,503);
+  assert.equal((await request({},randomUUID())).code,429);
+  assert.equal(calls.length,2);
+});
+test('real limiter: even accepted read-only replays remain IP limited', async t=>{
+  const {request,calls}=fixture(t,undefined,true);
+  for(let i=0;i<8;i++) assert.equal((await request()).code,200);
+  assert.equal((await request()).code,429);
   assert.equal(calls.length,2);
 });
