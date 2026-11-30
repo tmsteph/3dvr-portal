@@ -1043,6 +1043,27 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
       return res.status(503).json({ error: 'Free-site intake email is not configured.' });
     }
 
+    const intake = { clientKey, name, email, offer, owner: inbox };
+    // The IP bucket and validation already ran. An exact replay with no
+    // remaining send work is read-only; it must not spend another recipient
+    // or global send allowance. All requests capable of SMTP still pay both.
+    if (intakeStore) {
+      try {
+        const status = intakeStore.replayStatus(intake);
+        if (status === 'accepted') {
+          return res.status(200).json({ success: true, mode: 'free-site-request', confirmationSent: true });
+        }
+        if (status === 'pending') {
+          return res.status(503).json({ error: 'Request delivery is awaiting verification. Do not submit a new request.' });
+        }
+        if (status === 'conflict') {
+          return res.status(409).json({ error: 'This retry key belongs to a different request.' });
+        }
+      } catch {
+        return res.status(503).json({ error: 'Free-site intake is temporarily unavailable.' });
+      }
+    }
+
     let transport;
     try {
       transport = getTransport();
@@ -1092,7 +1113,7 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
 
     try {
       if (intakeStore) {
-        const reservation = intakeStore.reserve({ clientKey, name, email, offer, owner: inbox });
+        const reservation = intakeStore.reserve(intake);
         if (reservation.outcome === 'conflict') {
           return res.status(409).json({ error: 'This retry key belongs to a different request.' });
         }
