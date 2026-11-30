@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { createFreeSiteIntakeStore, sendFreeSiteIntake } from '../src/outreach/free-site-intake-store.js';
+const fixture = t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = createFreeSiteIntakeStore(db);
+  const input = { clientKey: randomUUID(), name: 'Example', email: 'a+b@example.invalid', offer: 'Synthetic site', owner: 'owner@example.invalid' };
+  const accept = async mail => ({ messageId: mail.messageId, accepted: [mail.to], rejected: [] });
+  const send = (requestId, sendMail = accept) => sendFreeSiteIntake({ store, requestId, transport: { sendMail }, ownerMail: { subject: 'Owner' }, confirmationMail: { subject: 'Confirmation' } });
+  return { db, store, input, send, accept };
+};
+test('both envelopes reserved atomically with distinct IDs before owner SMTP', async t => {
+  const {store,input,send,accept} = fixture(t);
+  const {requestId} = store.reserve(input);
+  let calls = 0;
+  assert.equal((await send(requestId, async mail => {
+    if (++calls === 1) {
+      assert.equal(store.owners.get(requestId).state, 'sending');
+      assert.equal(store.confirmations.get(requestId).state, 'reserved');
+      assert.notEqual(store.owners.get(requestId).messageId, store.confirmations.get(requestId).messageId);
+    }
+    return accept(mail);
+  })).outcome, 'accepted');
+  assert.equal(calls, 2);
+});
+test('replay is stable; modified payload is rejected', t => {
+  const {store,input} = fixture(t);
+  const first = store.reserve(input);
+  assert.deepEqual(store.reserve(input), {outcome:'existing', requestId:first.requestId});
+  for (const [key,value] of Object.entries({name:'Other',email:'other@example.invalid',offer:'Different',owner:'other@example.invalid'}))
+    assert.deepEqual(store.reserve({...input,[key]:value}),{outcome:'conflict'});
+});
+test('distinct emails do not collide; repeat email keeps opaque lead identity', t => {
+  const {store,input} = fixture(t);
+  const one = store.confirmations.get(store.reserve(input).requestId);
+  const two = store.confirmations.get(store.reserve({...input,clientKey:randomUUID(),email:'a.b@example.invalid'}).requestId);
+  const three = store.confirmations.get(store.reserve({...input,clientKey:randomUUID()}).requestId);
+  assert.notEqual(one.leadId,two.leadId);
+  assert.equal(one.leadId,three.leadId);
+  assert.notEqual(one.requestId,three.requestId);
+});
+test('failed confirmation insert rolls back owner and lead reservations', t => {
+  const {db,store,input} = fixture(t);
+  db.exec("CREATE TRIGGER reject_confirmation BEFORE INSERT ON free_site_confirmations BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;");
+  assert.throws(()=>store.reserve(input));
+  assert.equal(db.prepare('SELECT count(*) AS n FROM free_site_intakes').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM free_site_lead_identity').get().n,0);
+  db.exec('DROP TRIGGER reject_confirmation');
+  assert.equal(store.reserve(input).outcome,'reserved');
+});
+test('concurrent calls and repeat completed requests never send twice', async t => {
+  const {store,input,send,accept} = fixture(t);
+  const {requestId} = store.reserve(input);
+  const calls=[];
+  const transport=async mail=>{calls.push(mail.messageId);await Promise.resolve();return accept(mail);};
+  await Promise.all([send(requestId,transport),send(requestId,transport)]);
+  assert.equal((await send(requestId,transport)).outcome,'accepted');
+  assert.equal(calls.length,2);
+  assert.equal(new Set(calls).size,2);
+});
+test('ambiguous owner send stops confirmation and stays blocked after reopening store', async t => {
+  const {db,store,input,send} = fixture(t);
+  const {requestId} = store.reserve(input);
+  let calls=0;
+  assert.equal((await send(requestId,async()=>{calls++;throw Error('synthetic timeout');})).outcome,'owner-pending');
+  const reopened=createFreeSiteIntakeStore(db);
+  assert.equal(reopened.owners.get(requestId).state,'uncertain');
+  assert.equal(reopened.confirmations.get(requestId).state,'reserved');
+  assert.equal((await send(requestId,async()=>{calls++;})).outcome,'owner-pending');
+  assert.equal(calls,1);
+});
+test('accepted owner is never repeated after ambiguous confirmation', async t => {
+  const {store,input,send,accept} = fixture(t);
+  const {requestId} = store.reserve(input);
+  let calls=0;
+  const transport=async mail=>{if(++calls===2)throw Error('synthetic timeout');return accept(mail);};
+  assert.equal((await send(requestId,transport)).outcome,'confirmation-pending');
+  assert.equal((await send(requestId,transport)).outcome,'confirmation-pending');
+  assert.equal(calls,2);
+});
+test('interrupted sending owner cannot be automatically reclaimed', async t => {
+  const {store,input,send} = fixture(t);
+  const {requestId} = store.reserve(input);
+  assert.equal(store.owners.begin(requestId),true);
+  let calls=0;
+  assert.equal((await send(requestId,async()=>{calls++;})).outcome,'owner-pending');
+  assert.equal(calls,0);
+});
