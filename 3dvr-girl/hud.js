@@ -88,18 +88,37 @@ function scrollStageTo(el) {
   else stageEl.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
+/* On phone widths (the breakpoint where styles.css stacks the frame)
+   the stage does not swap panels: every shelf stays in one scroll, so
+   no section waits behind a tap, and the stage tabs jump to their
+   shelf instead of switching to it. Wider screens keep the shell. */
+const phoneLayout = window.matchMedia('(max-width: 760px)');
+
+function applyStageVisibility(name) {
+  const stacked = phoneLayout.matches;
+  stageSections.forEach(section => {
+    section.hidden = !stacked && section.dataset.stage !== name;
+  });
+}
+
 function activateStage(name, { scrollTarget = null } = {}) {
   if (!STAGES.includes(name)) name = 'world';
   currentStage = name;
-  stageSections.forEach(section => { section.hidden = section.dataset.stage !== name; });
+  applyStageVisibility(name);
   stageButtons.forEach(button => {
     const on = button.dataset.stageTab === name;
     button.classList.toggle('is-active', on);
     button.setAttribute('aria-pressed', String(on));
   });
+  if (!scrollTarget && phoneLayout.matches) {
+    const id = SECTION_FOR_STAGE[name];
+    scrollTarget = id && id !== 'top' ? document.getElementById(id) : null;
+  }
   scrollStageTo(scrollTarget);
   return name;
 }
+
+phoneLayout.addEventListener?.('change', () => applyStageVisibility(currentStage));
 
 /* Counts in the stage tabs, counted from the rendered grids so they
    can never drift from what is actually on the shelves. */
