@@ -428,3 +428,24 @@ test('persisted reminders and event clocks must be absolute valid calendar times
   assert.equal(due.metadata.stage, 'follow_up');
   assert.equal(due.metadata.nextFollowUpAt, null);
 });
+
+
+test('closed-lost revenue leads cannot be scheduled for worker execution', () => {
+  const worker = createWorker({ id: 'synthetic-closed-worker', name: 'Synthetic worker',
+    class: 'read', capabilities: ['crm-read'] });
+  for (const state of [undefined, 'done']) {
+    const item = createRevenueLeadWorkItem({ id: 'synthetic-closed', stage: 'lost', state });
+    assert.equal(item.state, 'done');
+    assert.deepEqual(findEligibleWorkers([worker], item), []);
+  }
+  for (const state of ['ready', 'queued', 'running', 'waiting_external']) {
+    assert.throws(() => createRevenueLeadWorkItem({ stage: 'lost', state }),
+      /lost revenue stage requires a completed work item/);
+  }
+  const active = createRevenueLeadWorkItem({ id: 'synthetic-active' });
+  assert.equal(active.state, 'ready');
+  assert.deepEqual(findEligibleWorkers([worker], active).map(w => w.id), [worker.id]);
+  const closed = advanceRevenueLead(createRevenueLeadWorkItem({ stage: 'outreach' }), 'closed_lost');
+  assert.equal(closed.state, 'done');
+  assert.deepEqual(findEligibleWorkers([worker], closed), []);
+});
