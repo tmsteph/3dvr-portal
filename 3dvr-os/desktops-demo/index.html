@@ -70,6 +70,21 @@
     .overlay-close{position:absolute;top:14px;right:16px}
     .toast{position:absolute;left:50%;bottom:84px;transform:translateX(-50%) translateY(8px);background:#22262a;border:1px solid var(--line);color:var(--text);font-size:13px;border-radius:10px;padding:8px 14px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:300}
     .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+    .desk-flash{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%) scale(.96);font-size:44px;font-weight:750;letter-spacing:-.02em;color:var(--text);text-shadow:0 6px 30px rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:opacity .16s,transform .16s;z-index:250}
+    .desk-flash.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+    .card.touch-dragging{z-index:5;box-shadow:0 22px 50px rgba(0,0,0,.55);opacity:.94;cursor:grabbing}
+    .window-body h3{margin:14px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+    .sc-row{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+    .sc-row:last-of-type{border-bottom:0}
+    .sc-label{flex:1;font-size:13px;color:var(--text)}
+    .sc-binding{font-size:12px;color:var(--muted);white-space:nowrap}
+    .sc-capture{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);border-radius:8px;padding:4px 10px;font-size:12px;color:var(--text);flex-shrink:0}
+    .sc-capture:hover{background:rgba(255,255,255,.11)}
+    .sc-capture.armed{border-color:var(--accent);color:var(--accent)}
+    .sc-fixed{font-size:12px;color:var(--muted);white-space:nowrap;text-align:right}
+    .sc-hint{min-height:18px;font-size:12px;color:var(--accent);margin:8px 0 2px}
+    .sc-reset{margin-top:10px;border:1px solid rgba(255,255,255,.14);background:transparent;border-radius:8px;padding:6px 12px;font-size:12.5px;color:var(--muted)}
+    .sc-reset:hover{color:var(--text);background:rgba(255,255,255,.06)}
     @media(max-width:680px){
       .desktop{min-height:480px}.workspace{padding:8px;bottom:67px}
       .window{left:7px!important;top:7px!important;width:calc(100% - 14px)!important;height:calc(100% - 14px)!important;min-width:0;min-height:0;border-radius:11px}
@@ -92,7 +107,7 @@
     </header>
 
     <section class="workspace" id="workspace" aria-label="Desktop workspace">
-      <p class="welcome-note">Drag windows by their title bars. Ctrl+Alt+←/→ switches desktops; Ctrl+Alt+Shift+←/→ moves the focused window. Everything here is saved in your browser and restored on reload.</p>
+      <p class="welcome-note">Drag windows by their title bars. Ctrl+Alt+←/→ switches desktops; Ctrl+Alt+Shift+←/→ moves the focused window — rebind them in the Shortcuts window. On touch: swipe the background to switch desktops, swipe up from the bottom edge for the overlay. Everything here is saved in your browser and restored on reload.</p>
     </section>
 
     <nav class="dock" id="dock" aria-label="Windows"></nav>
@@ -100,11 +115,12 @@
     <div class="overlay" id="overlay" role="dialog" aria-label="Desktops overview">
       <button class="topbtn overlay-close" id="overlay-close" type="button">Close ✕</button>
       <h2>Desktops</h2>
-      <p class="sub">Click a card to switch. Drag cards to reorder, or use the ← → buttons. Double-click a name (or ✎) to rename.</p>
+      <p class="sub">Click a card to switch. Drag cards to reorder (on touch: long-press a card, then drag), or use the ← → buttons. Double-click a name (or ✎) to rename. Swipe down to close.</p>
       <div class="cards" id="cards"></div>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="desk-flash" id="desk-flash" aria-hidden="true"></div>
   </main>
 
 <script>
@@ -144,16 +160,53 @@ const WINDOW_DEFS = [
     rect: { left: 90, top: 70, width: 400, height: 300 },
     body: `<div class="big-clock" id="big-clock">--:--:--</div><div class="big-date" id="big-date"></div>
       <p>The shell spec puts the clock and date at the top center of the bar — look up. This window is the same clock, bigger.</p>` },
-  { id: 'shortcuts', icon: '⌘', title: 'Shortcuts', note: 'keyboard first', desktop: 2,
-    rect: { left: 540, top: 60, width: 450, height: 350 },
-    body: `<h2>Keyboard</h2><ul>
-      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>→</kbd> next desktop</li>
-      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd> previous desktop</li>
-      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> move focused window right, and follow</li>
-      <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> move focused window left, and follow</li>
-      <li><kbd>Esc</kbd> close the Desktops overlay</li></ul>
-      <p>Switching follows the visual order of the cards in the overlay, including after you reorder them.</p>` },
+  { id: 'shortcuts', icon: '⌘', title: 'Shortcuts', note: 'click Capture to rebind', desktop: 2, shortcuts: true,
+    rect: { left: 540, top: 60, width: 470, height: 430 } },
 ];
+
+/* ---------- shortcut bindings ---------- */
+const DEFAULT_BINDINGS = {
+  next:      { ctrl: true, alt: true, shift: false, meta: false, code: 'ArrowRight' },
+  prev:      { ctrl: true, alt: true, shift: false, meta: false, code: 'ArrowLeft' },
+  moveRight: { ctrl: true, alt: true, shift: true,  meta: false, code: 'ArrowRight' },
+  moveLeft:  { ctrl: true, alt: true, shift: true,  meta: false, code: 'ArrowLeft' },
+  overlay:   { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyD' },
+};
+const ACTIONS = [
+  { id: 'next', label: 'Next desktop' },
+  { id: 'prev', label: 'Previous desktop' },
+  { id: 'moveRight', label: 'Move focused window to next desktop' },
+  { id: 'moveLeft', label: 'Move focused window to previous desktop' },
+  { id: 'overlay', label: 'Toggle Desktops overlay' },
+];
+const MODIFIER_CODES = ['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight'];
+function isValidCombo(c) {
+  return Boolean(c) && typeof c === 'object' && typeof c.code === 'string'
+    && ['ctrl', 'alt', 'shift', 'meta'].every(k => typeof c[k] === 'boolean');
+}
+function comboFromEvent(event) {
+  return { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey, code: event.code };
+}
+function comboEquals(a, b) {
+  return a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift && a.meta === b.meta && a.code === b.code;
+}
+function keyLabel(code) {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+  const map = { ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', Enter: 'Enter', Tab: 'Tab', Backspace: '⌫', Backquote: '`', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']' };
+  return map[code] || code;
+}
+function comboLabel(c) {
+  const parts = [];
+  if (c.ctrl) parts.push('Ctrl');
+  if (c.alt) parts.push('Alt');
+  if (c.shift) parts.push('Shift');
+  if (c.meta) parts.push('Super');
+  parts.push(keyLabel(c.code));
+  return parts.join('+');
+}
+function defaultBindings() { return JSON.parse(JSON.stringify(DEFAULT_BINDINGS)); }
 
 function seedState() {
   return {
@@ -170,6 +223,7 @@ function seedState() {
       text: def.textarea ? def.seed : undefined,
     }])),
     zTop: 20,
+    bindings: defaultBindings(),
   };
 }
 function loadState() {
@@ -178,6 +232,8 @@ function loadState() {
     if (!raw || !Array.isArray(raw.desktops) || !raw.desktops.length || typeof raw.windows !== 'object') return seedState();
     for (const def of WINDOW_DEFS) if (!raw.windows[def.id]) raw.windows[def.id] = seedState().windows[def.id];
     if (!raw.desktops.some(d => d.id === raw.activeId)) raw.activeId = raw.desktops[0].id;
+    if (!isValidCombo(raw.bindings && raw.bindings.next)) raw.bindings = defaultBindings();
+    else for (const id of Object.keys(DEFAULT_BINDINGS)) if (!isValidCombo(raw.bindings[id])) raw.bindings[id] = { ...DEFAULT_BINDINGS[id] };
     return raw;
   } catch { return seedState(); }
 }
@@ -208,7 +264,11 @@ function buildWindows() {
       <div class="window-actions"><button type="button" class="close" data-close aria-label="Close ${def.title}">×</button></div></div>
       <div class="window-body"></div>`;
     const body = el.querySelector('.window-body');
-    if (def.textarea) {
+    if (def.shortcuts) {
+      shortcutsPanelEl = document.createElement('div');
+      body.appendChild(shortcutsPanelEl);
+      renderShortcutsPanel();
+    } else if (def.textarea) {
       const ta = document.createElement('textarea');
       ta.className = 'note-area'; ta.value = state.windows[def.id].text ?? def.seed ?? '';
       ta.setAttribute('aria-label', def.title);
@@ -241,6 +301,77 @@ function attachDrag(el, id) { // pointer pattern copied from window-manager.js
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(ev, () => { if (drag) { drag = null; save(); } });
 }
+/* ---------- shortcuts panel ---------- */
+let shortcutsPanelEl = null;
+let captureAction = null;
+function setCaptureHint(msg) {
+  const hint = shortcutsPanelEl && shortcutsPanelEl.querySelector('.sc-hint');
+  if (hint) hint.textContent = msg || '';
+}
+function endCapture() {
+  captureAction = null;
+  if (shortcutsPanelEl) renderShortcutsPanel();
+}
+function renderShortcutsPanel() {
+  if (!shortcutsPanelEl) return;
+  const fixed = [
+    ['Rename a desktop', 'Double-click its name in the overlay'],
+    ['Reorder desktops', 'Drag cards in the overlay (mouse, or long-press on touch)'],
+    ['Close the overlay', 'Esc · tap outside · swipe down'],
+    ['Switch desktops (touch)', 'Swipe on the desktop background'],
+    ['Open the overlay (touch)', 'Swipe up from the bottom edge'],
+  ];
+  shortcutsPanelEl.innerHTML = `
+    <h2>Shortcuts</h2>
+    <p>Click Capture, then press the keys. Bindings save in this browser, work immediately, and survive reload. Switching follows the visual order of the desktops, including after you reorder them.</p>
+    ${ACTIONS.map(a => `<div class="sc-row">
+      <span class="sc-label">${a.label}</span>
+      <span class="sc-binding">${comboLabel(state.bindings[a.id])}</span>
+      <button type="button" class="sc-capture${captureAction === a.id ? ' armed' : ''}" data-capture="${a.id}">${captureAction === a.id ? 'press keys…' : 'Capture'}</button>
+    </div>`).join('')}
+    <div class="sc-hint" role="status"></div>
+    <button type="button" class="sc-reset" data-reset>Reset defaults</button>
+    <h3>Fixed</h3>
+    ${fixed.map(([label, how]) => `<div class="sc-row"><span class="sc-label">${label}</span><span class="sc-fixed">${how}</span></div>`).join('')}`;
+  shortcutsPanelEl.querySelectorAll('[data-capture]').forEach(btn => btn.addEventListener('click', () => {
+    captureAction = btn.dataset.capture;
+    btn.blur();
+    renderShortcutsPanel();
+    setCaptureHint('Press a key combination for “' + ACTIONS.find(a => a.id === captureAction).label + '” — Esc cancels.');
+  }));
+  shortcutsPanelEl.querySelector('[data-reset]').addEventListener('click', () => {
+    captureAction = null;
+    state.bindings = defaultBindings();
+    save(); renderShortcutsPanel();
+    toast('Shortcuts reset to defaults');
+  });
+}
+function handleCaptureKey(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') { endCapture(); toast('Capture cancelled'); return; }
+  if (MODIFIER_CODES.includes(event.code) || event.key === 'Dead' || event.repeat) {
+    if (!MODIFIER_CODES.includes(event.code) && event.key !== 'Dead') return;
+    setCaptureHint('That is a modifier on its own — hold a modifier and press a real key.');
+    return;
+  }
+  const combo = comboFromEvent(event);
+  const conflict = ACTIONS.find(a => a.id !== captureAction && comboEquals(state.bindings[a.id], combo));
+  if (conflict) { setCaptureHint(comboLabel(combo) + ' is already used by “' + conflict.label + '”. Try another combo.'); return; }
+  const action = ACTIONS.find(a => a.id === captureAction);
+  state.bindings[captureAction] = combo;
+  captureAction = null;
+  save(); renderShortcutsPanel();
+  toast(action.label + ': ' + comboLabel(combo));
+}
+function runAction(id) {
+  if (id === 'next') stepDesktop(1, false);
+  else if (id === 'prev') stepDesktop(-1, false);
+  else if (id === 'moveRight') stepDesktop(1, true);
+  else if (id === 'moveLeft') stepDesktop(-1, true);
+  else if (id === 'overlay') overlay.classList.contains('open') ? closeOverlay() : openOverlay();
+}
+
 function applyRect(el, r) { for (const k of ['left', 'top', 'width', 'height']) el.style[k] = r[k] + 'px'; }
 function focusWindow(id) {
   const w = state.windows[id]; if (!w) return;
@@ -294,6 +425,55 @@ function stepDesktop(dir, moveFocused) {
 }
 
 /* ---------- overlay ---------- */
+let cardDragJustEnded = 0;
+function attachCardTouch(card, d) { // long-press, then drag to reorder (touch path; arrows remain as backup)
+  let timer = null, dragging = false, startX = 0, startY = 0;
+  card.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1 || event.target.closest('button') || event.target.closest('input')) return;
+    const t = event.touches[0];
+    startX = t.clientX; startY = t.clientY;
+    timer = setTimeout(() => {
+      dragging = true;
+      card.classList.add('touch-dragging');
+      toast('Dragging ' + d.name + ' — release to drop');
+    }, 400);
+  }, { passive: true });
+  card.addEventListener('touchmove', event => {
+    const t = event.touches[0];
+    if (!t) return;
+    if (!dragging) {
+      if (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10) { clearTimeout(timer); timer = null; }
+      return;
+    }
+    event.preventDefault();
+    card.style.transform = `translate(${t.clientX - startX}px, ${t.clientY - startY}px)`;
+  }, { passive: false });
+  const end = event => {
+    clearTimeout(timer); timer = null;
+    if (!dragging) return;
+    dragging = false;
+    cardDragJustEnded = Date.now();
+    card.classList.remove('touch-dragging');
+    card.style.transform = '';
+    const t = event.changedTouches[0];
+    card.style.pointerEvents = 'none';
+    const under = document.elementFromPoint(t.clientX, t.clientY);
+    card.style.pointerEvents = '';
+    const target = under && under.closest ? under.closest('.card') : null;
+    if (target && target !== card) {
+      const from = state.desktops.findIndex(x => x.id === d.id);
+      const to = state.desktops.findIndex(x => x.id === target.dataset.id);
+      if (from >= 0 && to >= 0 && from !== to) {
+        const [moved] = state.desktops.splice(from, 1);
+        state.desktops.splice(to, 0, moved);
+        save();
+      }
+    }
+    renderCards(); render();
+  };
+  card.addEventListener('touchend', end);
+  card.addEventListener('touchcancel', end);
+}
 function renderCards() {
   cardsEl.innerHTML = '';
   state.desktops.forEach((d, i) => {
@@ -310,9 +490,11 @@ function renderCards() {
       ${wins.map(def => `<span class="chip${state.windows[def.id].open ? '' : ' closed'}">${def.title}${state.windows[def.id].open ? '' : ' (closed)'}</span>`).join('') || '<span class="chip">No windows</span>'}
       <span class="hint">${d.id === state.activeId ? 'Current desktop' : 'Click to switch'} · drag to reorder</span>`;
     card.addEventListener('click', event => {
+      if (Date.now() - cardDragJustEnded < 350) return;
       if (event.target.closest('button') || event.target.closest('input') || event.target.closest('.card-name')) return;
       switchDesktop(d.id); closeOverlay();
     });
+    attachCardTouch(card, d);
     card.querySelector('[data-rename]').addEventListener('click', () => startRename(card, d));
     card.querySelector('.card-name').addEventListener('dblclick', () => startRename(card, d));
     card.querySelectorAll('[data-move]').forEach(btn => btn.addEventListener('click', () => {
@@ -372,12 +554,57 @@ overlay.addEventListener('click', event => { if (event.target === overlay) close
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown', event => {
+  if (captureAction) { handleCaptureKey(event); return; }
   if (event.key === 'Escape' && overlay.classList.contains('open')) { closeOverlay(); return; }
-  if (!event.ctrlKey || !event.altKey) return;
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  stepDesktop(event.key === 'ArrowRight' ? 1 : -1, event.shiftKey);
+  const combo = comboFromEvent(event);
+  // A bare-key binding must not fire while typing in a note or a name field.
+  const typing = event.target && (event.target.tagName === 'TEXTAREA' || event.target.tagName === 'INPUT' || event.target.isContentEditable);
+  if (typing && !combo.ctrl && !combo.alt && !combo.meta) return;
+  for (const a of ACTIONS) {
+    if (comboEquals(combo, state.bindings[a.id])) { event.preventDefault(); runAction(a.id); return; }
+  }
 });
+
+/* ---------- touch gestures ---------- */
+const flashEl = document.getElementById('desk-flash');
+function flashDesktopName(name) {
+  flashEl.textContent = name;
+  flashEl.classList.add('show');
+  clearTimeout(flashEl._t);
+  flashEl._t = setTimeout(() => flashEl.classList.remove('show'), 750);
+}
+let wsTouch = null;
+workspace.addEventListener('touchstart', event => {
+  if (event.touches.length !== 1) { wsTouch = null; return; }
+  const t = event.touches[0];
+  const rect = workspace.getBoundingClientRect();
+  wsTouch = { x: t.clientX, y: t.clientY, onWindow: Boolean(event.target.closest('.window')), fromBottom: t.clientY >= rect.bottom - 30 };
+}, { passive: true });
+workspace.addEventListener('touchend', event => {
+  if (!wsTouch) return;
+  const start = wsTouch; wsTouch = null;
+  if (overlay.classList.contains('open')) return;
+  const t = event.changedTouches[0];
+  const dx = t.clientX - start.x, dy = t.clientY - start.y;
+  if (start.fromBottom && dy < -60 && Math.abs(dy) > Math.abs(dx)) { openOverlay(); return; }
+  if (!start.onWindow && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    const before = state.activeId;
+    stepDesktop(dx < 0 ? 1 : -1, false);
+    if (state.activeId !== before) flashDesktopName(activeDesktop().name);
+  }
+}, { passive: true });
+let ovTouch = null;
+overlay.addEventListener('touchstart', event => {
+  if (event.touches.length === 1) ovTouch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+}, { passive: true });
+overlay.addEventListener('touchend', event => {
+  if (!ovTouch) return;
+  const start = ovTouch; ovTouch = null;
+  if (Date.now() - cardDragJustEnded < 350) return;
+  const t = event.changedTouches[0];
+  const dx = t.clientX - start.x, dy = t.clientY - start.y;
+  if (dy > 70 && Math.abs(dy) > Math.abs(dx) * 1.2) closeOverlay();
+}, { passive: true });
 
 /* ---------- clocks ---------- */
 function tickClocks() {
