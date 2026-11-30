@@ -10,12 +10,15 @@
 <p>Thomas plugged his Linux laptop into an Allen &amp; Heath Qu-16 sound mixer with an Ethernet cable. Then he asked ChatGPT to turn up fader 11. That fader sets how much of channel 11 goes into the main speaker mix.</p>
 <p>ChatGPT ran a small Python program on the laptop. It asked the mixer where the fader was, nudged it up from the bottom, and asked again. The mixer reported the new position.</p>
 <p>Thomas’s next request was “Put it at 0 plz.” On a mixer, the <strong>0 dB</strong> mark means the fader passes the signal through at its existing level. The laptop sent that setting, and the mixer confirmed it. That gave us a way to check each move from the laptop.</p>
+<p>Here’s what “put it at 0” looked like on the wire. Each group of three bytes is one part of the instruction:</p>
+<pre><code>B0 63 2A   Select input 11
+B0 62 17   Select its fader
+B0 06 62   Set the level to 0 dB
+B0 26 07   Apply it to the main left/right mix</code></pre>
+<p>The last byte on the third line, <code>62</code>, is hexadecimal for 98. That’s the Qu-16’s code for unity gain. When the laptop asked where the fader landed, the desk sent back that same value.</p>
 <details>
   <summary>How the laptop talked to the mixer</summary>
   <p>The laptop sent MIDI control messages over a TCP connection to the Qu-16 at <code>192.168.1.60</code> on port <code>51325</code>. A message called SysEx asked the desk for its settings. A second kind, NRPN, selected a control and set its value.</p>
-  <p>The command for channel 11 at 0 dB took 12 bytes:</p>
-  <pre><code>B0 63 2A   B0 62 17   B0 06 62   B0 26 07</code></pre>
-  <p>In order, those four groups select input 11, select its fader, supply the level, and select the main left/right mix. The Qu encodes 0 dB as 98. When the laptop requested the settings again, the desk returned 98.</p>
   <p><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath’s MIDI protocol guide</a></p>
 </details>
 <h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
