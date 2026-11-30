@@ -25,3 +25,5 @@ jobs:
       - run: npm run lint
       - run: npm run validate:showfile
       - run: npm test
+      - name: Test Qu-16 MIDI control offline
+        run: python3 -m unittest discover -s audio/qu16 -v
