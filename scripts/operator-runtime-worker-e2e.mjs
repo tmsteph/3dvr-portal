@@ -133,6 +133,9 @@ export async function runOperatorRuntimeE2E({
     let response;
     try { response = await request({ action: 'status', requestId }); }
     catch { await sleep(pollMs); continue; }
+    // A slow status response can arrive after the configured polling deadline.
+    // Do not accept late completion as evidence of a successful bounded run.
+    if (now() >= deadline) break;
     if (response.status === 401 || response.status === 403) {
       throw new Error(`Signed status authorization rejected (HTTP ${response.status}).`);
     }
