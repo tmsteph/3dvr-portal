@@ -7,23 +7,24 @@
 <main><article class="article">
 <h1>How we moved fader 11 on an Allen &amp; Heath Qu-16</h1>
 <p><strong>Field note · November 30, 2026</strong></p>
-<p>Thomas plugged his Linux laptop into an Allen &amp; Heath Qu-16 sound mixer with an Ethernet cable. Then he asked ChatGPT to turn up fader 11. That fader sets how much of channel 11 goes into the main speaker mix.</p>
-<p>ChatGPT ran a small Python program on the laptop. It asked the mixer where the fader was, nudged it up from the bottom, and asked again. The mixer reported the new position.</p>
-<p>Thomas’s next request was “Put it at 0 plz.” On a mixer, the <strong>0 dB</strong> mark means the fader passes the signal through at its existing level. The laptop sent that setting, and the mixer confirmed it. That gave us a way to check each move from the laptop.</p>
-<p>Here’s what “put it at 0” looked like on the wire. Each group of three bytes is one part of the instruction:</p>
-<pre><code>B0 63 2A   Select input 11
-B0 62 17   Select its fader
-B0 06 62   Set the level to 0 dB
-B0 26 07   Apply it to the main left/right mix</code></pre>
-<p>The last byte on the third line, <code>62</code>, is hexadecimal for 98. That’s the Qu-16’s code for unity gain. When the laptop asked where the fader landed, the desk sent back that same value.</p>
-<details>
-  <summary>How the laptop talked to the mixer</summary>
-  <p>The laptop sent MIDI control messages over a TCP connection to the Qu-16 at <code>192.168.1.60</code> on port <code>51325</code>. A message called SysEx asked the desk for its settings. A second kind, NRPN, selected a control and set its value.</p>
-  <p><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath’s MIDI protocol guide</a></p>
-</details>
+<p>On an Allen &amp; Heath Qu-16, we set input 11’s main LR fader to unity from a Linux laptop and verified the position from the console. The audio stayed on the desk. The laptop used the rear Network port for control.</p>
+<h2>Addressing the channel and mix</h2>
+<p>A Python client opened a TCP connection to the Qu on port <code>51325</code> and sent an all-call SysEx state request. The console identified itself as a Qu-16 on MIDI channel 1 and streamed its parameter values. In that stream, input 11 is strip <code>0x2A</code>. MIDI channel 1 addresses the desk; the strip and mix fields identify which fader moves.</p>
+<p>The first read showed the fader at the bottom of its travel. We nudged it from MIDI value 0 to 3 and read back 3. Then we asked for <strong>0 dB</strong>. On the Qu’s fader curve, unity is <code>0x62</code> (98 decimal). Sending a data value of zero would have taken the fader back to −∞.</p>
+<h2>The 12-byte unity move</h2>
+<p>The Qu uses an NRPN (Non-Registered Parameter Number) carried in four MIDI Control Change messages. Each line below is one message, in transmission order.</p>
+<pre><code>B0 63 2A   NRPN MSB    Input strip 11
+B0 62 17   NRPN LSB    Fader level
+B0 06 62   Data MSB    0 dB (unity)
+B0 26 07   Data LSB    Main LR fader index</code></pre>
+<p>After sending the command, the client requested system state again and matched the strip, parameter, and LR index. The returned value was 98. That verifies the input’s LR fader setting. Preamp gain, channel mute, DCA gain and the LR master all matter separately when checking level at the PA.</p>
+<details><summary>Qu-16 state request and identity reply (hex)</summary>
+<pre><code>TX  F0 00 00 1A 50 11 01 00 7F 10 00 F7
+RX  F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
+<p><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath Qu MIDI Protocol, pp. 5 and 10</a></p></details>
 <h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
 <p>Imagine a moderator saying, “Sam, take this one.” The camera is still on the moderator when Sam starts answering. Could the system bring up Sam’s mic in time for the audience to hear the first word?</p>
-<p>We’d start with a recorded panel. Give the system a list of who wore each mic, a separate audio track for each speaker, and a wide shot of the stage. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
+<p>We’d start with a recorded panel. Time-align the isolated mic tracks, stereo program return, stage-wide camera, and console state. Use the input list to map each speaker to a channel. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
 <p>If that goes well, we’d try it at rehearsal. The engineer would choose which faders the laptop could move and could take any of them back by hand. To try a different mixer, we’d first repeat the channel 11 test using that desk’s own control messages.</p>
 <p>That’s one step toward <a href="https://github.com/tmsteph/open-show">OpenShow</a>. The idea is to give the operator one laptop at front of house. For a walk-on, one rehearsed cue could fade the music, take the wide shot, and bring up the stage lights. The operator could call that cue with a button, a few typed words, or their voice.</p>
 <details>
