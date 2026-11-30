@@ -154,7 +154,7 @@ export async function runOperatorRuntimeE2E({
       lastRecord = response.result.record;
       const state = lastRecord.status || 'unknown';
       if (states.at(-1) !== state) { states.push(state); log(`E2E_STATE=${state}`); }
-      if (['completed', 'failed', 'blocked', 'review', 'cancelled'].includes(state)) break;
+      if (['completed', 'failed', 'blocked', 'review', 'cancelled', 'skipped'].includes(state)) break;
     }
     await sleep(pollMs);
   }
