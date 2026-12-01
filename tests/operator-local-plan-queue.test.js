@@ -95,6 +95,15 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 0);
   process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED = '1';
+  // A crashed local-plan worker must not strand a signed draft forever.
+  // A live claim remains untouched; only an expired server-originated
+  // proposal-only claim is recoverable by the native private worker.
+  const abandoned = sqlite.claimTask(first.data.record.id, 'fixture-abandoned',
+    'crashed-worker', Date.now() + 60000, Date.now(), opts);
+  assert.ok(abandoned);
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  assert.equal(modelCalls, 0);
+  assert.equal(sqlite.renewClaim(first.data.record.id, 'fixture-abandoned', Date.now() - 1, opts), true);
   assert.equal(await privateWorker.runOnce(workerQueue), 1);
   const status = { action: 'status', requestId: enqueue.requestId };
   const receipt = await request(status);
@@ -242,5 +251,14 @@ test('signed private queue round-trips a bounded model proposal without external
   const rejected = await request({ action: 'status', requestId: noFallback.requestId });
   assert.equal(rejected.data.record.status, 'failed');
   assert.match(rejected.data.record.error, /no fallback/);
+  assert.equal(modelCalls, 2);
+
+  // Do not widen recovery to uncertain Codex execution.
+  const codex = await request({ ...enqueue, action: 'enqueue', requestId: 'fixture-uncertain-codex' });
+  assert.equal(codex.statusCode, 202);
+  assert.ok(sqlite.claimTask(codex.data.record.id, 'fixture-codex-abandoned',
+    'crashed-worker', Date.now() - 1, Date.now(), opts));
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  assert.equal(sqlite.readTask(codex.data.record.id, opts).status, 'running');
   assert.equal(modelCalls, 2);
 });
