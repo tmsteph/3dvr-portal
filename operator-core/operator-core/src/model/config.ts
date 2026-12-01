@@ -1,3 +1,4 @@
+import { boundedLocalChat, localPort } from "./bounded-local";
 import { ModelRouter } from "./router";
 import { ModelProvider } from "./types";
 import { FakeProvider, OllamaProvider, OpenAiCompatibleProvider, OpenAiResponsesProvider } from "./providers";
@@ -20,6 +21,7 @@ import { FakeProvider, OllamaProvider, OpenAiCompatibleProvider, OpenAiResponses
 //                             OPERATOR_MODEL_FALLBACK_NAME / _BASE_URL /
 //                             _API_KEY (a fallback without its own _API_KEY
 //                             reuses OPERATOR_MODEL_API_KEY)
+//   OPERATOR_MODEL_LOCAL_ONLY  "1" requires loopback Ollama, no fallback
 //   OPERATOR_MODEL_FAKE_RESPONSE  raw output for the "fake" provider
 
 type Env = Record<string, string | undefined>;
@@ -54,6 +56,22 @@ function buildProvider(kind: string, env: Env, prefix: string): ModelProvider {
 
 export function routerFromEnv(env: Env = process.env): ModelRouter {
   const primaryKind = env["OPERATOR_MODEL_PROVIDER"] ?? "api";
+  const localOnly = env["OPERATOR_MODEL_LOCAL_ONLY"];
+  if (localOnly !== undefined && localOnly !== "0" && localOnly !== "1") {
+    throw new Error("local-only flag must be 0 or 1");
+  }
+  if (localOnly === "1") {
+    const base = env["OPERATOR_MODEL_BASE_URL"] ?? "http://127.0.0.1:11434";
+    const model = env["OPERATOR_MODEL_NAME"];
+    if (primaryKind !== "ollama" || env["OPERATOR_MODEL_FALLBACK"] || !model) {
+      throw new Error("local-only requires Ollama and no fallback");
+    }
+    localPort(base);
+    return new ModelRouter([{
+      id: "ollama:" + model,
+      complete: (_context, prompt) => boundedLocalChat(base, model, prompt),
+    }]);
+  }
   const providers = [buildProvider(primaryKind, env, "OPERATOR_MODEL_")];
   const fallbackKind = env["OPERATOR_MODEL_FALLBACK"];
   if (fallbackKind) {
