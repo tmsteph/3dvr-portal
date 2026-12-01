@@ -261,4 +261,26 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(sqlite.readTask(codex.data.record.id, opts).status, 'running');
   assert.equal(modelCalls, 2);
+
+  // A private-looking ID is not proof of signed admission. A local or
+  // imported row with that prefix must not become a trusted draft receipt.
+  process.env.OPERATOR_MODEL_FALLBACK = '';
+  const spoofId = 'operator-http-fixture-untrusted-local';
+  sqlite.writeTask({ ...persisted, id: spoofId, status: 'queued',
+    resultText: '', resultSummary: '', workerDeviceId: '',
+    updatedAt: new Date().toISOString() }, { ...opts, queueSource: 'gun' });
+  const spoof = sqlite.readTask(spoofId, opts);
+  assert.equal(spoof.queueSource, 'gun');
+  assert.match(queue.canWorkerRunTask(spoof, opts).reason, /signed HTTP queue provenance/);
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  const skipped = await queue.runQueuedTask(spoof, opts);
+  assert.equal(skipped.skipped, true);
+  assert.equal(sqlite.readTask(spoofId, opts).status, 'queued');
+  // Defense in depth: even a caller lying about provenance cannot make
+  // the executor accept the actual claimed row from the untrusted store.
+  const forged = await queue.runQueuedTask({ ...spoof, queueSource: 'operator-http' }, opts);
+  assert.equal(forged.ok, false);
+  assert.match(forged.error, /not an eligible signed draft/);
+  assert.equal(sqlite.readTask(spoofId, opts).status, 'failed');
+  assert.equal(modelCalls, 2);
 });
