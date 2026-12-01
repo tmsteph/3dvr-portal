@@ -335,6 +335,25 @@
     }
     .operator-status:empty { visibility: hidden; }
 
+    .guest-start { margin: 26px 4px 0; text-align: left; }
+    .guest-start[hidden] { display: none; }
+    .guest-start__title { margin: 0 0 10px; color: #9da7b3; font-size: 0.9rem; }
+    .guest-start__links { display: grid; gap: 8px; }
+    .guest-start__links a {
+      display: block;
+      padding: 11px 14px;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+      background: rgba(22, 27, 34, 0.66);
+      text-decoration: none;
+    }
+    .guest-start__links a:hover, .guest-start__links a:focus-visible { border-color: #58a6ff; outline: none; }
+    .guest-start__links strong { display: block; color: #e6edf3; font-size: 0.98rem; }
+    .guest-start__links span { display: block; margin-top: 2px; color: #8b949e; font-size: 0.84rem; line-height: 1.4; }
+    @media (min-width: 560px) {
+      .guest-start__links { grid-template-columns: repeat(3, 1fr); }
+    }
+
     .operator-result {
       min-height: 0;
       margin: 0 0 10px;
@@ -782,6 +801,15 @@
         </form>
         <p class="operator-status" id="homeOperatorStatus" aria-live="polite"></p>
 
+        <nav class="guest-start" id="guestStart" aria-label="New to 3DVR? Start here">
+          <p class="guest-start__title">New here? Start with one of these:</p>
+          <div class="guest-start__links">
+            <a href="/free-page/"><strong>Get a free website</strong><span>Your name and a one-page site, free.</span></a>
+            <a href="/billing/"><strong>See plans &amp; pricing</strong><span>Free, Member $5, and up.</span></a>
+            <a href="/os/"><strong>Open the OS launcher</strong><span>Browse all the portal apps.</span></a>
+          </div>
+        </nav>
+
       </section>
     </main>
 
@@ -881,6 +909,18 @@
         }
       });
     })();
+  </script>
+  <script>
+    // The guest orientation row is a first step for signed-out visitors only;
+    // signed-in accounts (localStorage 'signedIn', set by the sign-in flow)
+    // already know their way around, so keep their home uncluttered.
+    try {
+      if (localStorage.getItem('signedIn') === 'true') {
+        document.getElementById('guestStart').hidden = true;
+      }
+    } catch (err) {
+      // Storage unavailable: leave the row visible; it is the guest path.
+    }
   </script>
   <script defer src="/issue-launcher.js"></script>
 </body>
