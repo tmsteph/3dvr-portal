@@ -88,3 +88,27 @@ jobs:
       - run: npm run playwright:install:linux
       - name: Check logo, links, responsive layout, keyboard and reduced motion
         run: node --test tests/ape-frequency-preview.e2e.test.js
+
+  free-site-regressions:
+    name: Free-site synthetic email and retry regressions (Node 24)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run isolated free-site regression suite
+        run: >-
+          node --test --test-concurrency=1
+          tests/free-site-bounce-correlation.test.js
+          tests/free-site-confirmation-send.test.js
+          tests/free-site-confirmation-store.test.js
+          tests/free-site-intake-store.test.js
+          tests/free-site-intake-handler.test.js
