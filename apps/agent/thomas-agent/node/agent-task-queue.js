@@ -288,6 +288,12 @@ function requiredWorkerCapabilities(record = {}) {
 
 function canWorkerRunTask(record = {}, options = {}) {
   const profile = workerProfile(options);
+  // A local draft is eligible only when admitted by the signed HTTP queue.
+  // An ID prefix alone does not establish provenance for later CRM handoff.
+  if (normalizeText(record.backend).toLowerCase() === 'local-plan'
+    && (queueStore(options) !== 'sqlite' || record.queueSource !== 'operator-http')) {
+    return { ok: false, reason: 'local planning requires signed HTTP queue provenance', profile };
+  }
   const required = requiredWorkerCapabilities(record);
   const missingCapabilities = required.filter(capability => !profile.capabilities.includes(capability));
   if (missingCapabilities.length) {
