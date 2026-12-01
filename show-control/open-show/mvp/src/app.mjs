@@ -3,6 +3,7 @@ import { createCueState } from "./cueState.mjs";
 import { getTransportCommandForKeyEvent } from "./hotkeys.mjs";
 import { parseShowfileText } from "./showfileLoader.mjs";
 import { parseShowfileObject } from "./showfileLoader.mjs";
+import { escapeHtml } from "./htmlEscape.mjs";
 import { createImportedAssetRecord, inferCueTypeForAsset } from "./assetImport.mjs";
 import { createRunStatusFeed } from "./runStatus.mjs";
 import {
@@ -922,11 +923,11 @@ function renderCueList(snapshot) {
     item.setAttribute("data-index", String(index));
     item.innerHTML = `
       <div class="cueRow">
-        <span class="cueId">${cue.id}</span>
-        <span class="meta">${cue.type}</span>
+        <span class="cueId">${escapeHtml(cue.id)}</span>
+        <span class="meta">${escapeHtml(cue.type)}</span>
       </div>
-      <div class="cueName">${cue.name}</div>
-      <div class="cueMeta">${cue.meta}</div>
+      <div class="cueName">${escapeHtml(cue.name)}</div>
+      <div class="cueMeta">${escapeHtml(cue.meta)}</div>
     `;
     item.addEventListener("click", () => applySnapshot(cueState.setActive(index)));
     cueList.appendChild(item);
@@ -938,10 +939,10 @@ function applySnapshot(snapshot) {
   const cue = snapshot.activeCue;
   renderProgramPreview(cue);
   inspectorTitle.textContent = `Cue ${cue.id}`;
-  inspectorOutputs.innerHTML = cue.outputs.join("<br />");
-  inspectorTransitions.innerHTML = cue.transitions.join("<br />");
+  inspectorOutputs.innerHTML = cue.outputs.map(escapeHtml).join("<br />");
+  inspectorTransitions.innerHTML = cue.transitions.map(escapeHtml).join("<br />");
   inspectorNotes.textContent = cue.notes;
-  inspectorSafety.innerHTML = cue.safety.join("<br />");
+  inspectorSafety.innerHTML = cue.safety.map(escapeHtml).join("<br />");
   setEditorFromCue(cue);
   renderCueList(snapshot);
 }
