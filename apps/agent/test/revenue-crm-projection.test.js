@@ -164,3 +164,24 @@ test('CRM projection survives isolated Gun disk readback in a fresh process', { 
     try { assert.equal(pendingProjections(reopened).length, 0); } finally { reopened.close(); }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('CRM does not promote quotes, failed payments or unreferenced amounts to paid customers', () => {
+  const prospect = { id: 'fixture', name: 'Synthetic', contact: 'fixture@example.invalid', state: 'replied' };
+  const payloads = [
+    ['state_transition', { amount_cents: 36000, payment_intent_id: 'pi_fixture' }],
+    ['payment_failed', { amount_cents: 36000, payment_intent_id: 'pi_fixture' }],
+    ['payment_succeeded', { amount_cents: 36000, plan: 'starter' }],
+    ['payment_succeeded', { amount_cents: 0, payment_intent_id: 'pi_fixture' }],
+    ['payment_succeeded', { amount_cents: 1.5, payment_intent_id: 'pi_fixture' }],
+    ['payment_succeeded', { subscription_id: 'sub_fixture', amount_cents: 36000 }],
+  ];
+  for (const [type, payment] of payloads) {
+    const record = recordFor(prospect, { id: 'fixture', type, payload_json: JSON.stringify({ payment }) }, '2026-12-01T00:00:00Z');
+    assert.equal(record.status, 'Warm - Discovery', type);
+    assert.equal(record.lastPaymentAmountCents, undefined);
+  }
+  const paid = recordFor(prospect, { id: 'fixture', type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: 36000, invoice_id: 'in_fixture' } }) }, '2026-12-01T00:00:00Z');
+  assert.equal(paid.status, 'Paid Customer');
+  assert.equal(paid.lastPaymentAmountCents, 36000);
+});
