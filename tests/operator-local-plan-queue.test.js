@@ -26,9 +26,11 @@ test('signed private queue round-trips a bounded model proposal without external
   const script = REMOTE_QUEUE_SCRIPT.replace(/if \[ -f .*?fi\n/, '')
     .replace('cd "$HOME/.3dvr/portal/apps/agent"', 'cd "' + dir + '"')
     .replace('/opt/node-v22/bin/node', process.execPath);
+  let queueCalls = 0;
   const handler = createOperatorDispatchHandler({
     config: { THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', THREEDVR_OPERATOR_OWNER_BINDINGS: JSON.stringify({ 'tmsteph@3dvr': pair.pub }) },
     run(input) {
+      queueCalls++;
       const proc = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
         input: script, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir,
           THREEDVR_AGENT_QUEUE_STORE: 'sqlite', THREEDVR_AGENT_OWNER_ALIAS: '3dvr-managed',
@@ -76,6 +78,13 @@ test('signed private queue round-trips a bounded model proposal without external
   };
   const enqueue = { action: 'enqueue_local_plan', requestId: 'fixture-plan-success', title: 'Draft a read-only plan',
     text: 'Propose a read-only action for the synthetic fixture. Do not execute.' };
+  // Prove both denials occur before touching the actual queue transport.
+  const unsigned = { setHeader() {}, end(raw) { this.data = JSON.parse(raw); } };
+  await handler({ method: 'POST', headers: { origin }, body: enqueue }, unsigned);
+  assert.equal(unsigned.statusCode, 401);
+  assert.equal((await request(enqueue, outsider)).statusCode, 403);
+  assert.equal(queueCalls, 0);
+  assert.equal(sqlite.listTasks(opts).length, 0);
   const first = await request(enqueue);
   assert.equal(first.statusCode, 202);
   assert.equal((await request(enqueue)).data.record.id, first.data.record.id);
@@ -96,6 +105,23 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(JSON.parse(receipt.data.record.resultText).executed_actions, 0);
   assert.equal(JSON.parse(receipt.data.record.resultText).human_review_required, true);
   assert.equal((await request(status, outsider)).statusCode, 403);
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  assert.equal(modelCalls, 1);
+  // A fresh signed retry after completion must return the stored result,
+  // not create a second task or trigger inference again. Inspect the same
+  // persisted SQLite row separately from the signed status response.
+  const retry = await request(enqueue);
+  assert.equal(retry.statusCode, 202);
+  assert.equal(retry.data.record.id, first.data.record.id);
+  assert.equal(retry.data.record.status, 'completed');
+  assert.equal(retry.data.record.resultText, receipt.data.record.resultText);
+  const persisted = sqlite.readTask(first.data.record.id, opts);
+  assert.equal(persisted.status, 'completed');
+  assert.equal(persisted.workerDeviceId, 'fixture-worker');
+  assert.equal(persisted.resultText, receipt.data.record.resultText);
+  assert.ok(Number.isFinite(Date.parse(persisted.startedAt)));
+  assert.ok(Date.parse(persisted.updatedAt) >= Date.parse(persisted.startedAt));
+  assert.equal(sqlite.listTasks(opts).length, 1);
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 1);
 
