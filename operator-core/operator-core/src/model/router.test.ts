@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
 import * as path from "path";
+import { createServer, RequestListener } from "node:http";
+import { AddressInfo } from "node:net";
+import { boundedLocalChat, localPort } from "./bounded-local";
 
 import { OperatorCore } from "../core";
 import { Device, OwnerPolicy } from "../types";
@@ -226,4 +229,98 @@ test("env config builds a responses primary with an api fallback that has its ow
   });
   assert.deepEqual(router.providerIds(), ["responses:gpt-test", "api:openclaw/main"]);
   assert.throws(() => routerFromEnv({ OPERATOR_MODEL_PROVIDER: "responses" }), /NAME is required/);
+});
+
+
+const LOCAL_ENV = {
+  OPERATOR_MODEL_LOCAL_ONLY: "1",
+  OPERATOR_MODEL_PROVIDER: "ollama",
+  OPERATOR_MODEL_NAME: "synthetic",
+};
+const LOCAL_RESPONSE = {
+  model: "synthetic", done: true, done_reason: "stop", eval_count: 20,
+  message: { content: VALID_PLAN },
+};
+
+async function loopback(handler: RequestListener, run: (base: string) => Promise<void>) {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await run("http://127.0.0.1:" + (server.address() as AddressInfo).port);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+test("local-only router sends bounded request and returns policy-checked proposals", async () => {
+  await loopback(async (req, res) => {
+    assert.equal(req.url, "/api/chat");
+    assert.equal(req.headers.authorization, undefined);
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(body.options.num_predict, 256);
+    assert.equal(body.options.num_ctx, 2048);
+    assert.equal(body.keep_alive, 0);
+    res.end(JSON.stringify(LOCAL_RESPONSE));
+  }, async (base) => {
+    const router = routerFromEnv({ ...LOCAL_ENV, OPERATOR_MODEL_BASE_URL: base });
+    const { proposals, provider_id } = await router.propose(CONTEXT);
+    assert.equal(provider_id, "ollama:synthetic");
+    const core = new OperatorCore(POLICY);
+    for (const d of DEVICES) core.devices.enroll(d);
+    const job = core.createJob(CONTEXT.description, DEVICES.map((d) => d.device_id));
+    core.proposeActions(job.job_id, proposals);
+    const result = core.authorize(job.job_id);
+    assert.equal(result.approved.length, 1);
+    assert.equal(result.needsApproval[0].capability, "message.send");
+  });
+});
+
+test("local-only config rejects nonlocal provider, fallback, invalid flag and URL", () => {
+  for (const kind of ["api", "responses", "fake"]) {
+    assert.throws(() => routerFromEnv({ ...LOCAL_ENV, OPERATOR_MODEL_PROVIDER: kind }), /local-only/);
+  }
+  assert.throws(() => routerFromEnv({ ...LOCAL_ENV, OPERATOR_MODEL_FALLBACK: "api" }), /local-only/);
+  assert.throws(() => routerFromEnv({ ...LOCAL_ENV, OPERATOR_MODEL_LOCAL_ONLY: "true" }), /local-only/);
+  for (const url of ["https://example.invalid", "http://u:p@127.0.0.1:11434", "http://127.0.0.1:11434/a", "http://127.0.0.1:80", "http://127.0.0.1:011434"]) {
+    assert.throws(() => localPort(url), /local-only/);
+  }
+});
+
+test("local-only router rejects hallucinated capabilities without fallback", async () => {
+  const invalid = { ...LOCAL_RESPONSE, message: { content: JSON.stringify([{ device_id: "dev_laptop01", capability: "host.system.shutdown", args: {} }]) } };
+  await loopback((_req, res) => res.end(JSON.stringify(invalid)), async (base) => {
+    await assert.rejects(routerFromEnv({ ...LOCAL_ENV, OPERATOR_MODEL_BASE_URL: base }).propose(CONTEXT), /not granted/);
+  });
+});
+
+test("local-only transport rejects redirects, oversized, malformed and mismatched responses", async () => {
+  let hits = 0;
+  await loopback((_req, res) => {
+    hits++;
+    res.writeHead(302, { location: "/redirect" }).end();
+  }, async (base) => assert.rejects(boundedLocalChat(base, "synthetic", "p"), /HTTP failure/));
+  assert.equal(hits, 1);
+  await loopback((_req, res) => res.end("x".repeat(70000)), async (base) => {
+    await assert.rejects(boundedLocalChat(base, "synthetic", "p"), /too large/);
+  });
+  for (const body of ["x", JSON.stringify({ ...LOCAL_RESPONSE, model: "other" }), JSON.stringify({ ...LOCAL_RESPONSE, done_reason: "length" }), JSON.stringify({ ...LOCAL_RESPONSE, eval_count: 257 })]) {
+    await loopback((_req, res) => res.end(body), async (base) => {
+      await assert.rejects(boundedLocalChat(base, "synthetic", "p"), /invalid or truncated/);
+    });
+  }
+});
+
+test("local-only transport bounds time and request size", async () => {
+  await loopback(() => {}, async (base) => {
+    await assert.rejects(boundedLocalChat(base, "synthetic", "p", 100), /timeout/);
+  });
+  let hits = 0;
+  await loopback((_req, res) => { hits++; res.end(); }, async (base) => {
+    await assert.rejects(boundedLocalChat(base, "synthetic", "x".repeat(70000)), /request too large/);
+    assert.throws(() => boundedLocalChat(base, "synthetic:cloud", "p"), /local model name/);
+  });
+  assert.equal(hits, 0);
 });
