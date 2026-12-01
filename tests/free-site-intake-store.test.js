@@ -131,3 +131,45 @@ test('disk-backed restart preserves accepted, reserved and interrupted claims', 
     assert.equal(new Set(calls).size,4);
   } finally { db.close(); }
 });
+
+test('private startup refuses missing, relative, release-local and non-private paths; preserves reservations across reopen', async t => {
+  const { mkdirSync, writeFileSync, chmodSync, symlinkSync, realpathSync } = await import('node:fs');
+  const { openPrivateFreeSiteStore } = await import('../src/outreach/free-site-private-store.js');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'free-site-private-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const releaseRoot = join(root, 'release');
+  const privateDir = join(root, 'private');
+  mkdirSync(releaseRoot, { mode: 0o700 });
+  mkdirSync(privateDir, { mode: 0o700 });
+  const databasePath = join(privateDir, 'intake.sqlite');
+  const open = (path = databasePath) => openPrivateFreeSiteStore({ databasePath: path, releaseRoot });
+  assert.throws(() => open('relative.sqlite'));
+  assert.throws(() => open());
+  const inRelease = join(releaseRoot, 'intake.sqlite');
+  writeFileSync(inRelease, '', { mode: 0o600 });
+  assert.throws(() => open(inRelease));
+  writeFileSync(databasePath, '', { mode: 0o600 });
+  chmodSync(databasePath, 0o400);
+  assert.throws(() => open());
+  chmodSync(databasePath, 0o600);
+  chmodSync(privateDir, 0o755);
+  assert.throws(() => open());
+  chmodSync(privateDir, 0o700);
+  const link = join(privateDir, 'link.sqlite');
+  symlinkSync(databasePath, link);
+  assert.throws(() => open(link));
+  const input = { clientKey: randomUUID(), name: 'Example', email: 'synthetic@example.invalid', offer: 'Synthetic site', owner: 'owner@example.invalid' };
+  const first = open();
+  let requestId;
+  try {
+    requestId = first.store.reserve(input).requestId;
+  } finally {
+    first.close();
+  }
+  const second = open();
+  try {
+    assert.deepEqual(second.store.reserve(input), { outcome: 'existing', requestId });
+  } finally {
+    second.close();
+  }
+});
