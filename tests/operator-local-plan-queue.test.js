@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,6 +125,105 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(sqlite.listTasks(opts).length, 1);
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 1);
+
+  // Test-only trusted handoff: use the persisted signed worker receipt as
+  // provenance for the canonical ledger, never execute a model-generated tool
+  // call. The production planner remains proposal-only.
+  const ledgerDb = join(dir, 'revenue.sqlite');
+  const gunStore = join(dir, 'crm-store');
+  const req = createRequire(import.meta.url);
+  const handoff = `
+    const [mode, gunModule, ledgerModule, projectionModule, ledgerPath, gunPath, taskJson] = process.argv.slice(1);
+    const assert = require('node:assert/strict');
+    const ledger = require(ledgerModule);
+    const projection = require(projectionModule);
+    const task = JSON.parse(taskJson);
+    const proposal = JSON.parse(task.resultText);
+    assert.equal(task.status, 'completed');
+    assert.equal(proposal.proposal_only, true);
+    assert.equal(proposal.human_review_required, true);
+    assert.equal(proposal.executed_actions, 0);
+    const gun = require(gunModule)({
+      peers: [], axe: false, multicast: false, ws: false,
+      localStorage: false, stats: false, file: gunPath,
+    });
+    const crmRoot = gun.get('3dvr-crm');
+    const touchRoot = gun.get('3dvr-portal').get('crm-touch-log');
+    const db = ledger.openLedger({ filePath: ledgerPath });
+    const input = { id: task.id, name: 'Synthetic signed prospect', contact: 'signed-prospect@example.invalid' };
+    const read = node => new Promise(resolve => node.once(resolve));
+    (async () => {
+      let result;
+      if (mode === 'write' || mode === 'replay') {
+        const created = ledger.createProspect(db, input);
+        assert.equal(created.prospect.id, task.id);
+        assert.equal(created.created, mode === 'write');
+        const verified = ledger.transitionProspect(db, {
+          prospectId: task.id, toState: 'verified', idempotencyKey: task.id + ':verified',
+        });
+        assert.equal(verified.replayed, mode === 'replay');
+        const first = await projection.projectPendingCrm(db, {
+          writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
+        });
+        assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
+        const drafted = ledger.transitionProspect(db, {
+          prospectId: task.id, toState: 'drafted', idempotencyKey: task.id + ':drafted',
+          payload: { operatorTaskId: task.id, workerDeviceId: task.workerDeviceId,
+            proposalOnly: true, humanReviewRequired: true, proposal: proposal.proposals[0] },
+        });
+        assert.equal(drafted.replayed, mode === 'replay');
+        const second = await projection.projectPendingCrm(db, {
+          writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
+        });
+        assert.deepEqual(second, { attempted: mode === 'write' ? 1 : 0,
+          succeeded: mode === 'write' ? 1 : 0, failed: 0, errors: [] });
+        result = { eventId: drafted.event.id };
+      } else {
+        const event = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(task.id + ':drafted');
+        const payload = JSON.parse(event.payload_json);
+        assert.equal(event.prospect_id, task.id);
+        assert.equal(payload.operatorTaskId, task.id);
+        assert.equal(payload.workerDeviceId, task.workerDeviceId);
+        assert.equal(payload.humanReviewRequired, true);
+        assert.deepEqual(payload.proposal, proposal.proposals[0]);
+        const [record, touch] = await Promise.all([
+          read(crmRoot.get('agent-lead-signed-prospect-example-invalid')),
+          read(touchRoot.get('revenue-event-' + event.id)),
+        ]);
+        assert.equal(record?.canonicalEventId, event.id);
+        assert.equal(record?.canonicalState, 'drafted');
+        assert.equal(record?.status, 'Lead');
+        assert.equal(touch?.recordId, record.id);
+        assert.equal(touch?.type, 'note');
+        assert.equal(touch?.touchType, 'state_transition');
+        assert.equal(touch?.id, 'revenue-event-' + event.id);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 1);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+        assert.equal(ledger.pendingProjections(db).length, 0);
+        result = { eventId: event.id, state: record.canonicalState, externalSends: 0 };
+      }
+      db.close();
+      console.log('HANDOFF_RESULT ' + JSON.stringify(result));
+      setTimeout(() => process.exit(0), 250);
+    })().catch(error => { console.error(error); process.exit(1); });
+  `;
+  const runHandoff = mode => {
+    const child = spawnSync(process.execPath, ['-e', handoff, mode, req.resolve('gun'),
+      req.resolve('../apps/agent/thomas-agent/node/revenue-ledger'),
+      req.resolve('../apps/agent/thomas-agent/node/revenue-crm-projection'),
+      ledgerDb, gunStore, JSON.stringify(persisted)], {
+      cwd: dir, encoding: 'utf8', timeout: 15000, env: { PATH: process.env.PATH || '' },
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr + child.stdout);
+    const line = child.stdout.split('\n').find(value => value.startsWith('HANDOFF_RESULT '));
+    assert.ok(line, child.stdout + child.stderr);
+    return JSON.parse(line.slice('HANDOFF_RESULT '.length));
+  };
+  const written = runHandoff('write');
+  assert.deepEqual(runHandoff('replay'), written);
+  assert.deepEqual(runHandoff('read'), { eventId: written.eventId, state: 'drafted', externalSends: 0 });
 
   fixturePlan = [{ device_id: 'business-draft', capability: 'message.send', args: {} }];
   const bad = { ...enqueue, requestId: 'fixture-plan-failure' };
