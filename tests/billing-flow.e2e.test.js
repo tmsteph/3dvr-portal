@@ -334,7 +334,7 @@ describe('billing center subscriber flows', () => {
       const selectedCard = await page.getAttribute('[data-plan-card="starter"]', 'aria-current')
       const signInHref = await page.getAttribute('#sign-in-link', 'href')
 
-      assert.equal(selectedLabel, 'Selected: Family & Friends')
+      assert.equal(selectedLabel, 'Selected: Member')
       assert.equal(selectedCard, 'true')
       assert.match(signInHref, /redirect=%2Fbilling%2F%3Fplan%3Dstarter/)
     } finally {
