@@ -36,13 +36,6 @@ jobs:
           cache-dependency-path: apps/agent/package-lock.json
       - run: npm ci
       - run: npm audit --omit=dev
-        id: dependency-audit
-      # Temporary registry metadata diagnostic for GHSA-ghv9-86vm-4v8m.
-      # Does not install packages, change the lockfile, or weaken the audit gate.
-      - name: Read pinned cross-spawn patch metadata if audit fails
-        if: failure() && steps.dependency-audit.outcome == 'failure' && github.event_name == 'pull_request'
-        timeout-minutes: 1
-        run: npm view cross-spawn@7.1.0 version dist.integrity dist.tarball dependencies engines license --json --fetch-retries=0 --fetch-timeout=15000
       - name: Prepare Operator planner dependency
         run: |
           npm --prefix ../../operator-core/operator-core ci --ignore-scripts
