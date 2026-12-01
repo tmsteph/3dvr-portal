@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createFreeSiteIntakeStore, sendFreeSiteIntake } from '../src/outreach/free-site-intake-store.js';
 const fixture = t => {
   const db = new DatabaseSync(':memory:');
@@ -88,4 +91,43 @@ test('interrupted sending owner cannot be automatically reclaimed', async t => {
   let calls=0;
   assert.equal((await send(requestId,async()=>{calls++;})).outcome,'owner-pending');
   assert.equal(calls,0);
+});
+
+test('disk-backed restart preserves accepted, reserved and interrupted claims', async t => {
+  const dir = mkdtempSync(join(tmpdir(), '3dvr-free-site-recovery-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'intake.sqlite');
+  const input = {clientKey:randomUUID(),name:'Example',email:'recovery@example.invalid',offer:'Synthetic site',owner:'owner@example.invalid'};
+  const other = {...input,clientKey:randomUUID()};
+  const third = {...input,clientKey:randomUUID()};
+  const calls = [];
+  const transport = {sendMail:async mail => {
+    calls.push(mail.messageId);
+    return {messageId:mail.messageId,accepted:[mail.to],rejected:[]};
+  }};
+  const send = (store, requestId) => sendFreeSiteIntake({store,requestId,transport,ownerMail:{subject:'Owner'},confirmationMail:{subject:'Confirmation'}});
+  let db = new DatabaseSync(path);
+  let ids;
+  try {
+    const store = createFreeSiteIntakeStore(db);
+    ids = [input,other,third].map(item=>store.reserve(item).requestId);
+    assert.equal((await send(store,ids[0])).outcome,'accepted');
+    assert.equal(store.owners.begin(ids[1]),true);
+    assert.equal(calls.length,2);
+  } finally { db.close(); }
+  db = new DatabaseSync(path);
+  try {
+    const reopened = createFreeSiteIntakeStore(db);
+    assert.equal(reopened.replayStatus(input),'accepted');
+    assert.equal(reopened.replayStatus(other),'pending');
+    assert.equal(reopened.replayStatus(third),'requires-send');
+    assert.equal(reopened.reserve(input).requestId,ids[0]);
+    assert.equal(reopened.reserve({...input,offer:'Changed'}).outcome,'conflict');
+    assert.equal((await send(reopened,ids[0])).outcome,'accepted');
+    assert.equal((await send(reopened,ids[1])).outcome,'owner-pending');
+    assert.equal(calls.length,2);
+    assert.equal((await send(reopened,ids[2])).outcome,'accepted');
+    assert.equal(calls.length,4);
+    assert.equal(new Set(calls).size,4);
+  } finally { db.close(); }
 });
