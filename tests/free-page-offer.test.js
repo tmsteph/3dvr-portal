@@ -205,3 +205,11 @@ test('free page warns on placeholder emails without hard-blocking the submit', (
   assert.match(script, /placeholderWarningEmail !== leadEmail/);
   assert.match(styles, /\.email-warning/);
 });
+
+test('free page signup stores tags as a comma-separated string, never an array', () => {
+  // Gun rejects raw arrays in a put ("Invalid data: Array") and the CRM
+  // reads tags as a comma-separated string. Same bug as crew-availability
+  // (PR #4019); pin the format down so it cannot regress silently.
+  assert.match(script, /tags: 'free-site, inbound, automated-build'/);
+  assert.doesNotMatch(script, /tags: \[/);
+});

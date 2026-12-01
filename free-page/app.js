@@ -98,7 +98,9 @@ async function saveBriefToCrm(formData) {
     email: leadEmail,
     company: name,
     role: 'Founder / operator',
-    tags: ['free-site', 'inbound', 'automated-build'],
+    // The CRM stores tags as one comma-separated string (see crm/app.js);
+    // Gun rejects raw arrays in a put, so never pass an array here.
+    tags: 'free-site, inbound, automated-build',
     status: 'new',
     warmth: 'warm',
     source: 'free-page',
