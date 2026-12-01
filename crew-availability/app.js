@@ -64,7 +64,9 @@ async function saveSignup(formData) {
     email,
     company: name,
     role: trade,
-    tags: ['crew-availability', 'early-access', 'waitlist'],
+    // The CRM stores tags as one comma-separated string (see crm/app.js);
+    // Gun rejects raw arrays in a put, so never pass an array here.
+    tags: 'crew-availability, early-access, waitlist',
     status: 'new',
     warmth: 'warm',
     source: 'crew-availability',

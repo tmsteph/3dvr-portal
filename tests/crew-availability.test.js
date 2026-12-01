@@ -85,3 +85,15 @@ test('landing page labels the demo as a sample and carries the signup', () => {
   assert.match(page, /early-access/i);
   assert.doesNotMatch(page, /testimonial/i);
 });
+
+test('signup stores tags as a comma-separated string, never an array', () => {
+  // Gun rejects raw arrays in a put ("Invalid data: Array") and the CRM
+  // reads tags as a comma-separated string. This regressed once already
+  // in live testing, so pin the format down.
+  const app = fs.readFileSync(
+    new URL('../crew-availability/app.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(app, /tags: 'crew-availability, early-access, waitlist'/);
+  assert.doesNotMatch(app, /tags: \[/);
+});
