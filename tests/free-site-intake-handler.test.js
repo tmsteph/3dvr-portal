@@ -110,3 +110,21 @@ test('real limiter: a reserved replay that could send mail still needs send allo
   assert.equal(intakeStore.confirmations.get(requestId).state,'reserved');
   assert.equal(calls.length,4);
 });
+
+test('durable lookup failure returns unavailable without calling SMTP', async t=>{
+  const {request,calls,intakeStore}=fixture(t);
+  intakeStore.replayStatus=()=>{throw Error('synthetic storage unavailable');};
+  const response=await request();
+  assert.equal(response.code,503);
+  assert.equal(calls.length,0);
+});
+
+test('durable reservation write failure rolls back both envelopes before SMTP', async t=>{
+  const {request,calls,db}=fixture(t);
+  db.exec("CREATE TRIGGER synthetic_storage_failure BEFORE INSERT ON free_site_confirmations BEGIN SELECT RAISE(ABORT, 'synthetic storage write failure'); END;");
+  assert.equal((await request()).code,503);
+  assert.equal(calls.length,0);
+  for(const table of ['free_site_intakes','free_site_lead_identity','free_site_confirmations']) {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  }
+});
