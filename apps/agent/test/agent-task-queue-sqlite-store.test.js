@@ -302,3 +302,26 @@ test('private executor admission releases expired claims and leaves unrelated ta
   assert.ok(sqliteQueue.claimTask(ordinary.id, 'ordinary', 'worker', now + 60000, now, options));
   assert.ok(sqliteQueue.claimTask(b.id, 'b', 'worker', now + 60000, now + 11, options));
 });
+
+test('expired local-plan claim cannot publish a proposal receipt before replacement', async (t) => {
+  const options = await queueOptions(t);
+  const now = Date.now();
+  const id = 'operator-http-expired-local-plan';
+  const record = { id, backend: 'local-plan', status: 'queued', updatedAt: new Date(now).toISOString() };
+  sqliteQueue.writeTask(record, options);
+  const first = sqliteQueue.claimTask(id, 'first', 'worker-a', now + 10, now, options);
+  assert.ok(first);
+  const terminal = { ...first, status: 'completed', resultText: 'stale proposal', updatedAt: new Date(now + 10).toISOString() };
+  assert.equal(sqliteQueue.finishTask(id, 'first', terminal, { ...options, now: now + 10 }), false);
+  const pending = sqliteQueue.readTask(id, options);
+  assert.equal(pending.status, 'running');
+  assert.equal(pending.resultText, undefined);
+  const replacement = sqliteQueue.claimTask(id, 'second', 'worker-b', now + 100, now + 11, options);
+  assert.ok(replacement);
+  assert.equal(sqliteQueue.finishTask(id, 'first', terminal, { ...options, now: now + 12 }), false);
+  assert.equal(sqliteQueue.finishTask(id, 'second', { ...replacement, status: 'completed',
+    resultText: 'fresh proposal', updatedAt: new Date(now + 12).toISOString() }, { ...options, now: now + 12 }), true);
+  const saved = sqliteQueue.readTask(id, options);
+  assert.equal(saved.workerDeviceId, 'worker-b');
+  assert.equal(saved.resultText, 'fresh proposal');
+});
