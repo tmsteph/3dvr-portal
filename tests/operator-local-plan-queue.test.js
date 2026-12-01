@@ -290,5 +290,13 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(forged.ok, false);
   assert.match(forged.error, /not an eligible signed draft/);
   assert.equal(sqlite.readTask(spoofId, opts).status, 'failed');
+  // A signed request must not adopt an unrelated pre-existing local row
+  // even when its task text and backend match the legitimate request.
+  const collisionRequest = { ...enqueue, requestId: 'fixture-plan-collision' };
+  const collisionId = first.data.record.id.slice(0, -enqueue.requestId.length) + collisionRequest.requestId;
+  sqlite.writeTask({ ...persisted, id: collisionId, status: 'completed' }, { ...opts, queueSource: 'gun' });
+  assert.equal((await request(collisionRequest)).statusCode, 503);
+  assert.equal((await request({ action: 'status', requestId: collisionRequest.requestId })).statusCode, 503);
+  assert.equal(sqlite.readTask(collisionId, opts).queueSource, 'gun');
   assert.equal(modelCalls, 2);
 });
