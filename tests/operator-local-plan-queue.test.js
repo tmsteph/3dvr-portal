@@ -10,17 +10,15 @@ import { createOperatorDispatchHandler, REMOTE_QUEUE_SCRIPT } from '../src/opera
 import privateWorker from '../scripts/ops/operator-private-worker.cjs';
 import queue from '../apps/agent/thomas-agent/node/agent-task-queue.js';
 import sqlite from '../apps/agent/thomas-agent/node/task-queue-sqlite-store.js';
-import modelConfig from '../operator-core/operator-core/dist/model/config.js';
 
-// Integration fixture only: real signing, transport SQL, private worker selection,
-// atomic claims and durable receipts; only the model HTTP response and executor
-// hook are synthetic. This neither enables nor exercises a live local backend.
+// Isolated integration: real signed dispatch, SQLite, native private worker and
+// local-plan adapter. Only the loopback model response is synthetic.
 test('signed private queue round-trips a bounded model proposal without external actions', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'operator-local-plan-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const queueDb = join(dir, 'queue.sqlite');
   const opts = { queueStore: 'sqlite', queueDb, ownerAlias: '3dvr-managed',
-    gunSync: false, workerCapabilities: 'codex', deviceId: 'fixture-worker' };
+    gunSync: false, workerCapabilities: 'codex,local-plan', deviceId: 'fixture-worker' };
   sqlite.listTasks(opts); // initialize canonical schema
   const origin = 'https://operator.3dvr.tech';
   const pair = await SEA.pair();
@@ -29,12 +27,12 @@ test('signed private queue round-trips a bounded model proposal without external
     .replace('cd "$HOME/.3dvr/portal/apps/agent"', 'cd "' + dir + '"')
     .replace('/opt/node-v22/bin/node', process.execPath);
   const handler = createOperatorDispatchHandler({
-    config: { THREEDVR_OPERATOR_OWNER_BINDINGS: JSON.stringify({ 'tmsteph@3dvr': pair.pub }) },
+    config: { THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', THREEDVR_OPERATOR_OWNER_BINDINGS: JSON.stringify({ 'tmsteph@3dvr': pair.pub }) },
     run(input) {
       const proc = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
         input: script, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir,
           THREEDVR_AGENT_QUEUE_STORE: 'sqlite', THREEDVR_AGENT_OWNER_ALIAS: '3dvr-managed',
-          THREEDVR_AGENT_WORKER_CAPABILITIES: 'codex', THREEDVR_AGENT_QUEUE_DB: queueDb },
+          THREEDVR_AGENT_WORKER_CAPABILITIES: 'codex,local-plan', THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', THREEDVR_AGENT_QUEUE_DB: queueDb },
       });
       assert.equal(proc.status, 0, proc.stderr);
       return JSON.parse(proc.stdout);
@@ -47,12 +45,7 @@ test('signed private queue round-trips a bounded model proposal without external
     await handler({ method: 'POST', headers: { origin }, body }, res);
     return res;
   }
-  const device = { device_id: 'fixture', kind: 'host_agent', display_name: 'Synthetic fixture',
-    public_key: 'fixture', enrolled_at: new Date().toISOString(),
-    trust: { status: 'healthy', last_seen_at: new Date().toISOString() },
-    capabilities: [{ name: 'host.file.read', version: '1.0.0', risk: 'R0',
-      args_schema: {}, preconditions: [], description: 'Propose a read; do not execute it' }] };
-  const valid = [{ device_id: 'fixture', capability: 'host.file.read', args: { path: 'synthetic.txt' } }];
+  const valid = [{ device_id: 'business-draft', capability: 'business.draft', args: { text: 'Synthetic proposal only' } }];
   let fixturePlan = valid;
   let modelCalls = 0;
   const server = createServer(async (req, res) => {
@@ -68,24 +61,30 @@ test('signed private queue round-trips a bounded model proposal without external
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  const router = modelConfig.routerFromEnv({ OPERATOR_MODEL_LOCAL_ONLY: '1', OPERATOR_MODEL_PROVIDER: 'ollama',
-    OPERATOR_MODEL_NAME: 'synthetic', OPERATOR_MODEL_BASE_URL: 'http://127.0.0.1:' + server.address().port });
+  const env = { THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', OPERATOR_MODEL_LOCAL_ONLY: '1',
+    OPERATOR_MODEL_PROVIDER: 'ollama', OPERATOR_MODEL_NAME: 'synthetic',
+    OPERATOR_MODEL_BASE_URL: 'http://127.0.0.1:' + server.address().port, OPERATOR_MODEL_FALLBACK: '' };
+  const old = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  t.after(() => { for (const [k,v] of Object.entries(old)) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  } });
   const workerQueue = {
     listTasks: options => queue.listTasks({ ...options, ...opts }),
     canWorkerRunTask: (record, options) => queue.canWorkerRunTask(record, { ...options, ...opts }),
-    runQueuedTask: (record, options) => queue.runQueuedTask(record, {
-      ...options, ...opts,
-      runAgentTaskImpl: async () => {
-        const result = await router.propose({ description: record.task, devices: [device] });
-        return { ok: true, backend: 'fixture-local-planner', result: { stdout: JSON.stringify(result) } };
-      },
-    }),
+    runQueuedTask: (record, options) => queue.runQueuedTask(record, { ...options, ...opts }),
   };
-  const enqueue = { action: 'enqueue', requestId: 'fixture-plan-success', title: 'Draft a read-only plan',
+  const enqueue = { action: 'enqueue_local_plan', requestId: 'fixture-plan-success', title: 'Draft a read-only plan',
     text: 'Propose a read-only action for the synthetic fixture. Do not execute.' };
   const first = await request(enqueue);
   assert.equal(first.statusCode, 202);
   assert.equal((await request(enqueue)).data.record.id, first.data.record.id);
+  // Same identity cannot silently change backends.
+  assert.equal((await request({...enqueue,action:'enqueue'})).statusCode,503);
+  process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED = '0';
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  assert.equal(modelCalls, 0);
+  process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED = '1';
   assert.equal(await privateWorker.runOnce(workerQueue), 1);
   const status = { action: 'status', requestId: enqueue.requestId };
   const receipt = await request(status);
@@ -94,11 +93,13 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(receipt.data.record.workerDeviceId, 'fixture-worker');
   assert.equal(JSON.parse(receipt.data.record.resultText).provider_id, 'ollama:synthetic');
   assert.deepEqual(JSON.parse(receipt.data.record.resultText).proposals[0].args, valid[0].args);
+  assert.equal(JSON.parse(receipt.data.record.resultText).executed_actions, 0);
+  assert.equal(JSON.parse(receipt.data.record.resultText).human_review_required, true);
   assert.equal((await request(status, outsider)).statusCode, 403);
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 1);
 
-  fixturePlan = [{ device_id: 'fixture', capability: 'message.send', args: {} }];
+  fixturePlan = [{ device_id: 'business-draft', capability: 'message.send', args: {} }];
   const bad = { ...enqueue, requestId: 'fixture-plan-failure' };
   assert.equal((await request(bad)).statusCode, 202);
   assert.equal(await privateWorker.runOnce(workerQueue), 1);
@@ -106,5 +107,14 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(failed.data.record.status, 'failed');
   assert.match(failed.data.record.error, /not granted/);
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  assert.equal(modelCalls, 2);
+  // A missing/invalid local model never falls through to a paid backend.
+  const noFallback = { ...enqueue, requestId: 'fixture-plan-no-fallback' };
+  assert.equal((await request(noFallback)).statusCode, 202);
+  process.env.OPERATOR_MODEL_FALLBACK = 'api';
+  assert.equal(await privateWorker.runOnce(workerQueue), 1);
+  const rejected = await request({ action: 'status', requestId: noFallback.requestId });
+  assert.equal(rejected.data.record.status, 'failed');
+  assert.match(rejected.data.record.error, /no fallback/);
   assert.equal(modelCalls, 2);
 });

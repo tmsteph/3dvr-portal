@@ -4,7 +4,11 @@ async function runOnce(queue) {
   const options = { queueStore: 'sqlite', gunSync: false };
   const tasks = await queue.listTasks(options);
   const task = tasks.find(record => record.id?.startsWith('operator-http-')
-    && record.status === 'queued' && record.backend === 'codex' && !record.unsafe
+    && record.status === 'queued'
+    && (record.backend === 'codex' || (record.backend === 'local-plan'
+      && process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED === '1'
+      && process.env.OPERATOR_MODEL_LOCAL_ONLY === '1'))
+    && !record.unsafe
     && queue.canWorkerRunTask(record, options).ok);
   if (!task) return 0;
   // Reuse the existing atomic claim, native executor, and private result storage.

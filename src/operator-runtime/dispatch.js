@@ -19,7 +19,7 @@ const { join } = require('node:path');
 const input = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString());
 if (process.env.THREEDVR_AGENT_QUEUE_STORE !== 'sqlite' || process.env.THREEDVR_AGENT_OWNER_ALIAS !== '3dvr-managed') throw Error('Managed queue configuration mismatch');
 const capabilities = (process.env.THREEDVR_AGENT_WORKER_CAPABILITIES || '').split(',');
-if (!capabilities.includes('codex')) throw Error('Codex worker is not configured');
+if (!capabilities.includes('codex') && !capabilities.includes('local-plan')) throw Error('No private worker is configured');
 const db = new DatabaseSync(process.env.THREEDVR_AGENT_QUEUE_DB || join(homedir(), '.3dvr', 'task-queue.sqlite'));
 db.exec('PRAGMA busy_timeout=5000');
 try {
@@ -27,7 +27,13 @@ try {
   const owner = '3dvr-managed';
   let row = db.prepare('SELECT status,record_json FROM tasks WHERE owner_alias=? AND id=?').get(owner,input.id);
   if (input.action === 'enqueue') {
-    if (row && JSON.parse(row.record_json).task !== input.record.task) throw Error('Task identity conflict');
+    const backend = input.record.backend || 'codex';
+    if (!['codex','local-plan'].includes(backend) || !capabilities.includes(backend)) throw Error('Requested backend is not configured');
+    if (backend === 'local-plan' && process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED !== '1') throw Error('Local planning is disabled');
+    if (row) {
+      const prior = JSON.parse(row.record_json);
+      if (prior.task !== input.record.task || (prior.backend || 'codex') !== backend) throw Error('Task identity conflict');
+    }
     if (!row) {
       const count = db.prepare("SELECT count(*) AS n FROM tasks WHERE owner_alias=? AND id LIKE ? AND status IN ('queued','running')").get(owner,input.prefix+'%').n;
       if (count >= 5) throw Error('Five tasks are already pending; wait for a result');
@@ -88,8 +94,9 @@ export function createOperatorDispatchHandler(options = {}) {
     const body = req.body || {};
     if (Buffer.byteLength(JSON.stringify(body)) > 24000) return reply(res, 400, {ok:false,error:'Request too large.'});
     const {action, requestId, text, title} = body;
-    if (!['enqueue','status'].includes(action) || !/^[a-zA-Z0-9_-]{12,100}$/.test(requestId || '')
-      || (action === 'enqueue' && (typeof text !== 'string' || !text.trim() || text.length > 6000 || typeof title !== 'string' || title.length > 160))) {
+    const enqueue = action === 'enqueue' || action === 'enqueue_local_plan';
+    if (!['enqueue','enqueue_local_plan','status'].includes(action) || !/^[a-zA-Z0-9_-]{12,100}$/.test(requestId || '')
+      || (enqueue && (typeof text !== 'string' || !text.trim() || text.length > 6000 || typeof title !== 'string' || title.length > 160))) {
       return reply(res, 400, {ok:false,error:'Invalid task request.'});
     }
     const origin = req.headers?.origin || '';
@@ -130,19 +137,24 @@ export function createOperatorDispatchHandler(options = {}) {
     }
     const signed = auth.verified;
     if (signed.action !== action || signed.requestId !== requestId
-      || (action === 'enqueue' && (signed.text !== text || signed.title !== title))) {
+      || (enqueue && (signed.text !== text || signed.title !== title))) {
       return reply(res, 403, {ok:false,error:'Task does not match its signature.'});
     }
     const prefix = `operator-http-${createHash('sha256').update(auth.identity.pub).digest('hex').slice(0,24)}-`;
     const id = prefix + requestId;
-    const input = {action,id,prefix};
-    if (action === 'enqueue') {
+    const localPlan = action === 'enqueue_local_plan';
+    if (localPlan && config.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED !== '1') {
+      return reply(res, 503, {ok:false,error:'Local planning is disabled.'});
+    }
+    const input = {action:enqueue ? 'enqueue' : action,id,prefix};
+    if (enqueue) {
       const built = buildOperatorDelegatedTask({text,title}, {id,tenantAlias:ownerAlias ? 'operator-owner' : adminAlias});
-      input.record = {...built.record, backend:'codex', requiredCapabilities:'codex', unsafe:false};
+      const backend = localPlan ? 'local-plan' : 'codex';
+      input.record = {...built.record, backend, requiredCapabilities:backend, unsafe:false};
     }
     try {
       const result = await run(input);
-      return reply(res, result.ok ? action === 'enqueue' ? 202 : 200 : result.missing ? 404 : 503, {...result,requestId});
+      return reply(res, result.ok ? enqueue ? 202 : 200 : result.missing ? 404 : 503, {...result,requestId});
     } catch {
       return reply(res, 503, {ok:false,requestId,error:'Task delivery is not confirmed. Check this task before submitting it again.'});
     }

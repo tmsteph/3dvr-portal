@@ -400,7 +400,12 @@ async function runQueuedTask(record, options = {}) {
         backend: 'health',
         result: { stdout: '3dvr-worker-ok' },
       };
+    } else if (normalizeText(claimed.backend).toLowerCase() === 'local-plan') {
+      // Never enter Codex or the generic orchestrator for a local-plan record,
+      // even if an executor hook is supplied or the model is unavailable.
+      result = await require('./operator-local-plan-task').runOperatorLocalPlanTask(claimed);
     } else if (claimed.id?.startsWith('operator-http-') && !options.runAgentTaskImpl) {
+      if (claimed.backend !== 'codex') throw new Error('Unsupported private task backend');
       result = await require('./operator-codex-task').runOperatorCodexTask(claimed);
     } else {
       const runAgentTaskImpl = options.runAgentTaskImpl || require('./task-orchestrator').runAgentTask;
