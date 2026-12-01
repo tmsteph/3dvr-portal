@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect, importProspectState } = require('../thomas-agent/node/revenue-ledger');
 
 function withLedger(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-ledger-'));
@@ -39,4 +39,21 @@ test('ledger prevents invalid send transitions and records one run per trigger',
   const run = startRun(db, { triggerId: 'cron:123', releaseSha: 'abc123' });
   assert.equal(startRun(db, { triggerId: 'cron:123', releaseSha: 'abc123' }).replayed, true);
   assert.equal(finishRun(db, { runId: run.run.id, status: 'succeeded', summary: { sends: 0 } }).status, 'succeeded');
+}));
+
+test('revenue event replay cannot impersonate a different prospect, state, or event kind', () => withLedger(db => {
+  const a = createProspect(db, { name: 'A', contact: 'a@example.invalid' }).prospect;
+  const b = createProspect(db, { name: 'B', contact: 'b@example.invalid' }).prospect;
+  const input = { prospectId: a.id, toState: 'verified', idempotencyKey: 'receipt:one' };
+  const first = transitionProspect(db, input);
+  assert.equal(transitionProspect(db, input).event.id, first.event.id);
+  for (const changed of [{ prospectId: b.id }, { toState: 'drafted' }, { type: 'other' }]) {
+    assert.throws(() => transitionProspect(db, { ...input, ...changed }), /idempotency conflict/);
+  }
+  assert.throws(() => importProspectState(db, input), /idempotency conflict/);
+  const imported = importProspectState(db, { ...input, prospectId: b.id, idempotencyKey: 'receipt:two' });
+  assert.equal(importProspectState(db, { ...input, prospectId: b.id, idempotencyKey: 'receipt:two' }).event.id, imported.event.id);
+  assert.throws(() => transitionProspect(db, { ...input, prospectId: b.id, idempotencyKey: 'receipt:two' }), /idempotency conflict/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
+  assert.equal(pendingProjections(db).length, 2);
 }));
