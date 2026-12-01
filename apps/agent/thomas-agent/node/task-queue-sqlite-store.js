@@ -65,13 +65,14 @@ function parseRecord(row) {
 
 function writeTask(record, options = {}) {
   return withDatabase(options, (db) => {
-    db.prepare(`
+    const result = db.prepare(`
       INSERT INTO tasks (owner_alias, id, status, updated_at, record_json, source)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(owner_alias, id) DO UPDATE SET
         status = excluded.status,
         updated_at = excluded.updated_at,
         record_json = excluded.record_json
+      WHERE tasks.source != 'operator-http'
     `).run(
       ownerAlias(options),
       String(record.id),
@@ -80,6 +81,7 @@ function writeTask(record, options = {}) {
       JSON.stringify(record),
       options.queueSource || 'sqlite',
     );
+    if (!result.changes) throw new Error('Signed HTTP tasks require the native claim lifecycle');
     return record;
   });
 }
@@ -97,7 +99,8 @@ function importTask(record, options = {}) {
         source = 'gun',
         claim_token = NULL,
         claim_expires_at = NULL
-      WHERE (tasks.claim_token IS NULL OR tasks.claim_expires_at <= ?)
+      WHERE tasks.source != 'operator-http'
+        AND (tasks.claim_token IS NULL OR tasks.claim_expires_at <= ?)
         AND excluded.updated_at > tasks.updated_at
     `).run(
       ownerAlias(options),
