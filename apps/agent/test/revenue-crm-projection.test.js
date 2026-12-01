@@ -89,3 +89,78 @@ test('CRM outbox remains retryable when the writer acknowledges only part of a p
     assert.equal(calls, 1);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('CRM projection survives isolated Gun disk readback in a fresh process', { timeout: 30000 }, () => {
+  const { spawnSync } = require('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-disk-'));
+  const filePath = path.join(tmp, 'ledger.sqlite');
+  const storePath = path.join(tmp, 'gun-store');
+  const db = openLedger({ filePath });
+  let eventId;
+  try {
+    const prospect = createProspect(db, {
+      name: 'Synthetic offline fixture', contact: 'disk-fixture@example.invalid',
+    }).prospect;
+    eventId = transitionProspect(db, {
+      prospectId: prospect.id, toState: 'verified', idempotencyKey: 'offline-disk-verified',
+    }).event.id;
+  } finally { db.close(); }
+  const child = `
+    const [mode, gunModule, ledgerModule, projectionModule, ledgerPath, storePath, eventId] = process.argv.slice(1);
+    const gunFactory = require(gunModule);
+    const gun = gunFactory({
+      peers: [], axe: false, multicast: false, ws: false,
+      localStorage: false, stats: false, file: storePath,
+    });
+    const crmRoot = gun.get('3dvr-crm');
+    const touchRoot = gun.get('3dvr-portal').get('crm-touch-log');
+    const read = node => new Promise(resolve => node.once(resolve));
+    (async () => {
+      let result;
+      if (mode === 'write') {
+        const db = require(ledgerModule).openLedger({ filePath: ledgerPath });
+        try {
+          result = await require(projectionModule).projectPendingCrm(db, {
+            writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
+          });
+        } finally { db.close(); }
+      } else {
+        const [record, touch] = await Promise.all([
+          read(crmRoot.get('agent-lead-disk-fixture-example-invalid')),
+          read(touchRoot.get('revenue-event-' + eventId)),
+        ]);
+        result = { record, touch };
+      }
+      console.log('FIXTURE_RESULT ' + JSON.stringify(result));
+      // Gun has background timers. A successful disk acknowledgement precedes exit.
+      setTimeout(() => process.exit(0), 250);
+    })().catch(error => { console.error(error); process.exit(1); });
+  `;
+  const run = mode => {
+    const result = spawnSync(process.execPath, ['-e', child, mode, require.resolve('gun'),
+      require.resolve('../thomas-agent/node/revenue-ledger'),
+      require.resolve('../thomas-agent/node/revenue-crm-projection'),
+      filePath, storePath, eventId], {
+      cwd: tmp, encoding: 'utf8', timeout: 12000, env: { PATH: process.env.PATH || '' },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const line = result.stdout.split('\n').find(value => value.startsWith('FIXTURE_RESULT '));
+    assert.ok(line, result.stdout + result.stderr);
+    return JSON.parse(line.slice('FIXTURE_RESULT '.length));
+  };
+  try {
+    const written = run('write');
+    assert.deepEqual(written, { attempted: 1, succeeded: 1, failed: 0, errors: [] });
+    const { record, touch } = run('read');
+    assert.equal(record?.canonicalEventId, eventId);
+    assert.equal(record?.status, 'Lead');
+    assert.equal(record?.canonicalState, 'verified');
+    assert.equal(touch?.recordId, record.id);
+    assert.equal(touch?.type, 'note');
+    assert.equal(touch?.id, 'revenue-event-' + eventId);
+    assert.equal(touch?.touchType, 'state_transition');
+    const reopened = openLedger({ filePath });
+    try { assert.equal(pendingProjections(reopened).length, 0); } finally { reopened.close(); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
