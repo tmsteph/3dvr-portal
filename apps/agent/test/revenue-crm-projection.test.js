@@ -51,3 +51,41 @@ test('remote projection roots do not initialize a local radata store', () => {
   assert.match(source, /radisk:\s*false/);
   assert.match(source, /stats:\s*false/);
 });
+
+test('CRM outbox remains retryable when the writer acknowledges only part of a projection', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-ack-'));
+  const filePath = path.join(tmp, 'ledger.sqlite');
+  let db = openLedger({ filePath });
+  try {
+    const input = { id: 'fixture-provenance-ack', name: 'Synthetic fixture', contact: 'fixture-ack@example.invalid' };
+    const prospect = createProspect(db, input).prospect;
+    const transition = { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'fixture-ack-verified' };
+    const { event } = transitionProspect(db, transition);
+    for (const response of [undefined, { records: 0, touches: 0, errors: [] }, { records: 1, touches: 0, errors: [] }]) {
+      const result = await projectPendingCrm(db, { write: async () => response });
+      assert.equal(result.succeeded, 0);
+      assert.equal(result.failed, 1);
+      assert.equal(pendingProjections(db).length, 1);
+    }
+    db.close();
+    db = openLedger({ filePath });
+    assert.equal(pendingProjections(db)[0].event_id, event.id);
+    assert.equal(pendingProjections(db)[0].attempts, 3);
+    assert.equal(createProspect(db, input).created, false);
+    assert.equal(transitionProspect(db, transition).replayed, true);
+    let calls = 0;
+    const result = await projectPendingCrm(db, { write: async payload => {
+      calls++;
+      assert.equal(payload.records[0].canonicalEventId, event.id);
+      assert.equal(payload.records[0].status, 'Lead');
+      assert.equal(payload.records[0].canonicalState, 'verified');
+      assert.equal(payload.touches[0].id, 'revenue-event-' + event.id);
+      assert.equal(payload.touches[0].type, 'note');
+      return { records: 1, touches: 1, errors: [] };
+    } });
+    assert.equal(result.succeeded, 1);
+    assert.equal(pendingProjections(db).length, 0);
+    assert.equal((await projectPendingCrm(db, { write: async () => { calls++; } })).attempted, 0);
+    assert.equal(calls, 1);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
