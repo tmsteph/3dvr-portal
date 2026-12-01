@@ -18,6 +18,7 @@ Commands:
   3dvr device approve "PUBLIC_KEY"
   3dvr device mesh [--name NAME] [--reverse-port PORT]
   3dvr device mesh-status
+  3dvr device audio-output    # Print this user session's default sink on this device
 
 `mesh` prepares a phone or laptop as a roaming 3DVR node. It uses OVH as the
 always-on rendezvous, authorizes the device on DigitalOcean through OVH, and
@@ -385,6 +386,12 @@ case "$cmd" in
   approve|authorize) approve "$@" ;;
   mesh|join) mesh_join "$@" ;;
   mesh-status|status) mesh_status "$@" ;;
+  audio-output)
+    command -v pactl >/dev/null || die "pactl is required on the target device."
+    sink="$(timeout 5s pactl get-default-sink)" || die "Could not read the default sink in this user session."
+    [ -n "$sink" ] || die "The audio server returned an empty default sink."
+    printf '%s\n' "$sink"
+    ;;
   help|-h|--help) usage ;;
   *) usage; exit 1 ;;
 esac
