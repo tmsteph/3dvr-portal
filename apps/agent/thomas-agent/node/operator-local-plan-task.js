@@ -1,6 +1,7 @@
 // Private, proposal-only worker adapter. No tools, CRM writes, or send path.
 async function runOperatorLocalPlanTask(record, env = process.env) {
   if (!record.id?.startsWith('operator-http-') || record.backend !== 'local-plan'
+    || record.queueSource !== 'operator-http'
     || record.unsafe || record.riskClass !== 'draft'
     || env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED !== '1'
     || env.OPERATOR_MODEL_LOCAL_ONLY !== '1') {
