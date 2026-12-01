@@ -89,6 +89,14 @@ test('signed private queue round-trips a bounded model proposal without external
   const first = await request(enqueue);
   assert.equal(first.statusCode, 202);
   assert.equal((await request(enqueue)).data.record.id, first.data.record.id);
+  // Generic queue upserts must not inherit trusted signed provenance or
+  // replace a signed payload. Imports must not erase signed provenance.
+  const original = sqlite.readTask(first.data.record.id, opts);
+  const replacement = { ...original, task: 'Forged replacement',
+    updatedAt: new Date(Date.now() + 60000).toISOString() };
+  assert.throws(() => sqlite.writeTask(replacement, opts), /native claim lifecycle/);
+  assert.equal(sqlite.importTask(replacement, opts), false);
+  assert.deepEqual(sqlite.readTask(first.data.record.id, opts), original);
   // Same identity cannot silently change backends.
   assert.equal((await request({...enqueue,action:'enqueue'})).statusCode,503);
   process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED = '0';
