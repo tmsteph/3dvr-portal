@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFreeSiteRequestEmailHandler } from '../api/calendar/reminder-email.js';
+import { createFreeSiteRequestEmailHandler, createUnifiedEmailHandler } from '../api/calendar/reminder-email.js';
 import { createFreeSiteIntakeStore } from '../src/outreach/free-site-intake-store.js';
 import { createPublicRequestProtection } from '../src/security/public-request-protection.js';
 
@@ -163,4 +163,36 @@ test('read-only durable database after restart permits exact accepted replay but
     assert.equal((await recovered.request({},newKey)).code,200);
     assert.equal(recovered.calls.length,2);
   } finally {db.close();}
+});
+
+test('owned unified handler refuses free-site mail when durable startup is unavailable', async () => {
+  const calls = [];
+  const handler = createUnifiedEmailHandler({
+    config: { GMAIL_USER: 'owner@example.invalid' },
+    mailTransport: { async sendMail(mail) { calls.push(mail); } },
+    freeSite: {
+      requireIntakeStore: true,
+      sourceFor: () => 'synthetic',
+      protection: { consume: () => 0, fingerprint: () => 'synthetic' }
+    }
+  });
+  const response = () => ({
+    code: 0, payload: null, setHeader() {},
+    status(code) { this.code = code; return this; },
+    json(payload) { this.payload = payload; return this; },
+    end() { return this; }
+  });
+  const req = { method: 'POST', headers: { 'idempotency-key': randomUUID() },
+    body: { mode: 'free-site-request', name: 'Synthetic', email: 'a@example.invalid', offer: 'Synthetic website' } };
+  const failed = response();
+  await handler(req, failed);
+  assert.equal(failed.code, 503);
+  assert.equal(calls.length, 0);
+  const other = response();
+  await handler({ method: 'POST', headers: {}, body: { mode: 'operator-alert' } }, other);
+  assert.equal(other.code, 401);
+  assert.equal(calls.length, 0);
+  const preflight = response();
+  await handler({ method: 'OPTIONS', headers: {} }, preflight);
+  assert.equal(preflight.code, 200);
 });
