@@ -45,6 +45,10 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run test:model
 
+      - name: Verify signed local planner queue fixture
+        timeout-minutes: 2
+        run: node --test tests/operator-local-plan-queue.test.js
+
       - name: Run Operator self-edit integration test
         run: node --test tests/operator-self-edit-integration.test.js
 
