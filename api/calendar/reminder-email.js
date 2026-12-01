@@ -980,7 +980,8 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
     protection = createPublicRequestProtection(),
     sourceFor = requestSource,
     audit,
-    intakeStore
+    intakeStore,
+    requireIntakeStore = false
   } = options;
 
   function getTransport() {
@@ -1031,8 +1032,11 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
       return res.status(400).json({ error: 'Describe what the website should explain.' });
     }
 
-    // Only the explicitly injected durable store enables the new path. Production
-    // wiring and migration are separate release gates.
+    // Owned self-hosted service must never fall back to unreserved SMTP.
+    if (requireIntakeStore && !intakeStore) {
+      return res.status(503).json({ error: 'Free-site intake is temporarily unavailable.' });
+    }
+    // Legacy non-self-hosted callers are unchanged until their migration.
     const clientKey = normalizeText(getRequestHeader(req, 'idempotency-key'));
     if (intakeStore && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientKey)) {
       return res.status(400).json({ error: 'A valid request retry key is required.' });
