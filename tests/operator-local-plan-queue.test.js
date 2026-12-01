@@ -143,17 +143,17 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 1);
 
-  // Test-only trusted handoff: use the persisted signed worker receipt as
-  // provenance for the canonical ledger, never execute a model-generated tool
-  // call. The production planner remains proposal-only.
+  // Exercise the internal server-only handoff with a fixture grant issued for
+  // the original signed task. No production caller or send path is enabled.
   const ledgerDb = join(dir, 'revenue.sqlite');
   const gunStore = join(dir, 'crm-store');
   const req = createRequire(import.meta.url);
   const handoff = `
-    const [mode, gunModule, ledgerModule, projectionModule, ledgerPath, gunPath, taskJson] = process.argv.slice(1);
+    const [mode, gunModule, ledgerModule, projectionModule, draftModule, ledgerPath, gunPath, queuePath, taskJson, expectedDigest] = process.argv.slice(1);
     const assert = require('node:assert/strict');
     const ledger = require(ledgerModule);
     const projection = require(projectionModule);
+    const { consumeDraftReceipt } = require(draftModule);
     const task = JSON.parse(taskJson);
     const proposal = JSON.parse(task.resultText);
     assert.equal(task.status, 'completed');
@@ -167,7 +167,8 @@ test('signed private queue round-trips a bounded model proposal without external
     const crmRoot = gun.get('3dvr-crm');
     const touchRoot = gun.get('3dvr-portal').get('crm-touch-log');
     const db = ledger.openLedger({ filePath: ledgerPath });
-    const input = { id: task.id, name: 'Synthetic signed prospect', contact: 'signed-prospect@example.invalid' };
+    const input = { id: task.id, name: 'Synthetic signed prospect', contact: 'signed-prospect@example.invalid', sourceUrl: 'https://example.invalid/listing/fixture' };
+    const grant = { capability: 'revenue.draft', prospectId: task.id, taskId: task.id, taskDigest: expectedDigest, sourceUrl: input.sourceUrl };
     const read = node => new Promise(resolve => node.once(resolve));
     (async () => {
       let result;
@@ -183,11 +184,11 @@ test('signed private queue round-trips a bounded model proposal without external
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
         });
         assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
-        const drafted = ledger.transitionProspect(db, {
-          prospectId: task.id, toState: 'drafted', idempotencyKey: task.id + ':drafted',
-          payload: { operatorTaskId: task.id, workerDeviceId: task.workerDeviceId,
-            proposalOnly: true, humanReviewRequired: true, proposal: proposal.proposals[0] },
-        });
+        assert.throws(() => consumeDraftReceipt(db, { ...grant, capability: 'message.send' }, { queueDb: queuePath }), /Explicit server draft grant/);
+        assert.throws(() => consumeDraftReceipt(db, { ...grant, sourceUrl: 'https://example.invalid/other' }, { queueDb: queuePath }), /Verified prospect binding/);
+        assert.throws(() => consumeDraftReceipt(db, { ...grant, taskDigest: '0'.repeat(64) }, { queueDb: queuePath }), /does not match server grant/);
+        assert.throws(() => consumeDraftReceipt(db, { ...grant, taskId: task.id + '-missing' }, { queueDb: queuePath }), /Completed signed queue receipt/);
+        const drafted = consumeDraftReceipt(db, grant, { queueDb: queuePath });
         assert.equal(drafted.replayed, mode === 'replay');
         const second = await projection.projectPendingCrm(db, {
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
@@ -229,7 +230,9 @@ test('signed private queue round-trips a bounded model proposal without external
     const child = spawnSync(process.execPath, ['-e', handoff, mode, req.resolve('gun'),
       req.resolve('../apps/agent/thomas-agent/node/revenue-ledger'),
       req.resolve('../apps/agent/thomas-agent/node/revenue-crm-projection'),
-      ledgerDb, gunStore, JSON.stringify(persisted)], {
+      req.resolve('../apps/agent/thomas-agent/node/operator-revenue-draft'),
+      ledgerDb, gunStore, queueDb, JSON.stringify(persisted),
+      req('../apps/agent/thomas-agent/node/operator-revenue-draft').taskDigest(original.task)], {
       cwd: dir, encoding: 'utf8', timeout: 15000, env: { PATH: process.env.PATH || '' },
     });
     assert.ifError(child.error);
