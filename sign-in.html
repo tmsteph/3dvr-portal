@@ -1117,11 +1117,16 @@
         try {
           const config = await window.PortalOAuth.fetchProviderConfig(provider);
           button.disabled = !config.configured;
+          // Providers that are not configured yet (currently Microsoft and
+          // Apple) are hidden entirely: a disabled button that still looks
+          // clickable reads as a broken sign-in door to a new user.
+          button.hidden = !config.configured;
           button.title = config.configured
             ? `Continue with ${config.label}`
             : `${config.label} OAuth is not configured on this deployment yet.`;
         } catch (err) {
           button.disabled = true;
+          button.hidden = true;
           button.title = err.message || 'OAuth config unavailable.';
         }
       }));
