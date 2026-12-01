@@ -118,6 +118,10 @@ async function projectPendingCrm(db, options = {}) {
       const now = new Date().toISOString();
       const response = await write({ records: [recordFor(prospect, event, now)], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
+      // Both the record and the audit touch must be acknowledged before retiring the outbox row.
+      if (response?.records !== 1 || response?.touches !== 1) {
+        throw new Error('Incomplete CRM projection acknowledgement');
+      }
       finishProjection(db, { id: row.id, status: 'succeeded' });
       result.succeeded += 1;
     } catch (error) {
