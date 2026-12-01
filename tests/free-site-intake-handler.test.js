@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createFreeSiteRequestEmailHandler } from '../api/calendar/reminder-email.js';
 import { createFreeSiteIntakeStore } from '../src/outreach/free-site-intake-store.js';
 import { createPublicRequestProtection } from '../src/security/public-request-protection.js';
 
-function fixture(t, sendOverride, realLimits = false) {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
+function fixture(t, sendOverride, realLimits = false, existingDb) {
+  const db = existingDb ?? new DatabaseSync(':memory:');
+  if (!existingDb) t.after(() => db.close());
   const intakeStore = createFreeSiteIntakeStore(db);
   const calls = [];
   const buckets = [];
@@ -127,4 +130,37 @@ test('durable reservation write failure rolls back both envelopes before SMTP', 
   for(const table of ['free_site_intakes','free_site_lead_identity','free_site_confirmations']) {
     assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
   }
+});
+
+test('read-only durable database after restart permits exact accepted replay but never new SMTP', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'3dvr-free-site-http-restart-'));
+  const path=join(dir,'intake.sqlite');
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const acceptedKey=randomUUID(), newKey=randomUUID();
+  let db=new DatabaseSync(path);
+  try {
+    const first=fixture(t,undefined,false,db);
+    assert.equal((await first.request({},acceptedKey)).code,200);
+    assert.equal(first.calls.length,2);
+  } finally {db.close();}
+  db=new DatabaseSync(path,{readOnly:true});
+  try {
+    const readOnly=fixture(t,undefined,false,db);
+    assert.equal((await readOnly.request({},acceptedKey)).code,200);
+    assert.equal((await readOnly.request({},newKey)).code,500);
+    assert.equal(readOnly.calls.length,0);
+    for(const table of ['free_site_intakes','free_site_lead_identity','free_site_confirmations']) {
+      assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+    }
+  } finally {db.close();}
+  db=new DatabaseSync(path);
+  try {
+    const recovered=fixture(t,undefined,false,db);
+    assert.equal((await recovered.request({},acceptedKey)).code,200);
+    assert.equal(recovered.calls.length,0);
+    assert.equal((await recovered.request({},newKey)).code,200);
+    assert.equal(recovered.calls.length,2);
+    assert.equal((await recovered.request({},newKey)).code,200);
+    assert.equal(recovered.calls.length,2);
+  } finally {db.close();}
 });
