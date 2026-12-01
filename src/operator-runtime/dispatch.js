@@ -25,7 +25,8 @@ db.exec('PRAGMA busy_timeout=5000');
 try {
   db.exec('BEGIN IMMEDIATE');
   const owner = '3dvr-managed';
-  let row = db.prepare('SELECT status,record_json FROM tasks WHERE owner_alias=? AND id=?').get(owner,input.id);
+  let row = db.prepare('SELECT status,record_json,source FROM tasks WHERE owner_alias=? AND id=?').get(owner,input.id);
+  if (row && row.source !== 'operator-http') throw Error('Task identity provenance conflict');
   if (input.action === 'enqueue') {
     const backend = input.record.backend || 'codex';
     if (!['codex','local-plan'].includes(backend) || !capabilities.includes(backend)) throw Error('Requested backend is not configured');
