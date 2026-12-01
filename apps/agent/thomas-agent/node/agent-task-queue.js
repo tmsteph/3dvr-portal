@@ -145,6 +145,10 @@ function normalizeTaskRecord(record = {}) {
     status: normalizeText(record.status) || 'queued',
     createdAt: normalizeText(record.createdAt) || nowIso(),
     updatedAt: normalizeText(record.updatedAt) || nowIso(),
+    // Preserve observed lifecycle timestamps across claim/terminal normalization.
+    // Do not invent timestamps for legacy or queued records.
+    ...(Number.isFinite(Date.parse(record.startedAt)) ? { startedAt: record.startedAt } : {}),
+    ...(Number.isFinite(Date.parse(record.completedAt)) ? { completedAt: record.completedAt } : {}),
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
