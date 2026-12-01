@@ -208,6 +208,34 @@
       margin-top: 12px;
     }
 
+    .auth-mode {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(9, 20, 38, 0.8);
+    }
+
+    .auth-mode__button {
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    .auth-mode__button.is-active {
+      background: var(--accent);
+      color: #050d1a;
+    }
+
     .oauth-panel {
       display: grid;
       gap: 10px;
@@ -496,6 +524,10 @@
           </div>
         </div>
         <form onsubmit="event.preventDefault(); signIn();" aria-describedby="auth-title">
+          <div class="auth-mode" role="group" aria-label="Sign in or create an account">
+            <button type="button" id="mode-signin" class="auth-mode__button is-active" aria-pressed="true">Sign in</button>
+            <button type="button" id="mode-create" class="auth-mode__button" aria-pressed="false">Create account</button>
+          </div>
           <div>
             <label for="username">Username</label>
             <input type="text" id="username" name="username" placeholder="Enter your username" autocomplete="username" required>
@@ -504,7 +536,7 @@
             <label for="password">Password</label>
             <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password" required>
           </div>
-          <label><input type="checkbox" id="create-account"> Create a new account instead of signing in</label>
+          <label hidden><input type="checkbox" id="create-account"> Create a new account instead of signing in</label>
           <div id="confirm-password-field" hidden>
             <label for="confirm-password">Confirm new password</label>
             <input type="password" id="confirm-password" autocomplete="new-password">
@@ -1130,8 +1162,26 @@
     }
     const createAccountControl = document.getElementById('create-account');
     createAccountControl.checked = false; // Restored form state is not new signup intent.
+    const modeSignInButton = document.getElementById('mode-signin');
+    const modeCreateButton = document.getElementById('mode-create');
+    function syncModeButtons() {
+      const creating = createAccountControl.checked;
+      modeSignInButton.classList.toggle('is-active', !creating);
+      modeCreateButton.classList.toggle('is-active', creating);
+      modeSignInButton.setAttribute('aria-pressed', String(!creating));
+      modeCreateButton.setAttribute('aria-pressed', String(creating));
+    }
+    function setCreateMode(creating) {
+      if (authAttemptState !== 'idle') return;
+      if (createAccountControl.checked === creating) return;
+      createAccountControl.checked = creating;
+      createAccountControl.dispatchEvent(new Event('change'));
+    }
+    modeSignInButton.addEventListener('click', () => setCreateMode(false));
+    modeCreateButton.addEventListener('click', () => setCreateMode(true));
     createAccountControl.addEventListener('change', () => {
       if (authAttemptState !== 'idle') return;
+      syncModeButtons();
       document.getElementById('confirm-password-field').hidden = !createAccountControl.checked;
       document.getElementById('password').autocomplete = createAccountControl.checked ? 'new-password' : 'current-password';
       document.getElementById('auth-submit').textContent = createAccountControl.checked ? 'Create new account' : 'Sign in';
