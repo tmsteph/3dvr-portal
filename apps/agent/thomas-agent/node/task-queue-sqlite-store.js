@@ -259,17 +259,20 @@ function finishTask(id, claimToken, record, options = {}) {
     try {
       const stored = db.prepare('SELECT record_json, claim_expires_at FROM tasks WHERE owner_alias = ? AND id = ? AND claim_token = ? AND status = ?')
         .get(ownerAlias(options), String(id), claimToken, 'running');
-      const goal = stored ? JSON.parse(stored.record_json).goal : null;
+      const storedRecord = stored ? JSON.parse(stored.record_json) : null;
+      const goal = storedRecord?.goal;
+      // Proposal receipts must come from a worker with a live lease, even
+      // when no goal checkpoint exists. Never accept an expired draft result.
+      if (stored && (goal || storedRecord.backend === 'local-plan')
+        && stored.claim_expires_at <= (options.now ?? Date.now())) {
+        db.exec('ROLLBACK');
+        return false;
+      }
       if (goal) {
-        if (stored.claim_expires_at <= (options.now ?? Date.now())) {
-          db.exec('ROLLBACK');
-          return false;
-        }
         if (['completed', 'complete', 'done', 'success', 'succeeded'].includes(record.status) && goal.status !== 'complete') {
           db.exec('ROLLBACK');
           return false;
         }
-        const storedRecord = JSON.parse(stored.record_json);
         const candidates = [record.updatedAt, storedRecord.updatedAt, new Date(options.now ?? Date.now()).toISOString()];
         const updatedAt = candidates.filter(value => Number.isFinite(Date.parse(value)))
           .reduce((latest, value) => Date.parse(value) > Date.parse(latest) ? value : latest);
