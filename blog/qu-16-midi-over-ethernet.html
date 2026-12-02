@@ -50,6 +50,21 @@ RX  F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
 <p>Look for <code>Target 98, desk 98</code> and watch the motor separately. The reported milliseconds run from sending the write through receiving a fresh console snapshot. To restore the fader, repeat the same write command with <code>98</code> replaced by the raw value you wrote down in step 2. Check that the desk reports that original value.</p>
 <p><a href="https://github.com/tmsteph/3dvr-portal/issues/3991">Add your soundcheck result</a> with the firmware, computer OS, before/target/readback values, elapsed milliseconds, and whether you saw the fader move. The <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">source and tests are on GitHub</a>.</p>
 </section>
+<section aria-labelledby="second-field-test">
+<h2 id="second-field-test">December 2 field test: from one fader to sixteen</h2>
+<p>We put the laptop and Qu-16 on an isolated wired AV network, leaving Wi-Fi for internet. DHCP wasn't providing the laptop a lease. Matching static addresses on the same subnet established the connection; a router gateway was not required for the local control path.</p>
+<p>First, the console responded to two ICMP packets with an average round-trip time of 0.74 ms. Then we sent one Qu MIDI state request, read the console's reply, checked the identity, and extracted the latest main LR fader position for each of the 16 input channels.</p>
+<pre><code>Qu-16 LR snapshot: 655.7 ms
+Input 01 LR: 0 MIDI
+...
+Input 16 LR: 0 MIDI</code></pre>
+<p>All sixteen inputs returned a known value of 0 on this particular test. These are fader positions, not meter levels or proof of silence at the PA. The roughly 0.66 second snapshot time measures the state request and reply parsing, not sustained update rate or motor travel. A missing parameter is reported as unknown, never as zero.</p>
+<h3>Read the entire input layer in one command</h3>
+<p>The updated <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">OpenShow Python tool</a> supports a read-only <code>--all</code> option. Use the address of your own desk:</p>
+<pre><code>python3 qu16.py 192.168.1.60 --all</code></pre>
+<p>The new offline fixture verifies that reading the input layer sends only one state request and handles missing inputs explicitly. We ran three unit tests successfully on the FOH laptop and then verified the same tool against the physical Qu-16. No live gain, mute, fader or routing setting was changed for this snapshot.</p>
+<p>Next, the goal is to integrate this actual readback into the OpenShow playback desk, beside video switcher and lighting adapters. We will verify each device separately before trying a coordinated cue.</p>
+</section>
 <h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
 <p>Imagine a moderator saying, “Sam, take this one.” The camera is still on the moderator when Sam starts answering. Could the system bring up Sam’s mic in time for the audience to hear the first word?</p>
 <p>We’d start with a recorded panel. Time-align the isolated mic tracks, stereo program return, stage-wide camera, and console state. Use the input list to map each speaker to a channel. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
