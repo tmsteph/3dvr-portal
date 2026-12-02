@@ -208,7 +208,28 @@ test('signed private queue round-trips a bounded model proposal without external
         assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
         assert.throws(() => consumeDraftReceipt(db, { taskId:task.id, capability:'revenue.draft' }, { queueDb: queuePath }), /Explicit server draft grant/);
         assert.throws(() => consumeDraftReceipt(db, task.id + '-missing', { queueDb: queuePath }), /Explicit server draft grant/);
-        const drafted = consumeDraftReceipt(db, task.id, { queueDb: queuePath });
+        // A competing revocation must not commit during the ledger handoff.
+        const { DatabaseSync } = require('node:sqlite');
+        const revoker = new DatabaseSync(queuePath);
+        let observedLock = false;
+        try {
+          revoker.exec('PRAGMA busy_timeout = 0');
+          const checkedDb = {
+            exec: sql => db.exec(sql),
+            prepare(sql) {
+              if (!observedLock) {
+                observedLock = true;
+                assert.throws(() => revoker.prepare('UPDATE operator_draft_grants SET revoked_at=? WHERE task_id=?')
+                  .run('fixture-race', task.id), /locked|busy/i);
+              }
+              return db.prepare(sql);
+            },
+          };
+          var drafted = consumeDraftReceipt(checkedDb, task.id, { queueDb: queuePath });
+          assert.equal(observedLock, true);
+          // The reservation must be released after a completed handoff.
+          revoker.exec('BEGIN IMMEDIATE; ROLLBACK');
+        } finally { revoker.close(); }
         assert.equal(drafted.replayed, mode === 'replay');
         const second = await projection.projectPendingCrm(db, {
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
