@@ -464,3 +464,54 @@ test('failed rollback retains recovery environment and reports failure', async t
     }
   }
 });
+
+test('tmux portal startup loads the same private env layer as candidate, and fails closed on source failure', async t => {
+  const { readFileSync, writeFileSync, mkdirSync, unlinkSync, chmodSync } = await import('node:fs');
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
+  const start = script.indexOf('start_with_tmux() {');
+  const end = script.indexOf("\nlive_backend=''", start);
+  assert.ok(start >= 0 && end > start);
+  const block = script.slice(start, end);
+  const root = mkdtempSync(join(tmpdir(), 'free-site-tmux-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const state = join(root, 'state space');
+  const current = join(root, 'release space');
+  const bin = join(root, 'bin');
+  for (const dir of [state, current, bin]) mkdirSync(dir);
+  const common = join(root, 'common env');
+  const rendered = join(root, 'portal env');
+  const privateEnv = join(root, 'private env');
+  const log = join(state, 'server.log');
+  const node = join(bin, 'node');
+  writeFileSync(node, '#!/bin/bash\nprintf "%s|%s\\n" "$PORTAL_FREE_SITE_INTAKE_DB" "$PORTAL_FREE_SITE_RELEASE_ROOT"\n');
+  chmodSync(node, 0o700);
+  const mock = [
+    'tmux() {',
+    '  if [[ $1 == kill-session ]]; then return 1; fi',
+    '  [[ $1 == new-session && $2 == -d && $3 == -s && $4 == 3dvr-portal-production && $5 == /bin/bash && $6 == -c ]] || return 99',
+    '  shift 4; "$@"',
+    '}'
+  ].join('\n');
+  const env = { PATH: bin + ':/usr/bin:/bin', HOME: root, state, current, common_env: common, portal_env: rendered, portal_secrets_env: privateEnv };
+  const args = ['--noprofile', '--norc', '-euc', [block, mock, 'start_with_tmux'].join('\n')];
+  const run = () => execFileSync('/bin/bash', args, { env, timeout: 5000 });
+  const last = () => readFileSync(log, 'utf8').trimEnd().split('\n').at(-1);
+  writeFileSync(common, 'PORTAL_FREE_SITE_INTAKE_DB=/common\nPORTAL_FREE_SITE_RELEASE_ROOT=/common-root\n');
+  writeFileSync(rendered, 'PORTAL_FREE_SITE_INTAKE_DB=/rendered\nPORTAL_FREE_SITE_RELEASE_ROOT=/rendered-root\n');
+  writeFileSync(privateEnv, 'PORTAL_FREE_SITE_INTAKE_DB="/private path"\n');
+  run(); assert.equal(last(), '/private path|/rendered-root');
+  writeFileSync(privateEnv, 'PORTAL_FREE_SITE_INTAKE_DB=\n');
+  run(); assert.equal(last(), '|/rendered-root');
+  unlinkSync(privateEnv);
+  run(); assert.equal(last(), '/rendered|/rendered-root');
+  unlinkSync(common);
+  run(); assert.equal(last(), '/rendered|/rendered-root');
+  const before = readFileSync(log, 'utf8');
+  unlinkSync(rendered);
+  assert.notEqual(spawnSync('/bin/bash', args, { env, timeout: 5000 }).status, 0);
+  assert.equal(readFileSync(log, 'utf8'), before);
+  writeFileSync(rendered, 'false\n');
+  assert.notEqual(spawnSync('/bin/bash', args, { env, timeout: 5000 }).status, 0);
+  assert.equal(readFileSync(log, 'utf8'), before);
+});
