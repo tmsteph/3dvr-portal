@@ -64,6 +64,7 @@ function parseRecord(row) {
 }
 
 function writeTask(record, options = {}) {
+  if (options.queueSource === 'operator-http') throw new Error('Signed HTTP provenance is reserved for authenticated admission');
   return withDatabase(options, (db) => {
     const result = db.prepare(`
       INSERT INTO tasks (owner_alias, id, status, updated_at, record_json, source)
