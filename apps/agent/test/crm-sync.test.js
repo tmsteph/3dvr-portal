@@ -243,3 +243,23 @@ test('normalizeEmail strips mailto and rejects non-email contacts', () => {
   assert.equal(normalizeEmail('mailto:Owner@Example.com'), 'owner@example.com');
   assert.equal(normalizeEmail('https://example.com/contact'), '');
 });
+
+
+test('writeCrmSync rejects missing and negative Gun acknowledgements', async () => {
+  const root = ack => ({ get: () => ({ put: (_payload, cb) => cb(ack) }) });
+  const payload = { records: [{ id: 'fixture' }], touches: [{ id: 'fixture-touch' }] };
+  for (const ack of [undefined, {}, { ok: false }, { ok: 0 }, { ok: {} }, { ok: { '': 0 } }, { ok: 1, err: 'rejected' }]) {
+    const result = await writeCrmSync(payload, { crmRoot: root(ack), touchRoot: root(ack), timeoutMs: 100 });
+    assert.equal(result.records, 0);
+    assert.equal(result.touches, 0);
+    assert.equal(result.errors.length, 2);
+  }
+  for (const ack of [{ ok: true }, { ok: 1 }, { ok: { '': 1 } }]) {
+    const result = await writeCrmSync(payload, { crmRoot: root(ack), touchRoot: root(ack), timeoutMs: 100 });
+    assert.deepEqual(result, { records: 1, touches: 1, errors: [] });
+  }
+  const partial = await writeCrmSync(payload, { crmRoot: root({ ok: 1 }), touchRoot: root(undefined), timeoutMs: 100 });
+  assert.equal(partial.records, 1);
+  assert.equal(partial.touches, 0);
+  assert.equal(partial.errors.length, 1);
+});
