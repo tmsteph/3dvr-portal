@@ -381,3 +381,32 @@ test('deploy promotion preserves rendered storage assignments without inheriting
     assert.equal(readFileSync(rendered + '.tmp', 'utf8'), initial + item.expected, item.name);
   }
 });
+
+test('deploy restart reports a failed fallback without switching backend', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
+  const start = script.indexOf('restart_live_service() {');
+  const end = script.indexOf('\nrollback_live() {', start);
+  assert.ok(start >= 0 && end > start, 'fixture must use the actual restart function');
+  const block = script.slice(start, end);
+  const setup = [
+    'live_backend=systemd',
+    'systemctl() { [[ "$OUTCOME" == primary-ok ]]; }',
+    'command() { [[ "$OUTCOME" != no-fallback ]]; }',
+    'start_with_tmux() { [[ "$OUTCOME" == fallback-ok ]]; }'
+  ].join('\n');
+  // Conditional calls suppress Bash errexit, as does the real rollback path.
+  const invoke = 'if restart_live_service; then rc=0; else rc=$?; fi\nprintf "%s:%s" "$rc" "$live_backend"';
+  for (const [outcome, expected] of [
+    ['primary-ok', '0:systemd'],
+    ['fallback-ok', '0:tmux'],
+    ['fallback-fail', '1:systemd'],
+    ['no-fallback', '1:systemd']
+  ]) {
+    const actual = execFileSync('/bin/bash', ['--noprofile', '--norc', '-euc', [setup, block, invoke].join('\n')], {
+      env: { PATH: '/usr/bin:/bin', OUTCOME: outcome }, encoding: 'utf8', timeout: 5000
+    });
+    assert.equal(actual, expected, outcome);
+  }
+});
