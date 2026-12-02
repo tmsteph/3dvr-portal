@@ -67,7 +67,7 @@ test('outbox retry preserves canonical paid history and opt-out, even for an old
     const writer = async ({ records, touches: batch }) => {
       record = { ...record, ...records[0] };
       for (const touch of batch) touches.add(touch.id);
-      return { errors: [] };
+      return { records: 1, touches: 1, errors: [] };
     };
     const partial = await projectPendingCrm(db, { write: async payload => {
       if (payload.touches[0].id === 'revenue-event-' + old.id) return { errors: ['retry timeout'] };
@@ -125,10 +125,29 @@ test('a corrupt historical payment row cannot block projection of an older valid
     db.prepare('UPDATE revenue_events SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00Z', valid.id);
     db.prepare('UPDATE revenue_events SET payload_json = ?, created_at = ? WHERE id = ?').run('null', '2026-01-02T00:00:00Z', corrupt.id);
     const records = [];
-    const result = await projectPendingCrm(db, { write: async p => { records.push(...p.records); return { errors: [] }; } });
+    const result = await projectPendingCrm(db, { write: async p => { records.push(...p.records); return { records: 1, touches: 1, errors: [] }; } });
     assert.equal(result.succeeded, 2);
     assert.equal(result.failed, 0);
     assert.equal(pendingProjections(db).length, 0);
     assert.ok(records.every(record => record.status === 'Paid Customer' && record.lastPaymentAmountCents === 30000));
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+
+test('CRM projection keeps unacknowledged and partial writes pending', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-ack-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic acknowledgement', contact: 'ack@example.invalid' }).prospect;
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'ack-test' });
+    for (const response of [undefined, {}, { records: 1, touches: 0, errors: [] }, { records: 0, touches: 1, errors: [] }, { records: 1, touches: 1 }, { records: 1, touches: 1, errors: ['timeout'] }]) {
+      const result = await projectPendingCrm(db, { write: async () => response });
+      assert.equal(result.failed, 1);
+      assert.equal(result.succeeded, 0);
+      assert.equal(pendingProjections(db).length, 1);
+    }
+    const result = await projectPendingCrm(db, { write: async () => ({ records: 1, touches: 1, errors: [] }) });
+    assert.equal(result.succeeded, 1);
+    assert.equal(pendingProjections(db).length, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
