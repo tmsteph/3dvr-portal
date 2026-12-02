@@ -157,29 +157,42 @@ function transitionProspect(db, input = {}) {
   const toState = normalize(input.toState);
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
-  const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) {
-    if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== (normalize(input.type) || 'state_transition')) {
-      throw new Error('Revenue event idempotency conflict');
-    }
-    return { event: replay, replayed: true, prospect: getProspect(db, id) };
-  }
-  const prospect = getProspect(db, id);
-  if (!prospect) throw new Error(`Unknown prospect: ${id}`);
-  if (!TRANSITIONS[prospect.state].has(toState)) throw new Error(`Invalid transition: ${prospect.state} -> ${toState}`);
-  const now = new Date().toISOString();
-  const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: normalize(input.type) || 'state_transition', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
+  const type = normalize(input.type) || 'state_transition';
+  const payloadJson = JSON.stringify(input.payload || {});
+  const guarded = input.expectedFromState !== undefined;
+  if (guarded && !STATES.has(input.expectedFromState)) throw new Error('Invalid expected source state');
+  // Serialize replay validation, source-state validation and the outbox write.
+  // Reading before BEGIN IMMEDIATE could let a stale draft overwrite a newer state.
   db.exec('BEGIN IMMEDIATE');
   try {
+    const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
+    const prospect = getProspect(db, id);
+    if (!prospect) throw new Error(`Unknown prospect: ${id}`);
+    if (input.expectedSourceUrl !== undefined && prospect.source_url !== input.expectedSourceUrl) {
+      throw new Error('Verified prospect binding required');
+    }
+    if (replay) {
+      if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== type
+          || (guarded && (replay.from_state !== input.expectedFromState || replay.payload_json !== payloadJson))) {
+        throw new Error('Revenue event idempotency conflict');
+      }
+      db.exec('COMMIT');
+      return { event: replay, replayed: true, prospect };
+    }
+    if (guarded && prospect.state !== input.expectedFromState) throw new Error('Prospect expected state changed');
+    if (!TRANSITIONS[prospect.state].has(toState)) throw new Error(`Invalid transition: ${prospect.state} -> ${toState}`);
+    const now = new Date().toISOString();
+    const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type, from_state: prospect.state, to_state: toState, payload_json: payloadJson, created_at: now };
     db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'crm', ?, 'pending', 0, '', ?, ?)`)
       .run(randomUUID(), `crm:${idempotencyKey}`, id, event.id, JSON.stringify({ prospectId: id, state: toState, eventId: event.id }), now, now);
+    const updated = getProspect(db, id);
     db.exec('COMMIT');
+    return { event, replayed: false, prospect: updated };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
-  return { event, replayed: false, prospect: getProspect(db, id) };
 }
 
 function startRun(db, { triggerId, releaseSha } = {}) {
