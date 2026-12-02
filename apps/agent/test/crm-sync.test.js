@@ -275,10 +275,11 @@ test('writeCrmSync acknowledges a local Gun write and survives an independent pr
     const syncPath = require.resolve('../thomas-agent/node/crm-sync');
     const fixture = { records: [{ id: 'fixture', name: 'Synthetic fixture', status: 'Closed', nextBestAction: 'Do not contact.', lastPaymentAmountCents: 30000 }], touches: [{ id: 'fixture-touch', recordId: 'fixture', type: 'note' }] };
     const shared = [
-      "const Gun = require(" + JSON.stringify(gunPath) + ");",
+      // node -e top-level lexical Gun shadows the dependency’s typeof Gun probe.
+      "const createGun = require(" + JSON.stringify(gunPath) + ");",
       "const assert = require('node:assert/strict');",
       "const fixture = " + JSON.stringify(fixture) + ";",
-      "const gun = Gun({ peers: [], axe: false, multicast: false, localStorage: false, stats: false, file: 'fixture-data' });",
+      "const gun = createGun({ peers: [], axe: false, multicast: false, localStorage: false, stats: false, file: 'fixture-data' });",
       "const crmRoot = gun.get('isolated-crm'); const touchRoot = gun.get('isolated-touch');",
       "const watchdog = setTimeout(() => { console.error('fixture timed out'); process.exit(1); }, 15000);",
       "function done(err) { clearTimeout(watchdog); if (err) { console.error(err); process.exit(1); } process.exit(0); }",
