@@ -515,3 +515,33 @@ test('tmux portal startup loads the same private env layer as candidate, and fai
   assert.notEqual(spawnSync('/bin/bash', args, { env, timeout: 5000 }).status, 0);
   assert.equal(readFileSync(log, 'utf8'), before);
 });
+
+test('candidate promotion requires an exact positive storage startup receipt and rejects failure', async t => {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
+  const start = script.indexOf('validate_candidate_free_site_storage() {');
+  const end = script.indexOf('\nvalidate_workboard() {', start);
+  assert.ok(start >= 0 && end > start);
+  const call = script.indexOf('if ! validate_candidate_free_site_storage "$candidate_log"; then');
+  assert.ok(call > script.indexOf('if ! wait_for_release "$candidate_url"'));
+  assert.ok(call < script.indexOf('promoted=true\natomic_current'));
+  const root = mkdtempSync(join(tmpdir(), 'free-site-candidate-log-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'candidate log');
+  const yes = JSON.stringify({ event: 'free-site-storage', ready: true });
+  const no = JSON.stringify({ event: 'free-site-storage', ready: false });
+  for (const [contents, status] of [
+    [null, 1], ['', 1], [no + '\n', 1], [yes + '\n', 0],
+    [yes + '\n' + no + '\n', 1], ['prefix ' + yes + '\n', 1]
+  ]) {
+    rmSync(log, { force: true });
+    if (contents !== null) writeFileSync(log, contents);
+    const result = spawnSync('/bin/bash', ['--noprofile', '--norc', '-euc',
+      script.slice(start, end) + '\nvalidate_candidate_free_site_storage "$LOG"'], {
+      env: { PATH: '/usr/bin:/bin', LOG: log }, timeout: 5000
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, status, String(contents));
+  }
+});
