@@ -51,3 +51,56 @@ test('remote projection roots do not initialize a local radata store', () => {
   assert.match(source, /radisk:\s*false/);
   assert.match(source, /stats:\s*false/);
 });
+
+
+test('outbox retry preserves canonical paid history and opt-out, even for an older event', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-paid-retry-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic fixture', contact: 'fixture@example.invalid' }).prospect;
+    const old = transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'old' }).event;
+    const failed = await projectPendingCrm(db, { write: async () => ({ errors: ['synthetic timeout'] }) });
+    assert.equal(failed.failed, 1);
+    transitionProspect(db, { prospectId: prospect.id, toState: 'drafted', idempotencyKey: 'paid', type: 'payment_succeeded', payload: { payment: { amount_cents: 30000, currency: 'usd', payment_intent_id: 'pi_fixture' } } });
+    let record = {};
+    const touches = new Set();
+    const writer = async ({ records, touches: batch }) => {
+      record = { ...record, ...records[0] };
+      for (const touch of batch) touches.add(touch.id);
+      return { errors: [] };
+    };
+    const partial = await projectPendingCrm(db, { write: async payload => {
+      if (payload.touches[0].id === 'revenue-event-' + old.id) return { errors: ['retry timeout'] };
+      return writer(payload);
+    } });
+    assert.equal(partial.succeeded, 1);
+    assert.equal(partial.failed, 1);
+    assert.equal(record.status, 'Paid Customer');
+    assert.equal(record.lastPaymentAmountCents, 30000);
+    const retried = await projectPendingCrm(db, { write: writer });
+    assert.equal(retried.succeeded, 1);
+    assert.equal(record.status, 'Paid Customer');
+    assert.equal(record.lastPaymentAmountCents, 30000);
+    assert.equal(record.nextFollowUp, '');
+    assert.match(record.nextBestAction, /Do not schedule a sales follow-up/);
+    assert.equal(touches.size, 2);
+    assert.equal(pendingProjections(db).length, 0);
+    transitionProspect(db, { prospectId: prospect.id, toState: 'suppressed', idempotencyKey: 'opt-out' });
+    assert.equal((await projectPendingCrm(db, { write: writer })).succeeded, 1);
+    assert.equal(record.status, 'Closed');
+    assert.equal(record.nextBestAction, 'Do not contact.');
+    assert.equal(record.lastPaymentAmountCents, 30000);
+    assert.equal(record.nextFollowUp, '');
+    assert.equal(touches.size, 3);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('payment-looking payloads are not positive payment evidence without a successful event and positive integer cents', () => {
+  const { paymentReceiptFor } = require('../thomas-agent/node/revenue-crm-projection');
+  for (const type of ['state_transition', 'payment_failed', 'legacy_import']) {
+    assert.equal(paymentReceiptFor({ type, payload_json: JSON.stringify({ payment: { amount_cents: 30000, plan: 'fixture' } }) }), null);
+  }
+  for (const amount of [0, -1, 0.5, null, 'invalid']) {
+    assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: amount, plan: 'fixture' } }) }), null);
+  }
+});
