@@ -100,27 +100,31 @@ async function resolveImapAuth() {
   };
 }
 
-function makeProcessor() {
+function makeProcessor({
+  runFreeSite = runLocalFreeSiteWorker,
+  dispatch = dispatchFreeSiteFastLane,
+  runInbox = runInboxCycle,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
   let running = false;
   let pending = false;
   let pendingReason = 'event';
   let timer = null;
 
   const drain = async () => {
-    if (running) {
-      pending = true;
-      return;
-    }
+    // A debounce timer may fire after an in-flight drain already consumed it.
+    if (running || !pending) return;
     running = true;
     try {
       do {
         pending = false;
         const reason = pendingReason;
-        const freeSite = await runLocalFreeSiteWorker(reason);
+        const freeSite = await runFreeSite(reason);
         if (!freeSite.ok) {
-          await dispatchFreeSiteFastLane(reason);
+          await dispatch(reason);
         }
-        await runInboxCycle(reason);
+        await runInbox(reason);
       } while (pending);
     } finally {
       running = false;
@@ -130,8 +134,8 @@ function makeProcessor() {
   return (reason) => {
     pendingReason = reason || 'event';
     pending = true;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
+    if (timer !== null) cancel(timer);
+    timer = schedule(() => {
       timer = null;
       drain().catch((error) => {
         console.error(`[inbox-monitor-loop] processor error: ${error.message || error}`);
@@ -140,7 +144,7 @@ function makeProcessor() {
   };
 }
 
-async function watchConnection() {
+async function watchConnection(processInbox) {
   const { user, auth } = await resolveImapAuth();
   const client = new ImapFlow({
     host: DEFAULT_IMAP_HOST,
@@ -151,7 +155,6 @@ async function watchConnection() {
     maxIdleTime: Number.isFinite(MAX_IDLE_TIME_MS) ? MAX_IDLE_TIME_MS : 4 * 60 * 1000,
   });
 
-  const processInbox = makeProcessor();
   let closed = false;
   let lastCount = 0;
 
@@ -195,23 +198,29 @@ async function watchConnection() {
   }
 }
 
-async function main() {
+async function main({ watch = watchConnection, wait = sleep, processInbox = makeProcessor() } = {}) {
+  // The single-flight processor belongs to the daemon, not an IMAP connection.
+  // Reconnecting must not launch another copy while the old cycle is running.
   let backoffMs = RECONNECT_MIN_MS;
   while (true) {
     try {
-      await watchConnection();
+      await watch(processInbox);
       backoffMs = RECONNECT_MIN_MS;
     } catch (error) {
       console.error(`[inbox-monitor-loop] connection failed: ${error.message || error}`);
     }
 
     console.error(`[inbox-monitor-loop] reconnecting in ${Math.round(backoffMs / 1000)}s`);
-    await sleep(backoffMs);
+    await wait(backoffMs);
     backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS);
   }
 }
 
-main().catch((error) => {
-  console.error(error.message || error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message || error);
+    process.exit(1);
+  });
+}
+
+module.exports = { makeProcessor, main };
