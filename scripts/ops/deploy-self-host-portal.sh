@@ -328,7 +328,9 @@ restart_live_service() {
         return 0
       fi
       if command -v tmux >/dev/null 2>&1; then
-        start_with_tmux
+        # Rollback calls this with errexit disabled; never report a failed
+        # fallback as a successful backend switch.
+        start_with_tmux || return 1
         live_backend=tmux
         return 0
       fi
