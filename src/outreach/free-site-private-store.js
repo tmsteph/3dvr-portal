@@ -33,6 +33,21 @@ export function openPrivateFreeSiteStore({ databasePath, releaseRoot }) {
   }
   accessSync(parent, constants.R_OK | constants.W_OK | constants.X_OK);
   accessSync(path, constants.R_OK | constants.W_OK);
+  // SQLite may consume or remove recovery files when the connection opens.
+  // Inspect them first, without following links or modifying existing files.
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    let sidecar;
+    try {
+      sidecar = lstatSync(path + suffix);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (!sidecar.isFile() || sidecar.uid !== uid || (sidecar.mode & 0o777) !== 0o600
+      || sidecar.nlink !== 1) {
+      throw new Error('Free-site SQLite recovery files must be private and service-owned');
+    }
+  }
   const db = new DatabaseSync(path);
   try {
     // Force a write transaction before accepting requests; leave no probe table.
