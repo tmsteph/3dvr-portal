@@ -36,7 +36,7 @@
     button, input, textarea, select { font: inherit; }
     button { cursor: pointer; }
 
-    .shell { width: min(100% - 22px, 920px); margin: 0 auto; padding: 12px 0 30px; }
+    .shell { width: min(100% - 32px, 1120px); margin: 0 auto; padding: 12px 0 30px; }
     .topbar,
     .panel,
     details.checkin {
@@ -152,6 +152,24 @@
     .item__text { overflow-wrap: anywhere; line-height: 1.35; }
     .empty { padding: 16px 4px 8px; color: var(--muted); text-align: center; }
 
+    .home-intro { padding: 24px 4px 14px; display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px; }
+    .home-intro h1 { font-size:clamp(2.2rem, 6vw, 3.8rem); margin:.2rem 0 .55rem; }
+    .home-intro p { margin:0; color:var(--muted); }
+    .wins { min-width:150px; border:1px solid var(--line); border-radius:16px; padding:14px; background:rgba(155,231,199,.06); }
+    .wins strong { display:block; color:var(--mint); font-size:1.35rem; }
+    .wins span { color:var(--muted); font-size:.8rem; }
+    .home-lanes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0 0 18px; }
+    .lane { min-width:0; border-radius:18px; border:1px solid var(--line); background:var(--panel); padding:16px; display:grid; align-content:start; gap:10px; }
+    .lane h2 { font-size:1.11rem; margin:0; display:flex; align-items:center; gap:8px; }
+    .lane h2 span { font-size:1.35rem; }
+    .lane p { font-size:.86rem; color:var(--muted); margin:0; line-height:1.4; }
+    .lane a { display:block; padding:10px 7px; border-bottom:1px solid var(--line); text-decoration:none; font-weight:750; font-size:.9rem; }
+    .lane a:hover,.lane a:focus-visible { color:var(--mint); outline:2px solid var(--mint); outline-offset:2px; border-radius:6px; }
+    .hero h2 { margin:0; font-size:1.55rem; }
+    .home-footer { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    @media(max-width:900px) { .home-lanes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:460px) { .home-lanes { gap:8px; } .lane { padding:12px; } .lane a { padding:10px 2px; font-size:.84rem; } .home-intro { padding-top:12px; } .wins { width:100%; } }
+
     .sources { display: flex; flex-wrap: wrap; gap: 8px; }
     .sources .chip { min-height: 38px; color: var(--muted); }
 
@@ -180,7 +198,7 @@
     .response-loop { display: none; }
 
     @media (max-width: 700px) {
-      .shell { width: min(100% - 14px, 920px); }
+      .shell { width: min(100% - 18px, 1120px); }
       .topbar { align-items: flex-start; flex-wrap: wrap; }
       .capture { grid-template-columns: 1fr auto; }
       .capture select { grid-column: 1 / -1; grid-row: 2; }
@@ -197,16 +215,27 @@
     <header class="topbar">
       <div class="topbar__identity">
         <strong id="commandCenterTitle">Command Center</strong>
-        <span>One place for what matters.</span>
+        <span>Your workspace, not another inbox.</span>
       </div>
       <a class="chip" href="../index.html">Portal</a>
-      <a class="chip" href="../operator/">Operator</a>
+      <a class="chip" href="../os/">All apps</a>
     </header>
+
+    <section class="home-intro" aria-labelledby="homeTitle">
+      <div><span class="eyebrow">Your home</span><h1 id="homeTitle">Make today yours.</h1><p id="homeDate">A little progress, a little breathing room.</p></div>
+      <div class="wins" aria-live="polite"><strong id="todayWins">0 / 3</strong><span>Small wins today</span></div>
+    </section>
+    <nav class="home-lanes" aria-label="Life workspaces">
+      <section class="lane"><h2><span aria-hidden="true">🌀</span> 3DVR</h2><p>Build, serve customers and grow.</p><a href="../crm/">Customers &amp; leads →</a><a href="../workboard/">Projects &amp; goals →</a><a href="../growth-desk/">Revenue →</a></section>
+      <section class="lane"><h2><span aria-hidden="true">🎚️</span> Work</h2><p>Find work and run a better show.</p><a href="../calendar/">Calendar &amp; shifts →</a><a href="../freelance/">Freelance workspace →</a><a href="../show-control/">OpenShow AV tools →</a></section>
+      <section class="lane"><h2><span aria-hidden="true">🏡</span> Family</h2><p>Make room for your people.</p><a href="../calendar/">Family calendar →</a><a href="../life-space/">Shared plans &amp; notes →</a><a href="../little-fish/">Play together →</a></section>
+      <section class="lane"><h2><span aria-hidden="true">🌿</span> Personal</h2><p>Care for yourself and your future.</p><a href="../today/">Pause &amp; reset →</a><a href="../finance/">Money →</a><a href="../highest-vibration/">Daily wellbeing →</a></section>
+    </nav>
 
     <section class="panel hero" aria-labelledby="commandTitle">
       <span class="eyebrow">Today</span>
-      <h1 id="commandTitle">What matters now?</h1>
-      <p class="lead">Capture it once. Keep it moving.</p>
+      <h2 id="commandTitle">What matters now?</h2>
+      <p class="lead">Pick the next useful step. The rest can wait.</p>
 
       <div class="focus" id="focusCard">
         <div>
@@ -244,7 +273,7 @@
       <p class="empty" id="commandEmpty">Nothing here.</p>
     </section>
 
-    <section class="panel" aria-label="Connected workspaces">
+    <section class="panel" aria-label="Local workspace signals"><h2 style="font-size:1.15rem;margin-bottom:12px">At a glance</h2><p class="small-note">Signals from this browser only. Open the source app for fresh or connected data.</p>
       <div class="sources">
         <a class="chip" href="../calendar/">Calendar</a>
         <a class="chip" href="../crm/">CRM</a>
@@ -313,7 +342,7 @@
     <p class="small-note">The command center is account-scoped in this browser. The Thomas Brief and connected systems remain the source of fresh external data while we add safe sync.</p>
   </main>
 
-  <script src="./command-center.js?v=20260907-command-center"></script>
+  <script src="./command-center.js?v=20261202-home"></script>
   <script type="module" src="./app.js?v=20260630-daily-direction"></script>
   <script defer src="/issue-launcher.js"></script>
 </body>

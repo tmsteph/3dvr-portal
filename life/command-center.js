@@ -234,6 +234,13 @@
 
   function renderStatus() {
     const completed = state.items.filter(item => item.done).length;
+    const localDay = date => new Date(date).toLocaleDateString('en-CA');
+    const now = new Date();
+    const wins = state.items.filter(item => item.done && item.completedAt && localDay(item.completedAt) === localDay(now)).length;
+    const winNode = document.getElementById('todayWins');
+    if (winNode) winNode.textContent = `${wins} / 3`;
+    const dateNode = document.getElementById('homeDate');
+    if (dateNode) dateNode.textContent = new Intl.DateTimeFormat(undefined, { weekday:'long', month:'long', day:'numeric' }).format(now) + ' · Take it one step at a time.';
     const open = allOpenItems().length;
     status.textContent = completed ? `${open} open · ${completed} done` : `${open} open · private here`;
   }
