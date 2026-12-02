@@ -57,3 +57,28 @@ test('revenue event replay cannot impersonate a different prospect, state, or ev
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
   assert.equal(pendingProjections(db).length, 2);
 }));
+
+test('guarded draft transition rejects stale state and conflicting receipt payload without new outbox entries', () => withLedger(db => {
+  const sourceUrl = 'https://example.invalid/listing';
+  const p = createProspect(db, { name: 'Guarded', sourceUrl }).prospect;
+  const draft = { prospectId: p.id, toState: 'drafted', idempotencyKey: 'guarded:draft',
+    expectedFromState: 'verified', expectedSourceUrl: sourceUrl, payload: { proposal: 'original' } };
+  transitionProspect(db, { prospectId: p.id, toState: 'verified', idempotencyKey: 'guarded:verify' });
+  // A separate connection updates the state after the draft's admission.
+  const filePath = db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    transitionProspect(other, { prospectId: p.id, toState: 'failed', idempotencyKey: 'guarded:failed' });
+    assert.throws(() => transitionProspect(db, draft), /expected state changed/);
+    assert.equal(pendingProjections(db).length, 2);
+    transitionProspect(other, { prospectId: p.id, toState: 'verified', idempotencyKey: 'guarded:reverify' });
+    assert.throws(() => transitionProspect(db, { ...draft, expectedSourceUrl: 'https://example.invalid/other' }), /Verified prospect binding/);
+    const first = transitionProspect(db, draft);
+    assert.equal(transitionProspect(other, draft).event.id, first.event.id);
+    assert.throws(() => transitionProspect(other, { ...draft, payload: { proposal: 'replacement' } }), /idempotency conflict/);
+    assert.throws(() => transitionProspect(other, { ...draft, idempotencyKey: 'guarded:other-draft' }), /expected state changed/);
+    assert.equal(pendingProjections(db).length, 4);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 4);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+  } finally { other.close(); }
+}));
