@@ -134,6 +134,9 @@ async function projectPendingCrm(db, options = {}) {
       const now = new Date().toISOString();
       const response = await write({ records: [recordFor(prospect, event, now, latestPaymentReceipt(db, prospect.id))], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
+      if (!response || response.records !== 1 || response.touches !== 1 || !Array.isArray(response.errors)) {
+        throw new Error('CRM projection did not acknowledge both record and touch');
+      }
       finishProjection(db, { id: row.id, status: 'succeeded' });
       result.succeeded += 1;
     } catch (error) {
