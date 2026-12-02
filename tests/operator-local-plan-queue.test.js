@@ -170,11 +170,12 @@ test('signed private queue round-trips a bounded model proposal without external
   const gunStore = join(dir, 'crm-store');
   const req = createRequire(import.meta.url);
   const handoff = `
-    const [mode, gunModule, ledgerModule, projectionModule, draftModule, ledgerPath, gunPath, queuePath, taskJson, expectedDigest] = process.argv.slice(1);
+    const [mode, gunModule, ledgerModule, projectionModule, draftModule, workerModule, ledgerPath, gunPath, queuePath, taskJson, expectedDigest] = process.argv.slice(1);
     const assert = require('node:assert/strict');
     const ledger = require(ledgerModule);
     const projection = require(projectionModule);
     const { consumeDraftReceipt } = require(draftModule);
+    const { runOnce, createDraftReconciler } = require(workerModule);
     const task = JSON.parse(taskJson);
     const proposal = JSON.parse(task.resultText);
     assert.equal(task.status, 'completed');
@@ -193,8 +194,18 @@ test('signed private queue round-trips a bounded model proposal without external
     const read = node => new Promise(resolve => node.once(resolve));
     (async () => {
       let result;
+      const reconcile = createDraftReconciler({ queueDb: queuePath, ledgerDb: ledgerPath, consumeDraftReceipt });
+      const idleQueue = { listTasks: () => [], runQueuedTask: () => { throw new Error('Unexpected inference replay'); } };
+      let summary;
+      const tick = async () => {
+        assert.equal(await runOnce(idleQueue, { reconcileDrafts: () => { summary = reconcile(); } }), 0);
+        return summary;
+      };
       if (mode === 'write' || mode === 'replay') {
-        if (mode === 'write') assert.throws(() => consumeDraftReceipt(db, task.id, { queueDb: queuePath }), /Verified prospect binding/);
+        if (mode === 'write') {
+          assert.throws(() => consumeDraftReceipt(db, task.id, { queueDb: queuePath }), /Verified prospect binding/);
+          assert.deepEqual(await tick(), { attempted: 1, drafted: 0, replayed: 0, failed: 1 });
+        }
         const created = ledger.createProspect(db, input);
         assert.equal(created.prospect.id, task.id);
         assert.equal(created.created, mode === 'write');
@@ -208,6 +219,13 @@ test('signed private queue round-trips a bounded model proposal without external
         assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
         assert.throws(() => consumeDraftReceipt(db, { taskId:task.id, capability:'revenue.draft' }, { queueDb: queuePath }), /Explicit server draft grant/);
         assert.throws(() => consumeDraftReceipt(db, task.id + '-missing', { queueDb: queuePath }), /Explicit server draft grant/);
+        // Default idle worker does not consume a grant; explicit reconciliation
+        // retries a completed receipt without another inference or external send.
+        assert.equal(await runOnce(idleQueue), 0);
+        assert.equal(ledger.getProspect(db, task.id).state, mode === 'write' ? 'verified' : 'drafted');
+        assert.deepEqual(await tick(), { attempted: 1, drafted: mode === 'write' ? 1 : 0,
+          replayed: mode === 'replay' ? 1 : 0, failed: 0 });
+        assert.deepEqual(await tick(), { attempted: 1, drafted: 0, replayed: 1, failed: 0 });
         // A competing revocation must not commit during the ledger handoff.
         const { DatabaseSync } = require('node:sqlite');
         const revoker = new DatabaseSync(queuePath);
@@ -230,7 +248,7 @@ test('signed private queue round-trips a bounded model proposal without external
           // The reservation must be released after a completed handoff.
           revoker.exec('BEGIN IMMEDIATE; ROLLBACK');
         } finally { revoker.close(); }
-        assert.equal(drafted.replayed, mode === 'replay');
+        assert.equal(drafted.replayed, true);
         const second = await projection.projectPendingCrm(db, {
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
         });
@@ -272,6 +290,7 @@ test('signed private queue round-trips a bounded model proposal without external
       req.resolve('../apps/agent/thomas-agent/node/revenue-ledger'),
       req.resolve('../apps/agent/thomas-agent/node/revenue-crm-projection'),
       req.resolve('../apps/agent/thomas-agent/node/operator-revenue-draft'),
+      req.resolve('../scripts/ops/operator-private-worker.cjs'),
       ledgerDb, gunStore, queueDb, JSON.stringify(persisted),
       req('../apps/agent/thomas-agent/node/operator-revenue-draft').taskDigest(original.task)], {
       cwd: dir, encoding: 'utf8', timeout: 15000, env: { PATH: process.env.PATH || '' },
@@ -363,6 +382,9 @@ test('signed private queue round-trips a bounded model proposal without external
   const db = ledger.openLedger({filePath:ledgerDb});
   try {
     assert.throws(() => draft.consumeDraftReceipt(db, taskId, {queueDb}), /Explicit server draft grant/);
+    const reconcile = privateWorker.createDraftReconciler({queueDb, ledgerDb, consumeDraftReceipt:draft.consumeDraftReceipt});
+    assert.deepEqual(reconcile(), {attempted:0, drafted:0, replayed:0, failed:0});
+    assert.throws(() => privateWorker.createDraftReconciler({queueDb, ledgerDb:queueDb, consumeDraftReceipt:draft.consumeDraftReceipt}), /distinct existing/);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
   } finally { db.close(); }
 });
