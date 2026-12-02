@@ -97,6 +97,13 @@ wait_for_release() {
   return 1
 }
 
+validate_candidate_free_site_storage() {
+  local log="$1"
+  [ -f "$log" ] || return 1
+  if grep -Fxq '{"event":"free-site-storage","ready":false}' "$log"; then return 1; fi
+  grep -Fxq '{"event":"free-site-storage","ready":true}' "$log"
+}
+
 validate_workboard() {
   local base_url="$1"
   local html feed
@@ -189,6 +196,12 @@ candidate_url="http://127.0.0.1:$candidate_port"
 if ! wait_for_release "$candidate_url" "$sha"; then
   echo 'Candidate 3DVR portal release did not become healthy.' >&2
   tail -n 100 "$candidate_log" >&2 2>/dev/null || true
+  exit 4
+fi
+# Generic portal health deliberately remains available when intake storage fails.
+# Require the fresh candidate startup receipt before changing the live release.
+if ! validate_candidate_free_site_storage "$candidate_log"; then
+  echo 'Candidate free-site storage readiness not established; production is untouched.' >&2
   exit 4
 fi
 if ! validate_workboard "$candidate_url"; then
