@@ -133,7 +133,7 @@ validate_critical_routes() {
 }
 
 atomic_current() {
-  ln -s "$1" "$base/.current-$$"
+  ln -s "$1" "$base/.current-$$" || return 1
   mv -Tf "$base/.current-$$" "$current"
 }
 
@@ -349,25 +349,23 @@ rollback_live() {
   [ "$promoted" = true ] || return 0
   promoted=false
   echo 'Rolling back the failed 3DVR portal release.' >&2
-  set +e
   if [ -n "$previous_release" ] && [ -d "$previous_release" ]; then
-    atomic_current "$previous_release"
+    atomic_current "$previous_release" || return 1
     if [ "$had_previous_env" = true ]; then
-      cp "$previous_env" "$portal_env"
-      chmod 600 "$portal_env"
+      cp "$previous_env" "$portal_env" || return 1
+      chmod 600 "$portal_env" || return 1
     else
-      rm -f "$portal_env"
+      rm -f "$portal_env" || return 1
     fi
-    restart_live_service
+    restart_live_service || return 1
   else
     if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
-      systemctl stop 3dvr-portal.service
+      systemctl stop 3dvr-portal.service || return 1
     fi
     if command -v tmux >/dev/null 2>&1; then
-      tmux kill-session -t 3dvr-portal-production 2>/dev/null
+      tmux kill-session -t 3dvr-portal-production 2>/dev/null || true
     fi
   fi
-  set -e
 }
 
 promoted=false
@@ -377,7 +375,10 @@ finish_deploy() {
   trap - EXIT INT TERM
   cleanup_candidate
   if [ "$promoted" = true ] && [ "$validated" != true ]; then
-    rollback_live
+    if ! rollback_live; then
+      echo 'Rollback failed; retaining recovery environment for manual recovery.' >&2
+      exit 7
+    fi
     [ "$status" != 0 ] || status=4
   fi
   rm -f "$previous_env" "$base/.current-$$"
@@ -466,13 +467,11 @@ if ! wait_for_release "$live_url" "$sha"; then
   echo '3DVR portal service did not become healthy.' >&2
   systemctl status 3dvr-portal.service --no-pager 2>/dev/null || true
   [ -f "$state/server.log" ] && tail -n 100 "$state/server.log" >&2 || true
-  rollback_live
   exit 4
 fi
 
 if ! validate_workboard "$live_url"; then
   echo 'Live 3DVR portal release failed Workboard validation.' >&2
-  rollback_live
   exit 4
 fi
 if ! validate_critical_routes "$live_url"; then
