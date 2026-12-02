@@ -104,3 +104,12 @@ test('payment-looking payloads are not positive payment evidence without a succe
     assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: amount, plan: 'fixture' } }) }), null);
   }
 });
+
+
+test('malformed successful-payment payloads do not poison later CRM projections', () => {
+  const { paymentReceiptFor } = require('../thomas-agent/node/revenue-crm-projection');
+  for (const payload_json of ['null', '[]', '{}', 'bad', 'true', '42', '"string"', '{"payment":[]}']) {
+    assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json }), null);
+  }
+  assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: '{"payment":{"amount_cents":30000}}' }).amountCents, 30000);
+});
