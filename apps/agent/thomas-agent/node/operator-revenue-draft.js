@@ -54,14 +54,8 @@ function consumeDraftReceipt(db, grant, { queueDb } = {}) {
   const payload = { operatorTaskId: task.id, workerDeviceId: task.workerDeviceId,
     proposalOnly: true, humanReviewRequired: true, proposal: result.proposals[0],
     proposals: result.proposals, taskDigest: grant.taskDigest };
-  const prior = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(key);
-  if (prior && (prior.prospect_id !== prospect.id || prior.to_state !== 'drafted'
-      || prior.type !== 'state_transition' || prior.payload_json !== JSON.stringify(payload))) {
-    throw new Error('Draft receipt binding conflict');
-  }
-  if (prospect.state !== 'verified' && !prior) throw new Error('Prospect already drafted by another receipt');
   return transitionProspect(db, { prospectId: prospect.id, toState: 'drafted',
-    idempotencyKey: key, payload });
+    idempotencyKey: key, payload, expectedFromState: 'verified', expectedSourceUrl: grant.sourceUrl });
 }
 
 module.exports = { consumeDraftReceipt, taskDigest };
