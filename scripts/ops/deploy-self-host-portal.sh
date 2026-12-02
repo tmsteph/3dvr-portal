@@ -324,17 +324,9 @@ live_backend=''
 restart_live_service() {
   case "$live_backend" in
     systemd)
-      if systemctl restart 3dvr-portal.service; then
-        return 0
-      fi
-      if command -v tmux >/dev/null 2>&1; then
-        # Rollback calls this with errexit disabled; never report a failed
-        # fallback as a successful backend switch.
-        start_with_tmux || return 1
-        live_backend=tmux
-        return 0
-      fi
-      return 1
+      # A failed restart does not prove systemd has stopped the service.
+      # Keep rollback on the selected backend to avoid two active writers.
+      systemctl restart 3dvr-portal.service
       ;;
     tmux)
       start_with_tmux
