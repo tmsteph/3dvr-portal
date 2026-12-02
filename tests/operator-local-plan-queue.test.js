@@ -194,7 +194,10 @@ test('signed private queue round-trips a bounded model proposal without external
     const read = node => new Promise(resolve => node.once(resolve));
     (async () => {
       let result;
-      const reconcile = createDraftReconciler({ queueDb: queuePath, ledgerDb: ledgerPath, consumeDraftReceipt });
+      let receiptCalls = 0;
+      const reconcile = createDraftReconciler({ queueDb: queuePath, ledgerDb: ledgerPath,
+        consumeDraftReceipt(...args) { receiptCalls++; return consumeDraftReceipt(...args); },
+      });
       const idleQueue = { listTasks: () => [], runQueuedTask: () => { throw new Error('Unexpected inference replay'); } };
       let summary;
       const tick = async () => {
@@ -226,6 +229,11 @@ test('signed private queue round-trips a bounded model proposal without external
         assert.deepEqual(await tick(), { attempted: 1, drafted: mode === 'write' ? 1 : 0,
           replayed: mode === 'replay' ? 1 : 0, failed: 0 });
         assert.deepEqual(await tick(), { attempted: 1, drafted: 0, replayed: 1, failed: 0 });
+        assert.equal(receiptCalls, mode === 'write' ? 2 : 1);
+        // The failed first attempt is retried, but a validated durable event
+        // no longer takes a queue writer reservation on each idle tick.
+        assert.deepEqual(await tick(), { attempted: 1, drafted: 0, replayed: 1, failed: 0 });
+        assert.equal(receiptCalls, mode === 'write' ? 2 : 1);
         // A competing revocation must not commit during the ledger handoff.
         const { DatabaseSync } = require('node:sqlite');
         const revoker = new DatabaseSync(queuePath);
