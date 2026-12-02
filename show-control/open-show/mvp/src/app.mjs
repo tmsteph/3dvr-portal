@@ -274,7 +274,7 @@ function pushStatus(message, level = "info") {
 
 function syncPills() {
   showfilePill.textContent = `Showfile: ${currentShowTitle}`;
-  outputsPill.textContent = `Outputs: ${currentOutputCount} online`;
+  outputsPill.textContent = `Outputs: ${currentOutputCount} configured`;
 }
 
 function getApiBase() {
