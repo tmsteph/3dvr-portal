@@ -19,6 +19,7 @@ function remoteProjectionRoots() {
 }
 
 function paymentReceiptFor(event = {}) {
+  if (event.type !== 'payment_succeeded') return null;
   let payload = {};
   try { payload = JSON.parse(event.payload_json || '{}'); } catch {}
   const payment = payload.payment && typeof payload.payment === 'object' ? payload.payment : payload;
@@ -26,9 +27,9 @@ function paymentReceiptFor(event = {}) {
   const currency = String(payment.currency || 'usd').trim().toUpperCase();
   const paidAt = String(payment.paid_at || payment.paidAt || payment.created_at || event.created_at || '').trim();
   const recurringCents = Number(payment.recurring_cents ?? payment.recurringCents ?? payment.plan_amount_cents);
-  const hasAmount = Number.isFinite(amountCents) && amountCents >= 0;
+  const hasAmount = Number.isSafeInteger(amountCents) && amountCents > 0;
   const hasRecurring = Number.isFinite(recurringCents) && recurringCents >= 0;
-  if (!hasAmount && !payment.payment_intent_id && !payment.subscription_id && !payment.plan) return null;
+  if (!hasAmount) return null;
   return {
     amountCents: hasAmount ? amountCents : null,
     amount: hasAmount ? `${currency} ${(amountCents / 100).toFixed(2)}` : '',
@@ -42,14 +43,25 @@ function paymentReceiptFor(event = {}) {
   };
 }
 
-function recordFor(prospect, event, now) {
-  const paymentReceipt = paymentReceiptFor(event);
-  const crmStatus = paymentReceipt ? 'Paid Customer' : ({
+// Projection retries must derive paid history from the canonical ledger, not
+// the particular outbox event being acknowledged. Rowid breaks same-ms ties.
+function latestPaymentReceipt(db, prospectId) {
+  const events = db.prepare("SELECT * FROM revenue_events WHERE prospect_id = ? AND type = 'payment_succeeded' ORDER BY created_at DESC, rowid DESC").all(prospectId);
+  for (const event of events) {
+    const receipt = paymentReceiptFor(event);
+    if (receipt) return receipt;
+  }
+  return null;
+}
+
+function recordFor(prospect, event, now, paymentReceipt = paymentReceiptFor(event)) {
+  const doNotContact = ['suppressed', 'bounced'].includes(prospect.state);
+  const crmStatus = doNotContact ? (prospect.state === 'suppressed' ? 'Closed' : 'Lost') : paymentReceipt ? 'Paid Customer' : ({
     prospect: 'Lead', verified: 'Lead', drafted: 'Lead', eligible: 'Lead',
     sent: 'Warm - Waiting', replied: 'Warm - Discovery', bounced: 'Lost',
     failed: 'Lost', suppressed: 'Closed',
   }[prospect.state] || 'Lead');
-  const nextBestAction = paymentReceipt
+  const nextBestAction = doNotContact ? 'Do not contact.' : paymentReceipt
     ? 'Activate the customer, deliver value, and capture proof/outcome. Do not schedule a sales follow-up because payment occurred.'
     : ({
       sent: 'Wait for reply or a genuinely new material reason to contact. Do not schedule an automatic sales follow-up.',
@@ -75,6 +87,7 @@ function recordFor(prospect, event, now) {
     created: prospect.created_at,
     updated: now,
     canonicalEventId: event.id,
+    ...((paymentReceipt || doNotContact) ? { nextFollowUp: '' } : {}),
     ...(paymentReceipt ? {
       lastPaymentAmountCents: paymentReceipt.amountCents,
       lastPaymentAmount: paymentReceipt.amount,
@@ -116,7 +129,7 @@ async function projectPendingCrm(db, options = {}) {
     try {
       if (!(prospect && event)) throw new Error('Projection references missing canonical data');
       const now = new Date().toISOString();
-      const response = await write({ records: [recordFor(prospect, event, now)], touches: [touchFor(prospect, event, now)] }, writeOptions);
+      const response = await write({ records: [recordFor(prospect, event, now, latestPaymentReceipt(db, prospect.id))], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
       finishProjection(db, { id: row.id, status: 'succeeded' });
       result.succeeded += 1;
