@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenShow bench log: one laptop, two consoles and a show PC | 3DVR</title>
+<meta name="description" content="December 2 OpenShow engineering field report: verified Qu-16 and V-160HD rehearsal controls, Windows graphics and the remaining lighting and audio-feedback work.">
+<link rel="stylesheet" href="./styles.css">
+<style>.scroll,pre{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.55rem;border-bottom:1px solid currentColor}pre{padding:.7rem}</style>
+</head><body><div class="wrap"><header class="top"><a class="brand" href="../">3DVR</a><nav><a href="./">Field guide</a></nav></header>
+<main><article class="article">
+<h1>OpenShow bench log: one laptop, two consoles and a show PC</h1>
+<p><strong>Engineering field note · December 2, 2026</strong></p>
+<p>What if a show operator could rehearse a cue across audio, video and graphics without walking between three stations? Today we took another step toward that idea: a laptop drove two physical AV consoles, while a separate Windows computer supplied original test graphics. We measured the control loop through device replies and kept lighting and audio feedback explicitly separate from what we had actually verified.</p>
+<p><strong>Bench only.</strong> These were isolated rehearsal tests, not a live event. The results below report control messages and console state, not independent measurements of motor motion, switched video frame timing or sound at the PA. We have not captured a real demonstration video yet.</p>
+<section aria-labelledby="bench">
+<h2 id="bench">The equipment</h2>
+<div class="scroll"><table><caption>Verified and outstanding capabilities</caption><thead><tr><th scope="col">Surface</th><th scope="col">What we confirmed</th><th scope="col">What remains</th></tr></thead><tbody>
+<tr><td>Allen &amp; Heath Qu-16</td><td>Read all 16 input LR fader positions and mute states over the documented Ethernet MIDI interface; execute bounded rehearsal chases and read back restored values.</td><td>Map actual channels, verify audio routing and meter feedback, and validate an operator-approved mixing workflow.</td></tr>
+<tr><td>Roland V-160HD</td><td>Firmware 3.02, LAN control, program (PGM) and preset (PST) selection readback. Repeated isolated cue tests restored starting settings.</td><td>Measure output video transition timing and validate every production cue at rehearsal.</td></tr>
+<tr><td>Windows graphics computer</td><td>Original animated holding graphics and a 30-second original melody; playback was on the Realtek endpoint. The operator identified the computer as HDMI input 1 and the Windows display identified <code>ROLAND VIDEO</code> in its EDID.</td><td>Confirm audio reaches the intended board and verify automatic slide advance. A device identity and an input assignment do not certify the complete signal path.</td></tr>
+<tr><td>Jands Stage CL</td><td>Network reachability.</td><td>Operator-operated local Autopilot remains the lighting rehearsal option. No remote panel control or beat feedback verified.</td></tr>
+</tbody></table></div>
+<p>The <a href="./qu-16-midi-over-ethernet.html">earlier field guide</a> describes the Qu MIDI addressing and the first fader test. The Qu uses its published MIDI parameter protocol over TCP; the Roland accepts its documented legacy LAN command syntax on the tested firmware. We requested fresh state before changing parameters and again after restoring them.</p>
+</section>
+<section aria-labelledby="timing">
+<h2 id="timing">Three repeatability trials</h2>
+<p>Rather than treating a single successful response as proof of reliability, we ran repeated bench sequences. These elapsed times include control, readback and recovery overhead, not just the nominal cue duration.</p>
+<div class="scroll"><table><caption>Observed test results from the December 2 bench session</caption><thead><tr><th scope="col">Trial</th><th scope="col">Elapsed</th><th scope="col">Verified result</th></tr></thead><tbody>
+<tr><td>18 coordinated Qu/Roland bursts</td><td>587.21 s (9 min 47.21 s)</td><td>Qu fader and mute state and Roland starting state restored and verified.</td></tr>
+<tr><td>Six 20-second Roland PGM/PST chases</td><td>132.04 s</td><td>Six passes completed with selection readback and restoration verified.</td></tr>
+<tr><td>Faster Roland-only trial</td><td>21.33 s</td><td>22 program/preset readback pairs; starting state restored.</td></tr>
+</tbody></table></div>
+<p>For a coordinated test, the controller snapshots known parameters, runs a bounded interval of console moves and video selection changes, and stops on a failure. The end-of-run check compares returned values with the initial state. Restoration readback is a useful safety measure, but it cannot guarantee recovery if a connection is lost or the hardware itself fails. Manual control and a rehearsal-only setup remain essential.</p>
+<p>A separate original Windows graphic displayed an animated meter-style visual. Those bars represent artwork, <em>not</em> measured microphone or desk levels. The Windows machine detected a microphone, but a usable meter reading was not established. The 30-second melody was a generated test asset played through the PC's Realtek endpoint; we have not verified that the Qu received it. There is no closed-loop audio mixing claim here.</p>
+</section>
+<section aria-labelledby="software">
+<h2 id="software">Try the offline cues</h2>
+<p>Two small software updates now live in the OpenShow source tree: a local Qu browser-control improvement (<a href="https://github.com/tmsteph/3dvr-portal/pull/4054">PR #4054</a>) and three offline rehearsal recipes (<a href="https://github.com/tmsteph/3dvr-portal/pull/4055">PR #4055</a>). The browser control remains a local laptop service, not a public board-control page.</p>
+<p>Anyone can try the three recipes on Windows, macOS or Linux with Python 3.10 or newer and no AV equipment. Get <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/bench">the bench source</a>, change into its directory and run:</p>
+<pre><code>python3 -m unittest test_rehearsal_cues
+python3 rehearsal_cues.py show-open --instant
+python3 rehearsal_cues.py beat-sync --instant
+python3 rehearsal_cues.py breakout --instant</code></pre>
+<p>On Windows, use <code>py -3</code> where appropriate. The seven offline tests passed in a Python environment, including all three CLI paths, monotonic timing and model restoration. The <code>--instant</code> option uses a virtual clock. Without it, the same recipes run on a real monotonic clock. Every event is labeled as simulation, and an event requiring a local operator action is identified separately. No physical device writes are made.</p>
+<ol>
+<li><strong>Show open:</strong> original walk-in graphic, a local lighting-operator cue, simulated house fade and mic opening.</li>
+<li><strong>Beat sync:</strong> alternating original graphic labels on a virtual 120 BPM timeline. This is a timing rehearsal, not microphone beat detection or verified lighting synchronization.</li>
+<li><strong>Breakout in a box:</strong> original title, agenda, demo, questions and closing graphic cues with simulated audio and video state changes.</li>
+</ol>
+<p>These are concrete scripts to rehearse and improve before filming. The audio channel assignments and levels still need an engineer-approved physical map; the slideshow, stage lighting and audio feedback paths need separate acceptance tests. The local Stage CL Autopilot action is not executed by the software.</p>
+</section>
+<section aria-labelledby="next">
+<h2 id="next">The next prototype</h2>
+<p>OpenShow is designed to start with the computer an engineer already owns. A portable, private show network with a stable local control path, a separately managed internet uplink, and authenticated local phone controls would make setup easier. We want the controls to continue operating locally when internet access goes away. A purpose-built or partner-built show hub could make that deployment simpler without changing the open software model.</p>
+<p>Next we will validate a complete cue on an isolated bench with explicit device and input mapping, check audio feedback with a known test signal, and capture short clips of the actual equipment. The intended workflow is an operator-controlled rehearsal with clear device readback and a stop action, not unchecked automation of a production show.</p>
+<p><a href="https://github.com/tmsteph/3dvr-portal/issues/3977">Follow the OpenShow roadmap</a> and <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show">explore the source</a>. Protocol references: <a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath Qu MIDI</a> and <a href="https://static.roland.com/assets/media/pdf/V-160HD_Control_jpn04_W.pdf">Roland V-160HD legacy control</a>.</p>
+</section>
+</article></main></div></body></html>
