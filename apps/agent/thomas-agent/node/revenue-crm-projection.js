@@ -22,7 +22,9 @@ function paymentReceiptFor(event = {}) {
   if (event.type !== 'payment_succeeded') return null;
   let payload = {};
   try { payload = JSON.parse(event.payload_json || '{}'); } catch {}
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const payment = payload.payment && typeof payload.payment === 'object' ? payload.payment : payload;
+  if (Array.isArray(payment)) return null;
   const rawAmount = payment.amount_cents ?? payment.amountCents ?? payment.amount_paid ?? payment.amount_total;
   const amountCents = typeof rawAmount === 'number' || (typeof rawAmount === 'string' && /^\d+$/.test(rawAmount.trim())) ? Number(rawAmount) : NaN;
   const currency = String(payment.currency || 'usd').trim().toUpperCase();
