@@ -306,17 +306,19 @@ EOF
 start_with_tmux() {
   local session=3dvr-portal-production
   local log="$state/server.log"
+  local current_q common_env_q portal_env_q portal_secrets_env_q log_q command
   command -v tmux >/dev/null 2>&1 || {
     echo 'Neither systemd nor tmux is available for the portal service.' >&2
-    exit 3
+    return 3
   }
   tmux kill-session -t "$session" 2>/dev/null || true
   printf -v current_q '%q' "$current"
   printf -v common_env_q '%q' "$common_env"
   printf -v portal_env_q '%q' "$portal_env"
+  printf -v portal_secrets_env_q '%q' "$portal_secrets_env"
   printf -v log_q '%q' "$log"
-  command="set -a; [ -f $common_env_q ] && . $common_env_q; . $portal_env_q; set +a; cd $current_q; exec node scripts/self-host-server.mjs >>$log_q 2>&1"
-  tmux new-session -d -s "$session" "$command"
+  command="set -e; set -a; if [ -f $common_env_q ]; then . $common_env_q; fi; . $portal_env_q; if [ -f $portal_secrets_env_q ]; then . $portal_secrets_env_q; fi; set +a; cd $current_q; exec node scripts/self-host-server.mjs >>$log_q 2>&1"
+  tmux new-session -d -s "$session" /bin/bash -c "$command"
 }
 
 live_backend=''
