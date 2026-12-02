@@ -28,6 +28,9 @@
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
+      display: block;
+      height: auto;
+      min-height: 100vh;
       background:
         radial-gradient(circle at 50% -8rem, rgba(88, 166, 255, .16), transparent 34rem),
         var(--bg);
@@ -44,7 +47,7 @@
       display: flex;
       gap: .5rem;
       align-items: center;
-      overflow-x: auto;
+      flex-wrap: wrap;
       padding: .75rem max(1rem, calc((100vw - 1080px) / 2));
       border-bottom: 1px solid rgba(48,54,61,.8);
       background: rgba(13,17,23,.9);
@@ -211,7 +214,9 @@
       .hero { min-height: auto; grid-template-columns: 1fr; padding-top: 4rem; }
       .grid, .grid.two, .compare { grid-template-columns: 1fr; }
       h1 { max-width: none; }
-      .nav { padding-left: 1rem; padding-right: 1rem; }
+      .nav { position: static; gap: .25rem; padding: .5rem 1rem; }
+      .nav a { padding: .35rem .5rem; font-size: .8rem; }
+      .nav a:first-child { flex-basis: 100%; margin-right: 0; }
     }
   </style>
 </head>
