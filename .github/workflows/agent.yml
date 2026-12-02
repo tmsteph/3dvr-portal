@@ -36,13 +36,6 @@ jobs:
           cache-dependency-path: apps/agent/package-lock.json
       - run: npm ci
       - run: npm audit --omit=dev
-      # Temporary draft-only diagnostic; remove before review/merge.
-      - name: Resolve audit remediation candidate (draft only)
-        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.number == 4033 && github.event.pull_request.draft
-        run: |
-          npm audit fix --package-lock-only --ignore-scripts --omit=dev || true
-          git diff -- package.json package-lock.json
-          npm audit --omit=dev
       - name: Prepare Operator planner dependency
         run: |
           npm --prefix ../../operator-core/operator-core ci --ignore-scripts
