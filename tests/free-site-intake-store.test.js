@@ -278,3 +278,75 @@ test('owned service process opens private store, replays accepted intake without
   try { assert.equal(check.store.replayStatus(input), 'accepted'); }
   finally { check.close(); }
 });
+
+test('private startup refuses unsafe SQLite recovery sidecars before SQLite touches them', async t => {
+  const { mkdirSync, writeFileSync, chmodSync, symlinkSync, linkSync, unlinkSync, rmdirSync, lstatSync, readFileSync, realpathSync } = await import('node:fs');
+  const { openPrivateFreeSiteStore } = await import('../src/outreach/free-site-private-store.js');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'free-site-sidecar-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const releaseRoot = join(root, 'release');
+  const privateDir = join(root, 'private');
+  mkdirSync(releaseRoot, { mode: 0o700 });
+  mkdirSync(privateDir, { mode: 0o700 });
+  const databasePath = join(privateDir, 'intake.sqlite');
+  writeFileSync(databasePath, '', { mode: 0o600 });
+  const open = () => openPrivateFreeSiteStore({ databasePath, releaseRoot });
+  const message = /SQLite recovery files must be private and service-owned/;
+  const target = join(privateDir, 'synthetic-target');
+  writeFileSync(target, 'synthetic', { mode: 0o600 });
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    const path = databasePath + suffix;
+    writeFileSync(path, 'synthetic', { mode: 0o600 });
+    chmodSync(path, 0o644);
+    assert.throws(open, message, suffix + ' permissions');
+    assert.equal(lstatSync(path).mode & 0o777, 0o644);
+    assert.equal(readFileSync(path, 'utf8'), 'synthetic');
+    unlinkSync(path);
+    symlinkSync(target, path);
+    assert.throws(open, message, suffix + ' symlink');
+    assert.ok(lstatSync(path).isSymbolicLink());
+    unlinkSync(path);
+    symlinkSync(join(privateDir, 'missing'), path);
+    assert.throws(open, message, suffix + ' dangling symlink');
+    unlinkSync(path);
+    linkSync(target, path);
+    assert.throws(open, message, suffix + ' hard link');
+    assert.equal(lstatSync(path).nlink, 2);
+    unlinkSync(path);
+    mkdirSync(path, { mode: 0o700 });
+    assert.throws(open, message, suffix + ' directory');
+    rmdirSync(path);
+  }
+  assert.equal(readFileSync(target, 'utf8'), 'synthetic');
+  const opened = open();
+  opened.close();
+});
+
+test('private startup accepts genuine private WAL and SHM files and reads existing reservations', async t => {
+  const { mkdirSync, writeFileSync, lstatSync, realpathSync } = await import('node:fs');
+  const { openPrivateFreeSiteStore } = await import('../src/outreach/free-site-private-store.js');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'free-site-wal-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const releaseRoot = join(root, 'release');
+  const privateDir = join(root, 'private');
+  mkdirSync(releaseRoot, { mode: 0o700 });
+  mkdirSync(privateDir, { mode: 0o700 });
+  const databasePath = join(privateDir, 'intake.sqlite');
+  writeFileSync(databasePath, '', { mode: 0o600 });
+  const db = new DatabaseSync(databasePath);
+  try {
+    db.exec('PRAGMA journal_mode=WAL');
+    const store = createFreeSiteIntakeStore(db);
+    const input = { clientKey: randomUUID(), name: 'Synthetic', email: 'synthetic@example.invalid', offer: 'Synthetic', owner: 'owner@example.invalid' };
+    const { requestId } = store.reserve(input);
+    for (const suffix of ['-wal', '-shm']) {
+      const stat = lstatSync(databasePath + suffix);
+      assert.ok(stat.isFile());
+      assert.equal(stat.mode & 0o777, 0o600);
+    }
+    const reopened = openPrivateFreeSiteStore({ databasePath, releaseRoot });
+    try {
+      assert.deepEqual(reopened.store.reserve(input), { outcome: 'existing', requestId });
+    } finally { reopened.close(); }
+  } finally { db.close(); }
+});
