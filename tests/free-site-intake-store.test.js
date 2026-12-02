@@ -173,3 +173,108 @@ test('private startup refuses missing, relative, release-local and non-private p
     second.close();
   }
 });
+
+test('owned service process opens private store, replays accepted intake without SMTP, and fails closed on rejected storage', { timeout: 30000 }, async t => {
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const { createServer } = await import('node:net');
+  const { mkdirSync, writeFileSync, realpathSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { openPrivateFreeSiteStore } = await import('../src/outreach/free-site-private-store.js');
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'free-site-owned-service-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const releaseRoot = join(root, 'releases');
+  const activeRoot = join(releaseRoot, 'active');
+  const privateDir = join(root, 'private');
+  mkdirSync(activeRoot, { recursive: true, mode: 0o700 });
+  mkdirSync(privateDir, { mode: 0o700 });
+  const databasePath = join(privateDir, 'intake.sqlite');
+  writeFileSync(databasePath, '', { mode: 0o600 });
+  const input = { clientKey: randomUUID(), name: 'Synthetic', email: 'synthetic@example.invalid', offer: 'Synthetic site', owner: 'owner@example.invalid' };
+  const initial = openPrivateFreeSiteStore({ databasePath, releaseRoot });
+  let fakeSends = 0;
+  try {
+    const { requestId } = initial.store.reserve(input);
+    const accepted = await sendFreeSiteIntake({
+      store: initial.store, requestId,
+      transport: { sendMail: async mail => {
+        fakeSends++;
+        return { messageId: mail.messageId, accepted: [mail.to], rejected: [] };
+      }},
+      ownerMail: { subject: 'Synthetic owner' },
+      confirmationMail: { subject: 'Synthetic confirmation' }
+    });
+    assert.equal(accepted.outcome, 'accepted');
+    assert.equal(fakeSends, 2);
+  } finally { initial.close(); }
+
+  async function exercise(path, expectedReady, runChecks) {
+    const reservation = createServer();
+    reservation.listen(0, '127.0.0.1');
+    await once(reservation, 'listening');
+    const port = reservation.address().port;
+    await new Promise((done, reject) => reservation.close(error => error ? reject(error) : done()));
+    const origin = 'http://127.0.0.1:' + port;
+    // Deliberately do not inherit SMTP passwords, tokens, or production state.
+    const child = spawn(process.execPath, ['scripts/self-host-server.mjs'], {
+      cwd: repoRoot,
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: root, TMPDIR: root,
+        HOST: '127.0.0.1', PORT: String(port),
+        PORTAL_ROOT: activeRoot,
+        PORTAL_RATE_LIMIT_DB: ':memory:',
+        AUTOMATION_FUNNEL_DB: join(root, 'funnel.sqlite'),
+        PORTAL_FREE_SITE_INTAKE_DB: path,
+        PORTAL_FREE_SITE_RELEASE_ROOT: releaseRoot,
+        GMAIL_USER: input.owner
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const exited = once(child, 'exit');
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    try {
+      for (let attempt = 0; attempt < 160 && !output.includes('listening on ' + origin); attempt++) {
+        assert.equal(child.exitCode, null, output);
+        await delay(50);
+      }
+      assert.ok(output.includes('listening on ' + origin), output);
+      assert.ok(output.includes(JSON.stringify({ event: 'free-site-storage', ready: expectedReady })), output);
+      assert.equal((await fetch(origin + '/__3dvr-health', { signal: AbortSignal.timeout(3000) })).status, 200);
+      async function submit(key, changes = {}) {
+        return fetch(origin + '/api/calendar/reminder-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+          body: JSON.stringify({ mode: 'free-site-request', name: input.name, email: input.email, offer: input.offer, ...changes }),
+          signal: AbortSignal.timeout(3000)
+        });
+      }
+      await runChecks(submit);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      const finished = await Promise.race([exited.then(() => true), delay(2000, false, { ref: false })]);
+      if (!finished) { child.kill('SIGKILL'); await exited; }
+    }
+  }
+
+  await exercise(databasePath, true, async submit => {
+    const replay = await submit(input.clientKey);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).confirmationSent, true);
+    assert.equal((await submit(input.clientKey, { offer: 'Changed synthetic description' })).status, 409);
+    // A new request cannot send: no SMTP credentials exist in the child.
+    assert.equal((await submit(randomUUID())).status, 503);
+  });
+  await exercise(join(privateDir, 'missing.sqlite'), false, async submit => {
+    const rejected = await submit(input.clientKey);
+    assert.equal(rejected.status, 503);
+    assert.equal((await rejected.json()).error, 'Free-site intake is temporarily unavailable.');
+  });
+  const check = openPrivateFreeSiteStore({ databasePath, releaseRoot });
+  try { assert.equal(check.store.replayStatus(input), 'accepted'); }
+  finally { check.close(); }
+});
