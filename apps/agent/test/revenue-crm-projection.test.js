@@ -113,3 +113,22 @@ test('malformed successful-payment payloads do not poison later CRM projections'
   }
   assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: '{"payment":{"amount_cents":30000}}' }).amountCents, 30000);
 });
+
+
+test('a corrupt historical payment row cannot block projection of an older valid payment', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-corrupt-payment-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic corrupt history', contact: 'corrupt@example.invalid' }).prospect;
+    const valid = transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'valid-payment', type: 'payment_succeeded', payload: { payment: { amount_cents: 30000 } } }).event;
+    const corrupt = transitionProspect(db, { prospectId: prospect.id, toState: 'drafted', idempotencyKey: 'corrupt-payment', type: 'payment_succeeded' }).event;
+    db.prepare('UPDATE revenue_events SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00Z', valid.id);
+    db.prepare('UPDATE revenue_events SET payload_json = ?, created_at = ? WHERE id = ?').run('null', '2026-01-02T00:00:00Z', corrupt.id);
+    const records = [];
+    const result = await projectPendingCrm(db, { write: async p => { records.push(...p.records); return { errors: [] }; } });
+    assert.equal(result.succeeded, 2);
+    assert.equal(result.failed, 0);
+    assert.equal(pendingProjections(db).length, 0);
+    assert.ok(records.every(record => record.status === 'Paid Customer' && record.lastPaymentAmountCents === 30000));
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
