@@ -350,3 +350,34 @@ test('private startup accepts genuine private WAL and SHM files and reads existi
     } finally { reopened.close(); }
   } finally { db.close(); }
 });
+
+test('deploy promotion preserves rendered storage assignments without inheriting unrelated config', async t => {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
+  const start = script.indexOf('# Candidate and live both load the rendered portal.env.');
+  const end = script.indexOf('\nmv "$portal_env.tmp" "$portal_env"', start);
+  assert.ok(start >= 0 && end > start, 'promotion fixture must track the actual storage preservation block');
+  const block = script.slice(start, end);
+  const dir = mkdtempSync(join(tmpdir(), 'free-site-deploy-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const previous = join(dir, 'previous env');
+  const rendered = join(dir, 'portal env');
+  const initial = 'PORT=4320\n';
+  const cases = [
+    { name: 'quoted paths', had: 'true', before: 'PORTAL_FREE_SITE_INTAKE_DB="/synthetic/a b.sqlite"\nOTHER=ignored\nPORTAL_FREE_SITE_RELEASE_ROOT=/synthetic/releases', expected: 'PORTAL_FREE_SITE_INTAKE_DB="/synthetic/a b.sqlite"\nPORTAL_FREE_SITE_RELEASE_ROOT=/synthetic/releases\n' },
+    { name: 'duplicate precedence and explicit empty', had: 'true', before: 'PORTAL_FREE_SITE_INTAKE_DB=/synthetic/old.sqlite\nPORTAL_FREE_SITE_INTAKE_DB=\nPORTAL_FREE_SITE_RELEASE_ROOT=/synthetic/releases\n', expected: 'PORTAL_FREE_SITE_INTAKE_DB=/synthetic/old.sqlite\nPORTAL_FREE_SITE_INTAKE_DB=\nPORTAL_FREE_SITE_RELEASE_ROOT=/synthetic/releases\n' },
+    { name: 'unrelated prefix excluded', had: 'true', before: 'PORTAL_FREE_SITE_INTAKE_DB_EXTRA=ignored\n', expected: '' },
+    { name: 'first install', had: 'false', before: '', expected: '' }
+  ];
+  for (const item of cases) {
+    rmSync(previous, { force: true });
+    if (item.had === 'true') writeFileSync(previous, item.before);
+    writeFileSync(rendered + '.tmp', initial);
+    execFileSync('/bin/bash', ['--noprofile', '--norc', '-euc', block], {
+      env: { PATH: '/usr/bin:/bin', HOME: dir, had_previous_env: item.had, previous_env: previous, portal_env: rendered },
+      timeout: 5000
+    });
+    assert.equal(readFileSync(rendered + '.tmp', 'utf8'), initial + item.expected, item.name);
+  }
+});
