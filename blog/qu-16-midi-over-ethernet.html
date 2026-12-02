@@ -65,6 +65,12 @@ Input 16 LR: 0 MIDI</code></pre>
 <p>The new offline fixture verifies that reading the input layer sends only one state request and handles missing inputs explicitly. We ran three unit tests successfully on the FOH laptop and then verified the same tool against the physical Qu-16. No live gain, mute, fader or routing setting was changed for this snapshot.</p>
 <p>Next, the goal is to integrate this actual readback into the OpenShow playback desk, beside video switcher and lighting adapters. We will verify each device separately before trying a coordinated cue.</p>
 </section>
+<section aria-labelledby="vegas-field-test">
+<h2 id="vegas-field-test">Vegas Mode: sixteen motorized faders dancing</h2>
+<p>Remember the console light shows from audio school? We tried a fader wave on a Qu-16 sitting on a workbench with no audio inputs or outputs connected. The script captured all sixteen starting LR positions, sent bounded, staggered MIDI moves, then restored and read back the starting values.</p>
+<p>The first three-second wave succeeded. A separate, slower two-minute bench demonstration also completed; every fader returned to raw MIDI 0. That was a lot of fun. It is not a live show test. A network failure may prevent restoration, so the operator must retain manual control.</p>
+<p>The <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">rehearsal utility</a> defaults to simulation unless explicitly armed. The distributed version limits each run to five seconds. Use this only on a disconnected bench desk or isolated unpatched inputs; never start a fader show on a running production mix.</p>
+</section>
 <h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
 <p>Imagine a moderator saying, “Sam, take this one.” The camera is still on the moderator when Sam starts answering. Could the system bring up Sam’s mic in time for the audience to hear the first word?</p>
 <p>We’d start with a recorded panel. Time-align the isolated mic tracks, stereo program return, stage-wide camera, and console state. Use the input list to map each speaker to a channel. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
