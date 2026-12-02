@@ -372,19 +372,47 @@ test('signed private queue round-trips a bounded model proposal without external
   const badId = badEnqueue.data.record.id;
   config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [badId]: grant });
   assert.equal((await request(bad)).statusCode, 503);
+  // A historic exact receipt is a replay, not an attempt to regress a
+  // prospect after human suppression. A first-time stale receipt must fail.
+  const ledger = req('../apps/agent/thomas-agent/node/revenue-ledger');
+  const draft = req('../apps/agent/thomas-agent/node/operator-revenue-draft');
+  const advanced = ledger.openLedger({filePath:ledgerDb});
+  try {
+    ledger.transitionProspect(advanced, {prospectId:taskId, toState:'suppressed',
+      idempotencyKey:taskId + ':suppressed'});
+    const historical = draft.consumeDraftReceipt(advanced, taskId, {queueDb});
+    assert.equal(historical.replayed, true);
+    assert.equal(historical.event.id, written.eventId);
+    assert.equal(historical.prospect.state, 'suppressed');
+    const reconcile = privateWorker.createDraftReconciler({queueDb, ledgerDb, consumeDraftReceipt:draft.consumeDraftReceipt});
+    assert.deepEqual(reconcile(), {attempted:1, drafted:0, replayed:1, failed:0});
+    assert.equal(ledger.getProspect(advanced, taskId).state, 'suppressed');
+    assert.equal(advanced.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 3);
+    assert.equal(advanced.prepare('SELECT COUNT(*) AS n FROM projection_outbox').get().n, 3);
+    assert.equal(advanced.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+  } finally { advanced.close(); }
+  const stale = ledger.openLedger({filePath:join(dir, 'stale-receipt.sqlite')});
+  try {
+    ledger.createProspect(stale, {id:taskId, name:'Synthetic stale prospect',
+      contact:'stale@example.invalid', sourceUrl:grant.sourceUrl});
+    ledger.transitionProspect(stale, {prospectId:taskId, toState:'verified', idempotencyKey:'stale:verified'});
+    ledger.transitionProspect(stale, {prospectId:taskId, toState:'suppressed', idempotencyKey:'stale:suppressed'});
+    assert.throws(() => draft.consumeDraftReceipt(stale, taskId, {queueDb}), /Prospect expected state changed/);
+    assert.equal(ledger.getProspect(stale, taskId).state, 'suppressed');
+    assert.equal(stale.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
+    assert.equal(stale.prepare('SELECT COUNT(*) AS n FROM projection_outbox').get().n, 2);
+  } finally { stale.close(); }
   // Fixture-only revocation: a revoked persisted row cannot be consumed.
   const revokeDb = new DatabaseSync(queueDb);
   try {
     revokeDb.prepare('UPDATE operator_draft_grants SET revoked_at=? WHERE task_id=?').run(new Date().toISOString(), taskId);
   } finally { revokeDb.close(); }
-  const ledger = req('../apps/agent/thomas-agent/node/revenue-ledger');
-  const draft = req('../apps/agent/thomas-agent/node/operator-revenue-draft');
   const db = ledger.openLedger({filePath:ledgerDb});
   try {
     assert.throws(() => draft.consumeDraftReceipt(db, taskId, {queueDb}), /Explicit server draft grant/);
     const reconcile = privateWorker.createDraftReconciler({queueDb, ledgerDb, consumeDraftReceipt:draft.consumeDraftReceipt});
     assert.deepEqual(reconcile(), {attempted:0, drafted:0, replayed:0, failed:0});
     assert.throws(() => privateWorker.createDraftReconciler({queueDb, ledgerDb:queueDb, consumeDraftReceipt:draft.consumeDraftReceipt}), /distinct existing/);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 3);
   } finally { db.close(); }
 });
