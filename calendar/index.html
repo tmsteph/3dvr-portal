@@ -20,7 +20,8 @@
 <body>
   <header class="calendar-header">
     <div class="calendar-header__top">
-      <a class="calendar-header__back" href="../index.html" data-portal-home-link>← Portal</a>
+      <a class="calendar-header__back" href="../life/">← Home</a>
+      <a class="calendar-header__back" href="../index.html" data-portal-home-link>Portal</a>
       <nav class="calendar-header__actions" aria-label="Calendar tools">
         <a class="calendar-header__action" href="#share-calendar-title" data-owner-only>Share</a>
         <a class="calendar-header__action" href="#connections-title" data-owner-only>Connections</a>
@@ -58,6 +59,11 @@
                   <button type="button" class="button-secondary calendar-nav" data-calendar-nav="next" aria-label="Next range">›</button>
                 </div>
               </div>
+            </div>
+
+            <div class="calendar-view__toolbar" data-owner-only>
+              <button type="button" class="button-secondary" data-action="refresh-connected-schedule">Refresh schedule</button>
+              <p data-schedule-refresh-status role="status" aria-live="polite">Showing calendar data saved on this browser. Provider refresh is not yet verified.</p>
             </div>
 
             <div class="calendar-view__grid" role="grid" aria-describedby="calendar-view-title">
@@ -247,7 +253,7 @@
       <section class="panel" aria-labelledby="connections-title" data-owner-only>
         <div class="panel__header">
           <h2 id="connections-title">Connections</h2>
-          <p class="panel__intro">Connect once. Your calendar stays in sync.</p>
+          <p class="panel__intro">Connections are stored on this browser. Refresh the schedule to check connected calendars for updates.</p>
         </div>
 
         <div class="connection-grid">
@@ -346,7 +352,7 @@
 
           <div class="sync-controls__actions">
             <button type="button" data-action="fetch-events">Import events</button>
-            <button type="button" class="button-secondary" data-action="refresh-status">Refresh</button>
+            <button type="button" class="button-secondary" data-action="refresh-status">Refresh connection status</button>
           </div>
         </form>
       </section>
@@ -387,7 +393,7 @@
   <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
   <script src="./gun-init.js"></script>
   <script src="./oauth.js"></script>
-  <script src="./calendar.js" type="module"></script>
+  <script src="./calendar.js?v=20261202-schedule-refresh" type="module"></script>
   <script defer src="/issue-launcher.js"></script>
 </body>
 </html>
