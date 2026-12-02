@@ -8,7 +8,7 @@ const taskDigest = text => createHash('sha256').update(text).digest('hex');
 // Internal server-only bridge. Load the immutable grant persisted by trusted
 // owner admission, never caller/model fields. No network, send or CRM
 // transport here: the existing ledger outbox owns projection.
-// No runtime caller is enabled by this module.
+// Called only by the explicitly enabled server-owned reconciler.
 function consumeDraftReceipt(db, taskId, { queueDb } = {}) {
   if (typeof taskId !== 'string' || !/^operator-http-[a-f0-9]{24}-[a-zA-Z0-9_-]{12,100}$/.test(taskId)
       || typeof queueDb !== 'string' || !queueDb) {
@@ -30,8 +30,10 @@ function consumeDraftReceipt(db, taskId, { queueDb } = {}) {
     row = queue.prepare('SELECT status, source, claim_token, record_json FROM tasks WHERE owner_alias = ? AND id = ?')
       .get('3dvr-managed', taskId);
     const prospect = getProspect(db, grant.prospectId);
-    if (!prospect || !['verified', 'drafted'].includes(prospect.state)
-        || !prospect.source_url || prospect.source_url !== grant.sourceUrl) {
+    // The ledger validates exact historical replays before checking the
+    // current state. Do not reject a valid replay merely because the prospect
+    // advanced; a new draft still requires the guarded verified transition.
+    if (!prospect || !prospect.source_url || prospect.source_url !== grant.sourceUrl) {
       throw new Error('Verified prospect binding required');
     }
     if (!row || row.status !== 'completed' || row.source !== 'operator-http' || row.claim_token !== null) {
