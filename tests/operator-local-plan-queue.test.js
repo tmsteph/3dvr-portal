@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { buildOperatorDelegatedTask } from '../operator/delegate-task.js';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -28,8 +31,9 @@ test('signed private queue round-trips a bounded model proposal without external
     .replace('cd "$HOME/.3dvr/portal/apps/agent"', 'cd "' + dir + '"')
     .replace('/opt/node-v22/bin/node', process.execPath);
   let queueCalls = 0;
+  const config = { THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', THREEDVR_OPERATOR_OWNER_BINDINGS: JSON.stringify({ 'tmsteph@3dvr': pair.pub }) };
   const handler = createOperatorDispatchHandler({
-    config: { THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED: '1', THREEDVR_OPERATOR_OWNER_BINDINGS: JSON.stringify({ 'tmsteph@3dvr': pair.pub }) },
+    config,
     run(input) {
       queueCalls++;
       const proc = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
@@ -86,7 +90,23 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal((await request(enqueue, outsider)).statusCode, 403);
   assert.equal(queueCalls, 0);
   assert.equal(sqlite.listTasks(opts).length, 0);
+  const taskId = 'operator-http-' + createHash('sha256').update(pair.pub).digest('hex').slice(0,24) + '-' + enqueue.requestId;
+  const digest = createHash('sha256').update(buildOperatorDelegatedTask(enqueue, {id:taskId,tenantAlias:'operator-owner'}).record.task).digest('hex');
+  const grant = { prospectId: taskId, sourceUrl: 'https://example.invalid/listing/fixture', taskDigest:digest };
+  config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [taskId]: {...grant,taskDigest:'0'.repeat(64)} });
+  assert.equal((await request(enqueue)).statusCode, 403);
+  assert.equal(queueCalls, 0);
+  config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [taskId]: grant });
   const first = await request(enqueue);
+  assert.equal(first.data.record.id, taskId);
+  const grantDb = new DatabaseSync(queueDb, {readOnly:true});
+  try {
+    const saved = grantDb.prepare('SELECT * FROM operator_draft_grants WHERE task_id=?').get(taskId);
+    assert.equal(saved.prospect_id, taskId);
+    assert.equal(saved.source_url, grant.sourceUrl);
+    assert.equal(saved.task_digest, digest);
+    assert.equal(saved.revoked_at, null);
+  } finally { grantDb.close(); }
   assert.equal(first.statusCode, 202);
   assert.equal((await request(enqueue)).data.record.id, first.data.record.id);
   // Generic queue upserts must not inherit trusted signed provenance or
@@ -97,6 +117,7 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.throws(() => sqlite.writeTask(replacement, opts), /native claim lifecycle/);
   assert.equal(sqlite.importTask(replacement, opts), false);
   assert.deepEqual(sqlite.readTask(first.data.record.id, opts), original);
+  assert.throws(() => sqlite.writeTask({...original,id:taskId+'-forged'}, {...opts,queueSource:'operator-http'}), /provenance is reserved/);
   // Same identity cannot silently change backends.
   assert.equal((await request({...enqueue,action:'enqueue'})).statusCode,503);
   process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED = '0';
@@ -143,8 +164,8 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
   assert.equal(modelCalls, 1);
 
-  // Exercise the internal server-only handoff with a fixture grant issued for
-  // the original signed task. No production caller or send path is enabled.
+  // Exercise the server-only handoff using the grant persisted at signed
+  // admission, not a grant supplied by the consumer. No production caller.
   const ledgerDb = join(dir, 'revenue.sqlite');
   const gunStore = join(dir, 'crm-store');
   const req = createRequire(import.meta.url);
@@ -168,11 +189,12 @@ test('signed private queue round-trips a bounded model proposal without external
     const touchRoot = gun.get('3dvr-portal').get('crm-touch-log');
     const db = ledger.openLedger({ filePath: ledgerPath });
     const input = { id: task.id, name: 'Synthetic signed prospect', contact: 'signed-prospect@example.invalid', sourceUrl: 'https://example.invalid/listing/fixture' };
-    const grant = { capability: 'revenue.draft', prospectId: task.id, taskId: task.id, taskDigest: expectedDigest, sourceUrl: input.sourceUrl };
+    assert.equal(expectedDigest.length, 64);
     const read = node => new Promise(resolve => node.once(resolve));
     (async () => {
       let result;
       if (mode === 'write' || mode === 'replay') {
+        if (mode === 'write') assert.throws(() => consumeDraftReceipt(db, task.id, { queueDb: queuePath }), /Verified prospect binding/);
         const created = ledger.createProspect(db, input);
         assert.equal(created.prospect.id, task.id);
         assert.equal(created.created, mode === 'write');
@@ -184,11 +206,9 @@ test('signed private queue round-trips a bounded model proposal without external
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
         });
         assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
-        assert.throws(() => consumeDraftReceipt(db, { ...grant, capability: 'message.send' }, { queueDb: queuePath }), /Explicit server draft grant/);
-        assert.throws(() => consumeDraftReceipt(db, { ...grant, sourceUrl: 'https://example.invalid/other' }, { queueDb: queuePath }), /Verified prospect binding/);
-        assert.throws(() => consumeDraftReceipt(db, { ...grant, taskDigest: '0'.repeat(64) }, { queueDb: queuePath }), /does not match server grant/);
-        assert.throws(() => consumeDraftReceipt(db, { ...grant, taskId: task.id + '-missing' }, { queueDb: queuePath }), /Completed signed queue receipt/);
-        const drafted = consumeDraftReceipt(db, grant, { queueDb: queuePath });
+        assert.throws(() => consumeDraftReceipt(db, { taskId:task.id, capability:'revenue.draft' }, { queueDb: queuePath }), /Explicit server draft grant/);
+        assert.throws(() => consumeDraftReceipt(db, task.id + '-missing', { queueDb: queuePath }), /Explicit server draft grant/);
+        const drafted = consumeDraftReceipt(db, task.id, { queueDb: queuePath });
         assert.equal(drafted.replayed, mode === 'replay');
         const second = await projection.projectPendingCrm(db, {
           writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
@@ -246,8 +266,14 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.deepEqual(runHandoff('read'), { eventId: written.eventId, state: 'drafted', externalSends: 0 });
 
   fixturePlan = [{ device_id: 'business-draft', capability: 'message.send', args: {} }];
-  const bad = { ...enqueue, requestId: 'fixture-plan-failure' };
-  assert.equal((await request(bad)).statusCode, 202);
+  const bad = { ...enqueue, requestId: 'fixture-plan-failure', draftGrant: grant };
+  const badEnqueue = await request(bad);
+  assert.equal(badEnqueue.statusCode, 202);
+  const verifyGrantDb = new DatabaseSync(queueDb, {readOnly:true});
+  try {
+    assert.equal(verifyGrantDb.prepare('SELECT COUNT(*) AS n FROM operator_draft_grants').get().n, 1);
+    assert.equal(verifyGrantDb.prepare('SELECT * FROM operator_draft_grants WHERE task_id=?').get(badEnqueue.data.record.id), undefined);
+  } finally { verifyGrantDb.close(); }
   assert.equal(await privateWorker.runOnce(workerQueue), 1);
   const failed = await request({ action: 'status', requestId: bad.requestId });
   assert.equal(failed.data.record.status, 'failed');
@@ -302,4 +328,20 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal((await request({ action: 'status', requestId: collisionRequest.requestId })).statusCode, 503);
   assert.equal(sqlite.readTask(collisionId, opts).queueSource, 'gun');
   assert.equal(modelCalls, 2);
+  // A grant cannot be retroactively attached to an existing ordinary task.
+  const badId = badEnqueue.data.record.id;
+  config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [badId]: grant });
+  assert.equal((await request(bad)).statusCode, 503);
+  // Fixture-only revocation: a revoked persisted row cannot be consumed.
+  const revokeDb = new DatabaseSync(queueDb);
+  try {
+    revokeDb.prepare('UPDATE operator_draft_grants SET revoked_at=? WHERE task_id=?').run(new Date().toISOString(), taskId);
+  } finally { revokeDb.close(); }
+  const ledger = req('../apps/agent/thomas-agent/node/revenue-ledger');
+  const draft = req('../apps/agent/thomas-agent/node/operator-revenue-draft');
+  const db = ledger.openLedger({filePath:ledgerDb});
+  try {
+    assert.throws(() => draft.consumeDraftReceipt(db, taskId, {queueDb}), /Explicit server draft grant/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
+  } finally { db.close(); }
 });
