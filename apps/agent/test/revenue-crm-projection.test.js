@@ -100,7 +100,7 @@ test('payment-looking payloads are not positive payment evidence without a succe
   for (const type of ['state_transition', 'payment_failed', 'legacy_import']) {
     assert.equal(paymentReceiptFor({ type, payload_json: JSON.stringify({ payment: { amount_cents: 30000, plan: 'fixture' } }) }), null);
   }
-  for (const amount of [0, -1, 0.5, null, 'invalid']) {
+  for (const amount of [0, -1, 0.5, null, true, [], 'invalid']) {
     assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: amount, plan: 'fixture' } }) }), null);
   }
 });
