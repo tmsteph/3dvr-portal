@@ -423,6 +423,19 @@ for key in OPENAI_API_KEY AI_GATEWAY_API_KEY THREEDVR_CLOUDFLARE_TUNNEL_TOKEN GO
     printf '%s=%s\n' "$key" "$value" >> "$portal_env.tmp"
   fi
 done
+
+# Candidate and live both load the rendered portal.env. Preserve the exact
+# existing storage assignments (including quotes, ordering and explicit empty
+# values) rather than deriving a new database or release root at promotion.
+# The common and private env layers are left untouched. Do not print paths.
+if [ "$had_previous_env" = true ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      PORTAL_FREE_SITE_INTAKE_DB=*|PORTAL_FREE_SITE_RELEASE_ROOT=*)
+        printf '%s\n' "$line" >> "$portal_env.tmp" ;;
+    esac
+  done < "$previous_env"
+fi
 mv "$portal_env.tmp" "$portal_env"
 chmod 600 "$portal_env"
 if [ "$(id -u)" = 0 ] && [ "$HOME" = /home/debian ] && id debian >/dev/null 2>&1; then
