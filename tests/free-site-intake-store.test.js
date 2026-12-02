@@ -410,3 +410,56 @@ test('deploy restart reports a failed fallback without switching backend', async
     assert.equal(actual, expected, outcome);
   }
 });
+
+test('failed rollback retains recovery environment and reports failure', async t => {
+  const { readFileSync, writeFileSync, existsSync, mkdirSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
+  const start = script.indexOf('rollback_live() {');
+  const end = script.indexOf('\ntrap finish_deploy EXIT', start);
+  assert.ok(start >= 0 && end > start, 'fixture must use the actual rollback and exit functions');
+  const block = script.slice(start, end);
+  const root = mkdtempSync(join(tmpdir(), 'free-site-deploy-rollback-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const setup = [
+    'previous_release="$ROOT/old-release"',
+    'previous_env="$ROOT/previous.env"',
+    'portal_env="$ROOT/live.env"',
+    'base="$ROOT"',
+    'had_previous_env=true',
+    'cleanup_candidate() { :; }',
+    'atomic_current() { [[ "$OUTCOME" != pointer-fail ]]; }',
+    'cp() { [[ "$OUTCOME" != copy-fail ]] && command cp "$@"; }',
+    'chmod() { [[ "$OUTCOME" != chmod-fail ]] && command chmod "$@"; }',
+    'restart_live_service() { [[ "$OUTCOME" != restart-fail ]]; }'
+  ].join('\n');
+  const invoke = [
+    'promoted=true',
+    'validated=false',
+    'trap finish_deploy EXIT',
+    'exit 4'
+  ].join('\n');
+  for (const outcome of ['success', 'pointer-fail', 'copy-fail', 'chmod-fail', 'restart-fail']) {
+    const dir = join(root, outcome);
+    mkdirSync(dir);
+    mkdirSync(join(dir, 'old-release'));
+    const backup = join(dir, 'previous.env');
+    writeFileSync(backup, 'SYNTHETIC=previous\n', { mode: 0o600 });
+    writeFileSync(join(dir, 'live.env'), 'SYNTHETIC=candidate\n', { mode: 0o600 });
+    const result = spawnSync('/bin/bash', ['--noprofile', '--norc', '-euc', [setup, block, invoke].join('\n')], {
+      env: { PATH: '/usr/bin:/bin', ROOT: dir, OUTCOME: outcome },
+      encoding: 'utf8', timeout: 5000
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null, outcome);
+    const failed = outcome !== 'success';
+    assert.equal(result.status, failed ? 7 : 4, outcome + ': ' + result.stderr);
+    assert.equal(existsSync(backup), failed, outcome);
+    if (failed) {
+      assert.match(result.stderr, /retaining recovery environment/);
+      assert.equal(readFileSync(backup, 'utf8'), 'SYNTHETIC=previous\n');
+    } else {
+      assert.equal(readFileSync(join(dir, 'live.env'), 'utf8'), 'SYNTHETIC=previous\n');
+    }
+  }
+});
