@@ -11,7 +11,6 @@ def build_server(host, port, open_socket=socket.create_connection):
     lock=threading.Lock()
     stop=threading.Event()
     page=Path(__file__).with_name("bridge.html").read_text()
-    allowed=f"127.0.0.1:{port}"
     def connect():
         return open_socket((host,51325),timeout=3)
     class Handler(BaseHTTPRequestHandler):
@@ -81,7 +80,9 @@ def build_server(host, port, open_socket=socket.create_connection):
                     lock.release()
             except Exception as exc:
                 self.reply(400,{"error":str(exc)})
-    return ThreadingHTTPServer(("127.0.0.1",port),Handler),token
+    server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+    allowed=f"127.0.0.1:{server.server_port}"
+    return server,token
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
