@@ -382,7 +382,7 @@ test('deploy promotion preserves rendered storage assignments without inheriting
   }
 });
 
-test('deploy restart reports a failed fallback without switching backend', async () => {
+test('deploy rollback restart stays on selected backend even on failure', async () => {
   const { readFileSync } = await import('node:fs');
   const { execFileSync } = await import('node:child_process');
   const script = readFileSync(new URL('../scripts/ops/deploy-self-host-portal.sh', import.meta.url), 'utf8');
@@ -391,23 +391,24 @@ test('deploy restart reports a failed fallback without switching backend', async
   assert.ok(start >= 0 && end > start, 'fixture must use the actual restart function');
   const block = script.slice(start, end);
   const setup = [
-    'live_backend=systemd',
-    'systemctl() { [[ "$OUTCOME" == primary-ok ]]; }',
-    'command() { [[ "$OUTCOME" != no-fallback ]]; }',
-    'start_with_tmux() { [[ "$OUTCOME" == fallback-ok ]]; }'
+    'live_backend="$BACKEND"',
+    'calls=""',
+    'systemctl() { calls+=s; return "$SYSTEMD_RC"; }',
+    'start_with_tmux() { calls+=t; return "$TMUX_RC"; }'
   ].join('\n');
-  // Conditional calls suppress Bash errexit, as does the real rollback path.
-  const invoke = 'if restart_live_service; then rc=0; else rc=$?; fi\nprintf "%s:%s" "$rc" "$live_backend"';
-  for (const [outcome, expected] of [
-    ['primary-ok', '0:systemd'],
-    ['fallback-ok', '0:tmux'],
-    ['fallback-fail', '1:systemd'],
-    ['no-fallback', '1:systemd']
+  const invoke = 'if restart_live_service; then rc=0; else rc=$?; fi\nprintf "%s:%s:%s" "$rc" "$live_backend" "$calls"';
+  for (const [backend, systemdRc, tmuxRc, expected] of [
+    ['systemd', '0', '0', '0:systemd:s'],
+    ['systemd', '1', '0', '1:systemd:s'],
+    ['systemd', '5', '0', '5:systemd:s'],
+    ['tmux', '0', '0', '0:tmux:t'],
+    ['tmux', '0', '1', '1:tmux:t'],
+    ['', '0', '0', '1::']
   ]) {
     const actual = execFileSync('/bin/bash', ['--noprofile', '--norc', '-euc', [setup, block, invoke].join('\n')], {
-      env: { PATH: '/usr/bin:/bin', OUTCOME: outcome }, encoding: 'utf8', timeout: 5000
+      env: { PATH: '/usr/bin:/bin', BACKEND: backend, SYSTEMD_RC: systemdRc, TMUX_RC: tmuxRc }, encoding: 'utf8', timeout: 5000
     });
-    assert.equal(actual, expected, outcome);
+    assert.equal(actual, expected, backend + ':' + systemdRc + ':' + tmuxRc);
   }
 });
 
