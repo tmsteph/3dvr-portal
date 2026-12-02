@@ -14,6 +14,7 @@ export THREEDVR_AGENT_QUEUE_GUN_SYNC=0
 cd "$HOME/.3dvr/portal/apps/agent"
 /opt/node-v22/bin/node - "$1" <<'QUEUE_NODE'
 const { DatabaseSync } = require('node:sqlite');
+const { createHash } = require('node:crypto');
 const { homedir } = require('node:os');
 const { join } = require('node:path');
 const input = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString());
@@ -31,6 +32,20 @@ try {
     const backend = input.record.backend || 'codex';
     if (!['codex','local-plan'].includes(backend) || !capabilities.includes(backend)) throw Error('Requested backend is not configured');
     if (backend === 'local-plan' && process.env.THREEDVR_OPERATOR_LOCAL_PLAN_ENABLED !== '1') throw Error('Local planning is disabled');
+    db.exec('CREATE TABLE IF NOT EXISTS operator_draft_grants (task_id TEXT PRIMARY KEY, prospect_id TEXT NOT NULL, source_url TEXT NOT NULL, task_digest TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT) WITHOUT ROWID');
+    const grant = input.draftGrant;
+    if (grant && (backend !== 'local-plan' || grant.taskId !== input.id || grant.capability !== 'revenue.draft'
+        || typeof grant.prospectId !== 'string' || !grant.prospectId || typeof grant.sourceUrl !== 'string'
+        || !/^https?:\\/\\//.test(grant.sourceUrl) || grant.taskDigest !== createHash('sha256').update(input.record.task).digest('hex'))) {
+      throw Error('Invalid server draft grant');
+    }
+    if (row && grant) {
+      const priorGrant = db.prepare('SELECT * FROM operator_draft_grants WHERE task_id=?').get(input.id);
+      if (!priorGrant || priorGrant.revoked_at || priorGrant.prospect_id !== grant.prospectId
+          || priorGrant.source_url !== grant.sourceUrl || priorGrant.task_digest !== grant.taskDigest) {
+        throw Error('Draft grant identity conflict');
+      }
+    }
     if (row) {
       const prior = JSON.parse(row.record_json);
       if (prior.task !== input.record.task || (prior.backend || 'codex') !== backend) throw Error('Task identity conflict');
@@ -40,6 +55,8 @@ try {
       if (count >= 5) throw Error('Five tasks are already pending; wait for a result');
       const record = input.record;
       db.prepare('INSERT INTO tasks (owner_alias,id,status,updated_at,record_json,source) VALUES (?,?,?,?,?,?)').run(owner,input.id,'queued',record.updatedAt,JSON.stringify(record),'operator-http');
+      if (grant) db.prepare('INSERT INTO operator_draft_grants (task_id,prospect_id,source_url,task_digest,created_at) VALUES (?,?,?,?,?)')
+        .run(input.id,grant.prospectId,grant.sourceUrl,grant.taskDigest,record.createdAt);
       row = { status:'queued', record_json:JSON.stringify(record) };
     }
   }
@@ -152,6 +169,25 @@ export function createOperatorDispatchHandler(options = {}) {
       const built = buildOperatorDelegatedTask({text,title}, {id,tenantAlias:ownerAlias ? 'operator-owner' : adminAlias});
       const backend = localPlan ? 'local-plan' : 'codex';
       input.record = {...built.record, backend, requiredCapabilities:backend, unsafe:false};
+      // Exact, server-configured admission grant: owner only, local proposal
+      // only, bound to the canonical task text. Request/model fields cannot
+      // supply a grant; ordinary signed tasks remain unprivileged.
+      if (ownerAlias && localPlan && config.THREEDVR_OPERATOR_DRAFT_GRANTS) {
+        try {
+          const grants = JSON.parse(config.THREEDVR_OPERATOR_DRAFT_GRANTS);
+          if (!grants || typeof grants !== 'object' || Array.isArray(grants)) throw Error('invalid grant configuration');
+          if (Object.hasOwn(grants, id)) {
+            const grant = grants[id];
+            if (!grant || typeof grant.prospectId !== 'string' || !grant.prospectId
+                || typeof grant.sourceUrl !== 'string' || !['http:', 'https:'].includes(new URL(grant.sourceUrl).protocol)
+                || grant.taskDigest !== createHash('sha256').update(input.record.task).digest('hex')) throw Error('grant mismatch');
+            input.draftGrant = { capability:'revenue.draft', taskId:id, prospectId:grant.prospectId,
+              sourceUrl:grant.sourceUrl, taskDigest:grant.taskDigest };
+          }
+        } catch {
+          return reply(res, 403, {ok:false,error:'Server draft grant does not match this task.'});
+        }
+      }
     }
     try {
       const result = await run(input);
