@@ -4,31 +4,33 @@ const { getProspect, transitionProspect } = require('./revenue-ledger');
 
 const taskDigest = text => createHash('sha256').update(text).digest('hex');
 
-// Internal server-only bridge. The grant must come from trusted server policy
-// at admission, never from a model, HTTP body or returned receipt. No network,
-// send or CRM transport here: the existing ledger outbox owns projection.
+// Internal server-only bridge. Load the immutable grant persisted by trusted
+// owner admission, never caller/model fields. No network, send or CRM
+// transport here: the existing ledger outbox owns projection.
 // No runtime caller is enabled by this module.
-function consumeDraftReceipt(db, grant, { queueDb } = {}) {
-  if (grant?.capability !== 'revenue.draft' || typeof queueDb !== 'string' || !queueDb
-      || typeof grant.prospectId !== 'string' || !grant.prospectId
-      || !/^operator-http-[a-f0-9]{24}-[a-zA-Z0-9_-]{12,100}$/.test(grant.taskId || '')
-      || !/^[a-f0-9]{64}$/.test(grant.taskDigest || '')) {
+function consumeDraftReceipt(db, taskId, { queueDb } = {}) {
+  if (typeof taskId !== 'string' || !/^operator-http-[a-f0-9]{24}-[a-zA-Z0-9_-]{12,100}$/.test(taskId)
+      || typeof queueDb !== 'string' || !queueDb) {
     throw new Error('Explicit server draft grant required');
   }
+  const queue = new DatabaseSync(queueDb, { readOnly: true });
+  let row, grant;
+  try {
+    queue.exec('PRAGMA busy_timeout = 5000; BEGIN');
+    if (queue.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='operator_draft_grants'").get()) {
+      const saved = queue.prepare('SELECT * FROM operator_draft_grants WHERE task_id = ? AND revoked_at IS NULL').get(taskId);
+      if (saved) grant = { taskId, prospectId: saved.prospect_id, sourceUrl: saved.source_url, taskDigest: saved.task_digest };
+    }
+    if (!grant) throw new Error('Explicit server draft grant required');
+    row = queue.prepare('SELECT status, source, claim_token, record_json FROM tasks WHERE owner_alias = ? AND id = ?')
+      .get('3dvr-managed', taskId);
+    queue.exec('COMMIT');
+  } finally { queue.close(); }
   const prospect = getProspect(db, grant.prospectId);
   if (!prospect || !['verified', 'drafted'].includes(prospect.state)
       || !prospect.source_url || prospect.source_url !== grant.sourceUrl) {
     throw new Error('Verified prospect binding required');
   }
-  // Open independently, read-only, fixed owner. A missing DB is an error,
-  // not a new queue, and caller-supplied result JSON is never accepted.
-  const queue = new DatabaseSync(queueDb, { readOnly: true });
-  let row;
-  try {
-    queue.exec('PRAGMA busy_timeout = 5000');
-    row = queue.prepare('SELECT status, source, claim_token, record_json FROM tasks WHERE owner_alias = ? AND id = ?')
-      .get('3dvr-managed', grant.taskId);
-  } finally { queue.close(); }
   if (!row || row.status !== 'completed' || row.source !== 'operator-http' || row.claim_token !== null) {
     throw new Error('Completed signed queue receipt required');
   }
