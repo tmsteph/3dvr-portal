@@ -215,7 +215,7 @@ fi
 start_with_systemd() {
   [ "$(id -u)" = 0 ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
-  cat > /etc/systemd/system/3dvr-portal.service <<EOF
+  cat > /etc/systemd/system/3dvr-portal.service <<EOF || return 1
 [Unit]
 Description=3DVR self-hosted portal
 After=network-online.target
@@ -235,8 +235,8 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable --now 3dvr-portal.service
+  systemctl daemon-reload || return 1
+  systemctl enable --now 3dvr-portal.service || return 1
   systemctl restart 3dvr-portal.service
 }
 
@@ -452,11 +452,13 @@ if [ "$(id -u)" = 0 ] && [ -f "$current/ops/secrets-broker/install.sh" ]; then
   done
 fi
 
-if start_with_systemd; then
-  live_backend=systemd
+# Do not start a second backend after a partially successful systemd start.
+# The EXIT trap handles failed promotion using the selected backend.
+if [ "$live_backend" = systemd ]; then
+  start_with_systemd || { echo "Systemd portal startup failed; rolling back." >&2; exit 4; }
 else
-  start_with_tmux
   live_backend=tmux
+  start_with_tmux || exit 4
 fi
 if [ "$live_backend" = systemd ]; then
   install_systemd_crons
