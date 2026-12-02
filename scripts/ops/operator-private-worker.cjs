@@ -13,6 +13,9 @@ function createDraftReconciler({ queueDb, ledgerDb, consumeDraftReceipt }) {
     throw new Error('Explicit distinct existing queue and ledger files required.');
   }
   let cursor = '';
+  // Bounded process-local memo of already validated receipts. The ledger
+  // remains authoritative: a missing/replaced event forces full revalidation.
+  const settled = new Map();
   return function reconcileDrafts() {
     const queue = new DatabaseSync(queueDb, { readOnly: true });
     let rows;
@@ -39,8 +42,23 @@ function createDraftReconciler({ queueDb, ledgerDb, consumeDraftReceipt }) {
       ledger.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
       for (const row of rows) {
         try {
-          const receipt = consumeDraftReceipt(ledger, row.task_id, { queueDb });
-          summary[receipt.replayed ? 'replayed' : 'drafted']++;
+          const cachedEvent = settled.get(row.task_id);
+          const persisted = cachedEvent && ledger.prepare(
+            'SELECT id FROM revenue_events WHERE idempotency_key = ? AND id = ?'
+          ).get(row.task_id + ':drafted', cachedEvent);
+          if (persisted) {
+            // A previously validated durable event is not new work. Avoid
+            // reserving the queue writer lock on every idle worker tick.
+            summary.replayed++;
+          } else {
+            settled.delete(row.task_id);
+            const receipt = consumeDraftReceipt(ledger, row.task_id, { queueDb });
+            summary[receipt.replayed ? 'replayed' : 'drafted']++;
+            if (receipt.event?.id) {
+              settled.set(row.task_id, receipt.event.id);
+              if (settled.size > 256) settled.delete(settled.keys().next().value);
+            }
+          }
         } catch {
           // Leave the grant eligible for another pass; never report a
           // failed handoff as drafted and never replay inference.
