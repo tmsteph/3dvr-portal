@@ -49,6 +49,8 @@ def build_server(host, port, open_socket=socket.create_connection):
                     ch,raw=data.get("channel"),data.get("raw")
                     if type(ch) is not int or ch not in range(1,17) or type(raw) is not int or raw not in range(128): raise ValueError("Invalid fader")
                 if self.path=="/api/vegas":
+                    seconds=data.get("seconds",5)
+                    if type(seconds) is not int or seconds not in (5,15,30,60): raise ValueError("Choose 5, 15, 30 or 60 seconds")
                     channels=data.get("channels")
                     if not isinstance(channels,list) or not channels or any(type(ch) is not int or ch not in range(1,17) for ch in channels) or len(set(channels))!=len(channels): raise ValueError("Select distinct channels 1-16")
                 if not lock.acquire(blocking=False):
@@ -67,7 +69,7 @@ def build_server(host, port, open_socket=socket.create_connection):
                             if any(v is None for v in originals.values()): raise ValueError("Missing starting positions; no write")
                             start=time.monotonic();step=0
                             try:
-                                while time.monotonic()-start<5 and not stop.is_set():
+                                while time.monotonic()-start<seconds and not stop.is_set():
                                     sock.sendall(b"".join(fader(ch,midi,wave_value(step,ch,40)) for ch in channels))
                                     step+=1
                                     stop.wait(.3)
