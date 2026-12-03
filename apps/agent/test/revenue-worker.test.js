@@ -201,6 +201,22 @@ test('hard-killed worker cannot resend an ambiguous delivery with a fresh attemp
       'require(process.argv[1]).run("killed", {send: async () => { process.kill(process.pid, "SIGKILL"); }}).catch(() => process.exit(2))',
       worker], { env: { ...process.env }, timeout: 10000 });
     assert.equal(child.signal, 'SIGKILL');
+    // Invoke the real worker CLI with delivery enabled and a malformed candidate:
+    // the diagnostic must not enter the delivery path or finalize the dead run.
+    fs.writeFileSync(candidateFile, '{');
+    const reportResult = spawnSync(process.execPath, [worker, '--reconcile-report'], {
+      env: { ...process.env }, encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(reportResult.status, 0, reportResult.stderr);
+    const report = JSON.parse(reportResult.stdout);
+    assert.equal(report.mode, 'read-only-reconciliation');
+    assert.equal(report.running.total, 1);
+    assert.equal(report.inFlight.total, 1);
+    assert.equal(report.ownershipVerified, false);
+    assert.equal(report.transportVerified, false);
+    assert.equal(report.sends, null);
+    assert.doesNotMatch(reportResult.stdout, /owner@acme|canary-1|Commercial message/);
+    candidate(candidateFile);
     const replay = await run('killed', options);
     assert.equal(replay.status, 'running');
     assert.equal(replay.replayed, true);
@@ -226,4 +242,20 @@ test('hard-killed worker cannot resend an ambiguous delivery with a fresh attemp
     }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('reconciliation report fails closed on a missing ledger and never initializes one', () => {
+  const { spawnSync } = require('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-report-missing-'));
+  const ledger = path.join(tmp, 'missing', 'ledger.sqlite');
+  try {
+    const result = spawnSync(process.execPath, [require.resolve('../thomas-agent/node/revenue-worker'), '--reconcile-report'], {
+      encoding: 'utf8', timeout: 10000,
+      env: { PATH: process.env.PATH || '', THREEDVR_REVENUE_LEDGER_FILE: ledger,
+        THREEDVR_REVENUE_DELIVERY_ENABLED: 'true', THREEDVR_CRM_PROJECTION_ENABLED: 'true' },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Read-only reconciliation report unavailable/);
+    assert.equal(fs.existsSync(path.dirname(ledger)), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
