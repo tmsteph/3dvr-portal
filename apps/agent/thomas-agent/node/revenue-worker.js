@@ -104,21 +104,36 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
   try {
     const started = startRun(db, { triggerId, releaseSha: releaseSha() });
     if (started.replayed) return { ...started.run, replayed: true };
-    const inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
-    const delivery = await deliverCandidate(db, options);
-    const crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
-      ? await projectPendingCrm(db, options.crm || {})
-      : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
-    const failed = inbox.errors.length || crm.failed || delivery.error;
+    const deliveryEnabled = enabled(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED);
+    let phase = 'inbox';
+    let inbox = null;
+    let delivery = null;
+    let crm = null;
+    let unexpected = null;
+    try {
+      inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
+      phase = 'delivery';
+      delivery = await deliverCandidate(db, options);
+      phase = 'crm';
+      crm = enabled(process.env.THREEDVR_CRM_PROJECTION_ENABLED)
+        ? await projectPendingCrm(db, options.crm || {})
+        : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
+    } catch {
+      // Do not persist arbitrary exception text (it can contain customer data).
+      // A delivery exception may occur after a transport side effect.
+      unexpected = { code: 'unexpected_worker_failure', phase };
+    }
+    const failed = unexpected || inbox?.errors.length || crm?.failed || delivery?.error;
     const finished = finishRun(db, {
       runId: started.run.id,
       status: failed ? 'failed' : 'succeeded',
       summary: {
-        mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery',
-        sends: delivery.sends,
+        mode: deliveryEnabled ? 'bounded-delivery' : 'no-send-canary',
+        sends: delivery ? delivery.sends : (!deliveryEnabled || phase === 'inbox' ? 0 : null),
         delivery,
         inbox,
         crm,
+        ...(unexpected ? { error: unexpected } : {}),
       },
     });
     return { ...finished, replayed: false };
