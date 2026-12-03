@@ -82,3 +82,57 @@ test('guarded draft transition rejects stale state and conflicting receipt paylo
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
   } finally { other.close(); }
 }));
+
+test('concurrent workers claim a trigger once and all others receive its durable receipt', async () => {
+  const { Worker } = require('node:worker_threads');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-run-race-'));
+  const filePath = path.join(tmp, 'ledger.sqlite');
+  openLedger({ filePath }).close();
+  const gate = new SharedArrayBuffer(4);
+  const signal = new Int32Array(gate);
+  const workers = [];
+  try {
+    const results = Array.from({ length: 6 }, (_, i) => new Promise((resolve, reject) => {
+      const worker = new Worker(`
+        const { parentPort, workerData } = require('node:worker_threads');
+        const { openLedger, startRun } = require(workerData.modulePath);
+        const db = openLedger({ filePath: workerData.filePath });
+        try {
+          const gate = new Int32Array(workerData.gate);
+          parentPort.postMessage({ ready: true });
+          Atomics.wait(gate, 0, 0, 10000);
+          if (!Atomics.load(gate, 0)) throw new Error('test barrier timed out');
+          parentPort.postMessage({ result: startRun(db, { triggerId: 'cron:race', releaseSha: workerData.releaseSha }) });
+        } finally { db.close(); }
+      `, { eval: true, workerData: { modulePath: require.resolve('../thomas-agent/node/revenue-ledger'), filePath, gate, releaseSha: 'worker-' + i } });
+      workers.push(worker);
+      worker.on('error', reject);
+      worker.on('exit', code => { if (code !== 0) reject(new Error('Worker exit ' + code)); });
+      worker.on('message', message => {
+        if (message.ready) {
+          ready += 1;
+          if (ready === 6) { Atomics.store(signal, 0, 1); Atomics.notify(signal, 0); }
+        } else if (message.result) resolve(message.result);
+      });
+    }));
+    let ready = 0;
+    const receipts = await Promise.all(results);
+    const winner = receipts.filter(r => !r.replayed);
+    assert.equal(winner.length, 1);
+    assert.ok(receipts.every(r => r.run.id === winner[0].run.id && r.run.release_sha === winner[0].run.release_sha));
+    const db = openLedger({ filePath });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_runs').get().n, 1);
+      finishRun(db, { runId: winner[0].run.id, status: 'succeeded', summary: { sends: 0 } });
+      const replay = startRun(db, { triggerId: 'cron:race', releaseSha: 'later' });
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.run.status, 'succeeded');
+      assert.equal(replay.run.id, winner[0].run.id);
+    } finally { db.close(); }
+  } finally {
+    Atomics.store(signal, 0, 1);
+    Atomics.notify(signal, 0);
+    await Promise.all(workers.map(worker => worker.terminate()));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
