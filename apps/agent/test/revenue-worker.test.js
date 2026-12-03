@@ -124,3 +124,54 @@ test('worker enforces the default one-send daily quota', async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('caught worker exceptions persist failed receipts and require a fresh trigger', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-exception-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const inbox = path.join(tmp, 'inbox.json');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: ledger,
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'false',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'false',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let calls = 0;
+  const options = { send: async () => { calls += 1; throw new Error('unexpected send'); } };
+  try {
+    fs.writeFileSync(inbox, 'invalid private input');
+    const failed = await run('bad-inbox', options);
+    assert.equal(failed.status, 'failed');
+    assert.ok(failed.finished_at);
+    assert.deepEqual(JSON.parse(failed.summary_json).error, { code: 'unexpected_worker_failure', phase: 'inbox' });
+    assert.equal(JSON.parse(failed.summary_json).sends, 0);
+    assert.ok(!failed.summary_json.includes('private input'));
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    const replay = await run('bad-inbox', options);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.status, 'failed');
+    assert.equal(replay.id, failed.id);
+    assert.equal((await run('fixed-inbox', options)).status, 'succeeded');
+
+    process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
+    fs.writeFileSync(candidateFile, '{');
+    const malformed = await run('bad-candidate', options);
+    assert.equal(malformed.status, 'failed');
+    assert.deepEqual(JSON.parse(malformed.summary_json).error, { code: 'unexpected_worker_failure', phase: 'delivery' });
+    assert.equal(JSON.parse(malformed.summary_json).sends, null);
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: ledger });
+    try {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM revenue_runs WHERE status = 'running'").get().n, 0);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM revenue_runs WHERE status = 'failed'").get().n, 2);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
