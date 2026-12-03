@@ -399,8 +399,13 @@ test('unapproved malformed draft cannot interrupt no-send CRM maintenance', asyn
     fs.writeFileSync(inbox, '{"messages":{}}');
     const db = openLedger({ filePath: ledger });
     try {
-      createProspect(db, { name: 'Existing fixture', contact: 'fixture@example.test',
+      const { prospect } = createProspect(db, { name: 'Existing fixture', contact: 'fixture@example.test',
         sourceUrl: 'https://example.test', campaignId: 'fixture' });
+      // Creation alone does not enqueue a projection; a state event does.
+      const { transitionProspect, pendingProjections } = require('../thomas-agent/node/revenue-ledger');
+      transitionProspect(db, { prospectId: prospect.id, toState: 'verified',
+        idempotencyKey: 'malformed-approval-fixture:verified' });
+      assert.equal(pendingProjections(db).length, 1);
     } finally { db.close(); }
     let writes = 0;
     const result = await run('malformed-unapproved', { crm: {
@@ -415,7 +420,9 @@ test('unapproved malformed draft cannot interrupt no-send CRM maintenance', asyn
     assert.equal(result.status, 'failed');
     assert.equal(summary.sends, 0);
     assert.match(summary.delivery.error, /Authenticated human approval required/);
-    assert.ok(writes > 0);
+    assert.equal(writes, 1);
+    assert.equal(summary.crm.attempted, 1);
+    assert.equal(summary.crm.succeeded, 1);
     assert.equal(summary.crm.failed, 0);
     const check = openLedger({ filePath: ledger });
     try {
