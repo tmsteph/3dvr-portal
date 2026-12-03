@@ -28,7 +28,7 @@ function openLedger(options = {}) {
   const filePath = resolveLedgerPath(options.filePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const db = new DatabaseSync(filePath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS prospects (
       id TEXT PRIMARY KEY,
@@ -262,30 +262,37 @@ function importProspectState(db, input = {}) {
   const toState = normalize(input.toState);
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
-  const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) {
-    if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== ('legacy_import')) {
-      throw new Error('Revenue event idempotency conflict');
-    }
-    return { event: replay, replayed: true, prospect: getProspect(db, id) };
-  }
-  const prospect = getProspect(db, id);
-  if (!prospect) throw new Error(`Unknown prospect: ${id}`);
-  if (prospect.state !== 'prospect' && prospect.state !== toState) throw new Error(`Cannot import ${toState} over existing ${prospect.state} state`);
-  if (prospect.state === toState) return { event: null, replayed: true, prospect };
-  const now = new Date().toISOString();
-  const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: 'legacy_import', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
+  // The legacy backfill must not overwrite a newer authoritative state.
+  // Acquire the writer reservation before reading either replay or prospect.
   db.exec('BEGIN IMMEDIATE');
   try {
+    const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
+    const prospect = getProspect(db, id);
+    if (!prospect) throw new Error(`Unknown prospect: ${id}`);
+    if (replay) {
+      if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== 'legacy_import') {
+        throw new Error('Revenue event idempotency conflict');
+      }
+      db.exec('COMMIT');
+      return { event: replay, replayed: true, prospect };
+    }
+    if (prospect.state !== 'prospect' && prospect.state !== toState) throw new Error(`Cannot import ${toState} over existing ${prospect.state} state`);
+    if (prospect.state === toState) {
+      db.exec('COMMIT');
+      return { event: null, replayed: true, prospect };
+    }
+    const now = new Date().toISOString();
+    const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: 'legacy_import', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
     db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'crm', ?, 'pending', 0, '', ?, ?)`)
       .run(randomUUID(), `crm:${idempotencyKey}`, id, event.id, JSON.stringify({ prospectId: id, state: toState, eventId: event.id, source: 'legacy_import' }), now, now);
+    const updated = getProspect(db, id);
     db.exec('COMMIT');
+    return { event, replayed: false, prospect: updated };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
-  return { event, replayed: false, prospect: getProspect(db, id) };
 }
 
 module.exports = { STATES, TRANSITIONS, acknowledgedDeliveryCount, contactKey, createProspect, findProspectByContact, finishDeliveryAttempt, finishProjection, finishRun, getProspect, importProspectState, openLedger, pendingProjections, reserveDeliveryAttempt, resolveLedgerPath, startRun, transitionProspect };
