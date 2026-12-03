@@ -1,14 +1,16 @@
 // Thomas Stephens' real Crew Availability schedule: the first live page.
 // Data is the same Thomas-approved public set as his AV availability page
 // (tmsteph.com/av/availability/), cross-checked against the Encore schedule
-// in Lighthouse and the IATSE availability grid on 2026-12-02.
+// in Lighthouse, the IATSE availability grid, and his UKG vacation
+// approvals on 2026-12-03.
 // Rule (Thomas, 2026-11-23): any day with no personal or professional
 // appointment is available; Encore show days are listed as booked with
-// role and venue only. Days that are neither (for example his Dec 16-23
-// time off) stay unmarked, and unmarked days do not indicate availability.
+// role and venue only. Days that are neither stay unmarked, and unmarked
+// days do not indicate availability. That includes his UKG-approved
+// vacation days Dec 10, 13, 14 and 15 and his Dec 16-23 time off.
 const OFFERED_DAYS = [
   '2026-11-24', '2026-11-28',
-  '2026-12-05', '2026-12-10', '2026-12-13',
+  '2026-12-05',
   '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'
 ];
 const BOOKED_DAYS = [
@@ -23,9 +25,7 @@ const BOOKED_DAYS = [
   ['2026-12-08', 'A1 Audio Engineer · Manchester Grand Hyatt'],
   ['2026-12-09', 'A1 Audio Engineer · Manchester Grand Hyatt'],
   ['2026-12-11', 'Audio Tech · Manchester Grand Hyatt'],
-  ['2026-12-12', 'Audio Tech · Manchester Grand Hyatt'],
-  ['2026-12-14', 'Lighting Tech · Manchester Grand Hyatt'],
-  ['2026-12-15', 'Breakout Op · Manchester Grand Hyatt']
+  ['2026-12-12', 'Audio Tech · Manchester Grand Hyatt']
 ];
 
 const pacificDateFormat = new Intl.DateTimeFormat('en-US', {

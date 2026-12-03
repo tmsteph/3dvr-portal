@@ -40,8 +40,11 @@ test('verified December facts: Dec 2 booked, Dec 5 open, Dec 16-23 unmarked', ()
   assert.equal(booked.get('2026-12-02'), 'Breakout Op · Manchester Grand Hyatt');
   assert.equal(booked.get('2026-12-06'), 'A1 Audio Engineer · Manchester Grand Hyatt');
   assert.ok(offered.has('2026-12-05'));
-  assert.ok(offered.has('2026-12-10'));
-  assert.ok(offered.has('2026-12-13'));
+  // Dec 10, 13, 14, 15 are UKG-approved vacation: never offered, never booked.
+  for (const key of ['2026-12-10', '2026-12-13', '2026-12-14', '2026-12-15']) {
+    assert.equal(offered.has(key), false, `${key} must not be offered`);
+    assert.equal(booked.has(key), false, `${key} must not be booked`);
+  }
   // Dec 16-23 is Thomas's time off: never offered, never booked.
   for (let day = 16; day <= 23; day += 1) {
     const key = `2026-12-${day}`;
