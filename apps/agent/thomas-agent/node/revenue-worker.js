@@ -71,6 +71,12 @@ async function deliverCandidate(db, options = {}) {
   if (!enabled(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED)) {
     return { attempted: 0, sends: 0, disabled: true };
   }
+  // Unresolved sends could have consumed the quota. Pause all new delivery,
+  // not just the same prospect; no-send inbox/CRM maintenance remains possible.
+  if (db.prepare("SELECT 1 FROM delivery_attempts WHERE status = 'in_flight' LIMIT 1").get()) {
+    return { attempted: 0, sends: 0, deliveryUncertain: true,
+      error: 'Unresolved delivery reservation; reconciliation required' };
+  }
   const candidate = loadCandidate();
   if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
   const startOfUtcDay = new Date();
@@ -93,7 +99,8 @@ async function deliverCandidate(db, options = {}) {
   );
   return {
     attempted: 1,
-    sends: result.prospect.state === 'sent' && !result.replayed ? 1 : 0,
+    sends: result.deliveryUncertain ? null : (result.prospect.state === 'sent' && !result.replayed ? 1 : 0),
+    deliveryUncertain: result.deliveryUncertain === true,
     prospectId: prepared.prospect.id,
     state: result.prospect.state,
     error: result.error || '',

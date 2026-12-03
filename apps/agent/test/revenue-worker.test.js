@@ -69,7 +69,7 @@ test('worker sends one canonical candidate and does not resend it', async () => 
   }
 });
 
-test('worker records sender failure without claiming a send', async () => {
+test('worker quarantines uncertain delivery and pauses other sends without blocking no-send maintenance', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-fail-'));
   const previous = {
     ledger: process.env.THREEDVR_REVENUE_LEDGER_FILE,
@@ -85,8 +85,26 @@ test('worker records sender failure without claiming a send', async () => {
     const result = await run('fail-1', { send: async () => { throw new Error('sender timeout'); } });
     const summary = JSON.parse(result.summary_json);
     assert.equal(result.status, 'failed');
-    assert.equal(summary.sends, 0);
-    assert.match(summary.delivery.error, /timeout/);
+    assert.equal(summary.sends, null);
+    assert.equal(summary.delivery.deliveryUncertain, true);
+    assert.match(summary.delivery.error, /reconciliation required/);
+    const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
+    fs.writeFileSync(candidateFile, JSON.stringify({ ...data, name: 'Beta', contact: 'owner@beta.test', attemptId: 'beta' }));
+    let calls = 0;
+    const options = { send: async () => { calls++; return { acknowledged: true }; } };
+    const blocked = await run('other-prospect', options);
+    assert.equal(blocked.status, 'failed');
+    assert.equal(JSON.parse(blocked.summary_json).delivery.attempted, 0);
+    assert.equal(JSON.parse(blocked.summary_json).delivery.deliveryUncertain, true);
+    process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'false';
+    const maintenance = await run('maintenance', options);
+    assert.equal(JSON.parse(maintenance.summary_json).delivery.disabled, true);
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: process.env.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 1);
+      assert.equal(db.prepare('SELECT status FROM delivery_attempts').get().status, 'in_flight');
+    } finally { db.close(); }
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       const env = { ledger: 'THREEDVR_REVENUE_LEDGER_FILE', candidate: 'THREEDVR_REVENUE_CANDIDATE_FILE', delivery: 'THREEDVR_REVENUE_DELIVERY_ENABLED' }[key];
