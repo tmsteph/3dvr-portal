@@ -170,10 +170,10 @@ test('signed private queue round-trips a bounded model proposal without external
   const gunStore = join(dir, 'crm-store');
   const req = createRequire(import.meta.url);
   const handoff = `
-    const [mode, gunModule, ledgerModule, projectionModule, draftModule, workerModule, ledgerPath, gunPath, queuePath, taskJson, expectedDigest] = process.argv.slice(1);
+    const [mode, gunModule, ledgerModule, revenueWorkerModule, draftModule, workerModule, ledgerPath, gunPath, queuePath, taskJson, expectedDigest] = process.argv.slice(1);
     const assert = require('node:assert/strict');
     const ledger = require(ledgerModule);
-    const projection = require(projectionModule);
+    const revenueWorker = require(revenueWorkerModule);
     const { consumeDraftReceipt } = require(draftModule);
     const { runOnce, createDraftReconciler } = require(workerModule);
     const task = JSON.parse(taskJson);
@@ -195,6 +195,33 @@ test('signed private queue round-trips a bounded model proposal without external
     (async () => {
       let result;
       let receiptCalls = 0;
+      // Run the existing scheduled revenue worker against the same temporary
+      // ledger, with an explicit no-send configuration and isolated Gun roots.
+      // A fresh trigger on replay tests the outbox rather than the run cache.
+      assert.equal(process.env.THREEDVR_REVENUE_LEDGER_FILE, ledgerPath);
+      assert.equal(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED, '0');
+      assert.equal(process.env.THREEDVR_CRM_PROJECTION_ENABLED, '1');
+      let sendCalls = 0;
+      const workerOptions = {
+        send: async () => { sendCalls++; throw new Error('Unexpected delivery'); },
+        crm: { writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 } },
+      };
+      const projectViaWorker = async phase => {
+        const trigger = 'fixture:' + mode + ':' + phase;
+        const run = await revenueWorker.run(trigger, workerOptions);
+        assert.equal(run.status, 'succeeded');
+        assert.equal(run.replayed, false);
+        const summary = JSON.parse(run.summary_json);
+        assert.equal(summary.mode, 'no-send-canary');
+        assert.equal(summary.sends, 0);
+        assert.equal(summary.delivery.disabled, true);
+        assert.equal(summary.inbox.scanned, 0);
+        assert.equal(sendCalls, 0);
+        const replay = await revenueWorker.run(trigger, workerOptions);
+        assert.equal(replay.id, run.id);
+        assert.equal(replay.replayed, true);
+        return summary.crm;
+      };
       const reconcile = createDraftReconciler({ queueDb: queuePath, ledgerDb: ledgerPath,
         consumeDraftReceipt(...args) { receiptCalls++; return consumeDraftReceipt(...args); },
       });
@@ -216,9 +243,7 @@ test('signed private queue round-trips a bounded model proposal without external
           prospectId: task.id, toState: 'verified', idempotencyKey: task.id + ':verified',
         });
         assert.equal(verified.replayed, mode === 'replay');
-        const first = await projection.projectPendingCrm(db, {
-          writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
-        });
+        const first = await projectViaWorker('verified');
         assert.equal(first.succeeded, mode === 'write' ? 1 : 0);
         assert.throws(() => consumeDraftReceipt(db, { taskId:task.id, capability:'revenue.draft' }, { queueDb: queuePath }), /Explicit server draft grant/);
         assert.throws(() => consumeDraftReceipt(db, task.id + '-missing', { queueDb: queuePath }), /Explicit server draft grant/);
@@ -257,9 +282,7 @@ test('signed private queue round-trips a bounded model proposal without external
           revoker.exec('BEGIN IMMEDIATE; ROLLBACK');
         } finally { revoker.close(); }
         assert.equal(drafted.replayed, true);
-        const second = await projection.projectPendingCrm(db, {
-          writeOptions: { crmRoot, touchRoot, timeoutMs: 4000 },
-        });
+        const second = await projectViaWorker('drafted');
         assert.deepEqual(second, { attempted: mode === 'write' ? 1 : 0,
           succeeded: mode === 'write' ? 1 : 0, failed: 0, errors: [] });
         result = { eventId: drafted.event.id };
@@ -286,6 +309,8 @@ test('signed private queue round-trips a bounded model proposal without external
         assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
         assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
         assert.equal(ledger.pendingProjections(db).length, 0);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_runs WHERE status = 'succeeded'").get().n, 4);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_runs').get().n, 4);
         result = { eventId: event.id, state: record.canonicalState, externalSends: 0 };
       }
       db.close();
@@ -296,12 +321,15 @@ test('signed private queue round-trips a bounded model proposal without external
   const runHandoff = mode => {
     const child = spawnSync(process.execPath, ['-e', handoff, mode, req.resolve('gun'),
       req.resolve('../apps/agent/thomas-agent/node/revenue-ledger'),
-      req.resolve('../apps/agent/thomas-agent/node/revenue-crm-projection'),
+      req.resolve('../apps/agent/thomas-agent/node/revenue-worker'),
       req.resolve('../apps/agent/thomas-agent/node/operator-revenue-draft'),
       req.resolve('../scripts/ops/operator-private-worker.cjs'),
       ledgerDb, gunStore, queueDb, JSON.stringify(persisted),
       req('../apps/agent/thomas-agent/node/operator-revenue-draft').taskDigest(original.task)], {
-      cwd: dir, encoding: 'utf8', timeout: 15000, env: { PATH: process.env.PATH || '' },
+      cwd: dir, encoding: 'utf8', timeout: 15000, env: {
+        PATH: process.env.PATH || '', THREEDVR_REVENUE_LEDGER_FILE: ledgerDb,
+        THREEDVR_REVENUE_DELIVERY_ENABLED: '0', THREEDVR_CRM_PROJECTION_ENABLED: '1',
+      },
     });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr + child.stdout);
