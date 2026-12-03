@@ -393,6 +393,18 @@ export function buildGunConversationCapturePayload(data = {}) {
   };
 }
 
+// Legacy imports may overwrite status, but not the ledger's canonical state or
+// positive historical payment evidence. Exclude these from acquisition moves;
+// this is not an authorization check or an active-subscription determination.
+export function isCrmSalesClosed(record = {}) {
+  const status = String(record.status || '').trim().toLowerCase();
+  const canonical = String(record.canonicalState || '').trim().toLowerCase();
+  const cents = record.lastPaymentAmountCents;
+  const paid = typeof cents === 'number' && Number.isSafeInteger(cents) && cents > 0;
+  return ['won', 'lost', 'closed', 'paid customer'].includes(status)
+    || ['suppressed', 'bounced'].includes(canonical) || paid;
+}
+
 export function sanitizeCrmRecord(data) {
   if (!data || typeof data !== 'object') return {};
   const clean = {};
