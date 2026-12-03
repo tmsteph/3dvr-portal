@@ -7,7 +7,9 @@
 // appointment is available; Encore show days are listed as booked with
 // role and venue only. Days that are neither stay unmarked, and unmarked
 // days do not indicate availability. That includes his UKG-approved
-// vacation days Dec 10, 13, 14 and 15 and his Dec 16-23 time off.
+// vacation days Dec 13, 14 and 15 and his Dec 16-23 time off. Dec 10 was
+// approved vacation too, until UKG cancelled it on 2026-12-03 so he could
+// keep his Gaylord Pacific shift that day; it is booked below.
 const OFFERED_DAYS = [
   '2026-11-24', '2026-11-28',
   '2026-12-05',
@@ -24,6 +26,7 @@ const BOOKED_DAYS = [
   ['2026-12-07', 'A1 Audio Engineer · Manchester Grand Hyatt'],
   ['2026-12-08', 'A1 Audio Engineer · Manchester Grand Hyatt'],
   ['2026-12-09', 'A1 Audio Engineer · Manchester Grand Hyatt'],
+  ['2026-12-10', 'Gaylord Pacific · 6 AM–11 AM'],
   ['2026-12-11', 'Audio Tech · Manchester Grand Hyatt'],
   ['2026-12-12', 'Audio Tech · Manchester Grand Hyatt']
 ];
