@@ -282,9 +282,53 @@ test('signed private queue round-trips a bounded model proposal without external
           revoker.exec('BEGIN IMMEDIATE; ROLLBACK');
         } finally { revoker.close(); }
         assert.equal(drafted.replayed, true);
+        if (mode === 'write') {
+          // Disabled projection leaves the draft durable without touching CRM.
+          const pending = ledger.pendingProjections(db);
+          assert.equal(pending.length, 1);
+          assert.equal(pending[0].attempts, 0);
+          process.env.THREEDVR_CRM_PROJECTION_ENABLED = '0';
+          let writeCalls = 0;
+          const blockedOptions = { ...workerOptions, crm: { write: async () => {
+            writeCalls++;
+            throw new Error('Unexpected disabled projection');
+          } } };
+          const disabled = await revenueWorker.run('fixture:disabled', blockedOptions);
+          assert.equal(disabled.status, 'succeeded');
+          assert.equal(JSON.parse(disabled.summary_json).crm.disabled, true);
+          assert.equal(writeCalls, 0);
+          assert.equal(ledger.pendingProjections(db)[0].attempts, 0);
+          process.env.THREEDVR_CRM_PROJECTION_ENABLED = '1';
+
+          // A partial acknowledgement fails the run and retains the outbox row.
+          const partialOptions = { ...workerOptions, crm: { write: async () => {
+            writeCalls++;
+            return { records: 1, touches: 0, errors: [] };
+          } } };
+          const failed = await revenueWorker.run('fixture:partial-ack', partialOptions);
+          assert.equal(failed.status, 'failed');
+          const failedSummary = JSON.parse(failed.summary_json);
+          assert.equal(failedSummary.sends, 0);
+          assert.equal(failedSummary.crm.failed, 1);
+          assert.match(failedSummary.crm.errors[0], /acknowledge both/);
+          const retained = ledger.pendingProjections(db);
+          assert.equal(retained.length, 1);
+          assert.equal(retained[0].id, pending[0].id);
+          assert.equal(retained[0].status, 'failed');
+          assert.equal(retained[0].attempts, 1);
+          const failedReplay = await revenueWorker.run('fixture:partial-ack', workerOptions);
+          assert.equal(failedReplay.id, failed.id);
+          assert.equal(failedReplay.status, 'failed');
+          assert.equal(failedReplay.replayed, true);
+          assert.equal(writeCalls, 1);
+          assert.equal(sendCalls, 0);
+          // The fresh trigger below drains the same row using real Gun.
+        }
         const second = await projectViaWorker('drafted');
         assert.deepEqual(second, { attempted: mode === 'write' ? 1 : 0,
           succeeded: mode === 'write' ? 1 : 0, failed: 0, errors: [] });
+        assert.equal(ledger.pendingProjections(db).length, 0);
+        assert.equal(db.prepare('SELECT attempts FROM projection_outbox WHERE event_id = ?').get(drafted.event.id).attempts, 2);
         result = { eventId: drafted.event.id };
       } else {
         const event = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(task.id + ':drafted');
@@ -309,8 +353,8 @@ test('signed private queue round-trips a bounded model proposal without external
         assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 2);
         assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
         assert.equal(ledger.pendingProjections(db).length, 0);
-        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_runs WHERE status = 'succeeded'").get().n, 4);
-        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_runs').get().n, 4);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_runs WHERE status = 'succeeded'").get().n, 5);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_runs').get().n, 6);
         result = { eventId: event.id, state: record.canonicalState, externalSends: 0 };
       }
       db.close();
