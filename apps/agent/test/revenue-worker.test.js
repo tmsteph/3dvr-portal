@@ -175,3 +175,55 @@ test('caught worker exceptions persist failed receipts and require a fresh trigg
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('hard-killed worker cannot resend an ambiguous delivery with a fresh attempt key', async () => {
+  const { spawnSync } = require('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-killed-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const inbox = path.join(tmp, 'inbox.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: ledger,
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'false',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let calls = 0;
+  const options = { send: async () => { calls += 1; throw new Error('unexpected send'); } };
+  try {
+    candidate(candidateFile);
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    const worker = require.resolve('../thomas-agent/node/revenue-worker');
+    const child = spawnSync(process.execPath, ['-e',
+      'require(process.argv[1]).run("killed", {send: async () => { process.kill(process.pid, "SIGKILL"); }}).catch(() => process.exit(2))',
+      worker], { env: { ...process.env }, timeout: 10000 });
+    assert.equal(child.signal, 'SIGKILL');
+    const replay = await run('killed', options);
+    assert.equal(replay.status, 'running');
+    assert.equal(replay.replayed, true);
+    const same = await run('same-key', options);
+    assert.equal(same.status, 'failed');
+    assert.match(JSON.parse(same.summary_json).delivery.error, /ambiguous/);
+    const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
+    fs.writeFileSync(candidateFile, JSON.stringify({ ...data, attemptId: 'rotated-key' }));
+    const rotated = await run('new-key', options);
+    assert.equal(rotated.status, 'failed');
+    assert.equal(JSON.parse(rotated.summary_json).sends, null);
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: ledger });
+    try {
+      const attempts = db.prepare('SELECT attempt_key, status FROM delivery_attempts').all();
+      assert.equal(attempts.length, 1);
+      assert.equal(attempts[0].attempt_key, 'canary-1');
+      assert.equal(attempts[0].status, 'in_flight');
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
