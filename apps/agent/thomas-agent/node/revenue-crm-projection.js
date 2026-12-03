@@ -72,6 +72,10 @@ function recordFor(prospect, event, now, paymentReceipt = paymentReceiptFor(even
   const nextBestAction = doNotContact ? 'Do not contact.' : paymentReceipt
     ? 'Activate the customer, deliver value, and capture proof/outcome. Do not schedule a sales follow-up because payment occurred.'
     : ({
+      prospect: 'Verify public source, fit and contact route before drafting.',
+      verified: 'Prepare a proposal-only draft for human review.',
+      drafted: 'Await human review of the exact recipient and message. Do not send or schedule outreach.',
+      eligible: 'Eligibility is not approval. Require authenticated approval of the exact recipient and message before any delivery.',
       sent: 'Wait for reply or a genuinely new material reason to contact. Do not schedule an automatic sales follow-up.',
       replied: 'Continue discovery from the customer reply.',
       bounced: 'Do not contact.',
@@ -95,7 +99,7 @@ function recordFor(prospect, event, now, paymentReceipt = paymentReceiptFor(even
     created: prospect.created_at,
     updated: now,
     canonicalEventId: event.id,
-    ...((paymentReceipt || doNotContact) ? { nextFollowUp: '' } : {}),
+    ...((paymentReceipt || doNotContact || ['prospect', 'verified', 'drafted', 'eligible'].includes(prospect.state)) ? { nextFollowUp: '' } : {}),
     ...(paymentReceipt ? {
       lastPaymentAmountCents: paymentReceipt.amountCents,
       lastPaymentAmount: paymentReceipt.amount,
