@@ -14,6 +14,7 @@ import {
   normalizeCrmWarmth,
   parseCrmList,
   sanitizeCrmRecord,
+  isCrmSalesClosed,
   buildCrmRelationshipBoard,
 } from './crm-editing.js';
 import {
@@ -1063,13 +1064,8 @@ function comparePeopleByRecencyThenName(a, b) {
   return String(a?.name || '').localeCompare(String(b?.name || ''));
 }
 
-function isClosedStatus(status = '') {
-  const normalized = String(status || '').trim().toLowerCase();
-  return normalized === 'won' || normalized === 'lost';
-}
-
 function needsReplyResponse(record = {}) {
-  if (!record.lastReplyAt || isClosedStatus(record.status)) {
+  if (!record.lastReplyAt || isCrmSalesClosed(record)) {
     return false;
   }
   const lastReplyAt = new Date(record.lastReplyAt);
@@ -2094,7 +2090,7 @@ function renderSalesMoveRows(target, records, formatter) {
 }
 
 function renderSalesMoves() {
-  const people = state.board.people.filter(record => !isClosedStatus(record.status));
+  const people = state.board.people.filter(record => !isCrmSalesClosed(record));
   const todayKey = normalizeFollowUpInput(new Date().toISOString().slice(0, 10));
   const staleCutoff = Date.now() - (SALES_STALE_DAYS * 24 * 60 * 60 * 1000);
 
