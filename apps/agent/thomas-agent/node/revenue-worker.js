@@ -100,10 +100,32 @@ async function deliverCandidate(db, options = {}) {
   };
 }
 
+// Serialize worker admission across distinct triggers on this ledger. No
+// transaction is held across network I/O. A running receipt is a durable
+// barrier, not a lease: a crash requires independent reconciliation.
+function claimWorkerRun(db, triggerId) {
+  const trigger = String(triggerId || '').trim();
+  if (!trigger) throw new Error('triggerId is required');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare('SELECT * FROM revenue_runs WHERE trigger_id = ?').get(trigger);
+    const active = existing ? null : db.prepare("SELECT id FROM revenue_runs WHERE status = 'running' ORDER BY started_at, id LIMIT 1").get();
+    const result = existing ? { run: existing, replayed: true }
+      : active ? { blocked: true, activeRunId: active.id }
+      : startRun(db, { triggerId: trigger, releaseSha: releaseSha() });
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date.now()}`, options = {}) {
   const db = openLedger();
   try {
-    const started = startRun(db, { triggerId, releaseSha: releaseSha() });
+    const started = claimWorkerRun(db, triggerId);
+    if (started.blocked) return { status: 'blocked', reason: 'active_run_requires_reconciliation', activeRunId: started.activeRunId, replayed: false, sends: 0 };
     if (started.replayed) return { ...started.run, replayed: true };
     const deliveryEnabled = enabled(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED);
     let phase = 'inbox';
