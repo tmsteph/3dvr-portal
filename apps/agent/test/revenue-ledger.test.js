@@ -106,13 +106,17 @@ test('concurrent workers claim a trigger once and all others receive its durable
         } finally { db.close(); }
       `, { eval: true, workerData: { modulePath: require.resolve('../thomas-agent/node/revenue-ledger'), filePath, gate, releaseSha: 'worker-' + i } });
       workers.push(worker);
+      let receipt;
       worker.on('error', reject);
-      worker.on('exit', code => { if (code !== 0) reject(new Error('Worker exit ' + code)); });
+      worker.on('exit', code => {
+        if (code !== 0 || !receipt) reject(new Error('Worker exit without receipt: ' + code));
+        else resolve(receipt);
+      });
       worker.on('message', message => {
         if (message.ready) {
           ready += 1;
           if (ready === 6) { Atomics.store(signal, 0, 1); Atomics.notify(signal, 0); }
-        } else if (message.result) resolve(message.result);
+        } else if (message.result) receipt = message.result;
       });
     }));
     let ready = 0;
