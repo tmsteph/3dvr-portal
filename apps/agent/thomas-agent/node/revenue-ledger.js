@@ -213,11 +213,16 @@ function transitionProspect(db, input = {}) {
 function startRun(db, { triggerId, releaseSha } = {}) {
   const trigger = normalize(triggerId);
   if (!trigger) throw new Error('triggerId is required');
-  const replay = db.prepare('SELECT * FROM revenue_runs WHERE trigger_id = ?').get(trigger);
-  if (replay) return { run: replay, replayed: true };
   const run = { id: randomUUID(), trigger_id: trigger, release_sha: normalize(releaseSha) || 'unknown', status: 'running', started_at: new Date().toISOString(), finished_at: '', summary_json: '{}' };
-  db.prepare('INSERT INTO revenue_runs (id, trigger_id, release_sha, status, started_at, finished_at, summary_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...Object.values(run));
-  return { run, replayed: false };
+  // Claim the trigger atomically across processes. A competing or restarted
+  // worker gets the existing receipt, never permission to execute it again.
+  const result = db.prepare(`INSERT INTO revenue_runs
+    (id, trigger_id, release_sha, status, started_at, finished_at, summary_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(trigger_id) DO NOTHING`).run(...Object.values(run));
+  if (result.changes) return { run, replayed: false };
+  const replay = db.prepare('SELECT * FROM revenue_runs WHERE trigger_id = ?').get(trigger);
+  if (!replay) throw new Error('Existing run receipt unavailable');
+  return { run: replay, replayed: true };
 }
 
 function finishRun(db, { runId, status, summary } = {}) {
