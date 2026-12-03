@@ -454,7 +454,9 @@ const server = createServer(async (req, res) => {
       ref: RELEASE_REF,
       operatorApi: STANDBY_MODE ? 'standby' : 'native',
       organismRecall: STANDBY_MODE ? 'standby' : 'signed-owner',
-      standby: STANDBY_MODE
+      standby: STANDBY_MODE,
+      // Startup readiness only; never include storage paths or request data.
+      freeSiteStorageReady: Boolean(privateFreeSiteStore)
     });
   }
 
