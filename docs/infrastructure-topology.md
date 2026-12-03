@@ -151,6 +151,10 @@ Current verified provider inventory on 2026-09-04:
 
 Avoid background workers and repeated production builds on this 1 GB node.
 
+#### Newsletter store on DigitalOcean (selfhost.3dvr.tech)
+
+DO also hosts the newsletter/chat store (`3dvr-newsletter-store.service`, source in `services/newsletter-store/`, Postgres-backed, listening on `127.0.0.1:8787`). It is reachable only through the `selfhost.3dvr.tech` Caddy vhost, which routes `/api/newsletter/*` to it; the canonical block is `services/newsletter-store/Caddyfile`. The OVH portal calls this store for chat push subscriptions, chat message sync, and blog newsletter signups (`NEWSLETTER_STORE_URL=https://selfhost.3dvr.tech/api/newsletter`), so dropping the vhost when rewriting DO's Caddyfile silently breaks those `/api/trial` kinds with 503s (this happened on 2026-12-03: the edge rewrite had replaced the Caddyfile and the vhost was restored from the repo copy). Keep the selfhost block in DO's live Caddyfile.
+
 ### Hetzner — agent/worker node
 
 Keep the separately deployed `apps/agent` runtime here. Hetzner is the default **service home** for the Operator/Forge worker, campaign workers, scheduled agents, Open Runner, and similar background services. It is not the largest machine and must not be treated as the unconditional destination for heavy compute. Builds, browser batches, indexing, or model work require a live capacity check first; move, bound, queue, or postpone them when Hetzner is pressured.
