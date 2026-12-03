@@ -484,7 +484,9 @@ describe('CRM and Contacts import stories', () => {
           }, { lifecycle });
           const page = await context.newPage();
           await page.goto(baseUrl + '/crm/index.html?focus=lifecycle-fixture', { waitUntil: 'domcontentloaded' });
-          await page.waitForSelector('#crmDetailOverlay:not(.hidden)');
+          // The focus query highlights a card; it does not open its detail overlay.
+          await page.locator('#contactList [data-action="open-detail"][data-record-id="lifecycle-fixture"]').click({ timeout: 10000 });
+          await page.waitForSelector('#crmDetailOverlay:not(.hidden)', { timeout: 10000 });
           const input = page.locator('[data-draft-input][data-record-id="lifecycle-fixture"][data-draft-type="firstMessage"]');
           await input.fill('Synthetic unsent draft');
           for (const action of ['copy-draft', 'generate-draft', 'save-draft']) {
