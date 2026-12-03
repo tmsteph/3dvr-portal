@@ -98,10 +98,10 @@ test('outbox retry preserves canonical paid history and opt-out, even for an old
 test('payment-looking payloads are not positive payment evidence without a successful event and positive integer cents', () => {
   const { paymentReceiptFor } = require('../thomas-agent/node/revenue-crm-projection');
   for (const type of ['state_transition', 'payment_failed', 'legacy_import']) {
-    assert.equal(paymentReceiptFor({ type, payload_json: JSON.stringify({ payment: { amount_cents: 30000, plan: 'fixture' } }) }), null);
+    assert.equal(paymentReceiptFor({ type, payload_json: JSON.stringify({ payment: { amount_cents: 30000, plan: 'fixture', invoice_id: 'in_fixture' } }) }), null);
   }
   for (const amount of [0, -1, 0.5, null, true, [], 'invalid']) {
-    assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: amount, plan: 'fixture' } }) }), null);
+    assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: amount, plan: 'fixture', invoice_id: 'in_fixture' } }) }), null);
   }
 });
 
@@ -111,7 +111,7 @@ test('malformed successful-payment payloads do not poison later CRM projections'
   for (const payload_json of ['null', '[]', '{}', 'bad', 'true', '42', '"string"', '{"payment":[]}']) {
     assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json }), null);
   }
-  assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: '{"payment":{"amount_cents":30000}}' }).amountCents, 30000);
+  assert.equal(paymentReceiptFor({ type: 'payment_succeeded', payload_json: '{"payment":{"amount_cents":30000,"invoice_id":"in_fixture"}}' }).amountCents, 30000);
 });
 
 
@@ -120,7 +120,7 @@ test('a corrupt historical payment row cannot block projection of an older valid
   const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
   try {
     const prospect = createProspect(db, { name: 'Synthetic corrupt history', contact: 'corrupt@example.invalid' }).prospect;
-    const valid = transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'valid-payment', type: 'payment_succeeded', payload: { payment: { amount_cents: 30000 } } }).event;
+    const valid = transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'valid-payment', type: 'payment_succeeded', payload: { payment: { amount_cents: 30000, invoice_id: 'in_fixture' } } }).event;
     const corrupt = transitionProspect(db, { prospectId: prospect.id, toState: 'drafted', idempotencyKey: 'corrupt-payment', type: 'payment_succeeded' }).event;
     db.prepare('UPDATE revenue_events SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00Z', valid.id);
     db.prepare('UPDATE revenue_events SET payload_json = ?, created_at = ? WHERE id = ?').run('null', '2026-01-02T00:00:00Z', corrupt.id);
@@ -150,4 +150,18 @@ test('CRM projection keeps unacknowledged and partial writes pending', async () 
     assert.equal(result.succeeded, 1);
     assert.equal(pendingProjections(db).length, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+
+test('positive successful payments require a nonblank receipt reference and preserve invoice evidence', () => {
+  const { paymentReceiptFor } = require('../thomas-agent/node/revenue-crm-projection');
+  const event = payment => ({ id: 'payment', type: 'payment_succeeded', payload_json: JSON.stringify({ payment: { amount_cents: 30000, ...payment } }) });
+  for (const payment of [{}, { invoice_id: '   ' }, { payment_intent_id: true }, { invoice_id: {} }, { paymentIntentId: 42 }]) {
+    assert.equal(paymentReceiptFor(event(payment)), null);
+  }
+  assert.equal(paymentReceiptFor(event({ paymentIntentId: 'pi_fixture' })).paymentIntentId, 'pi_fixture');
+  const record = recordFor({ name: 'Fixture', contact: 'receipt@example.invalid', state: 'replied' }, event({ invoiceId: 'in_fixture' }), '2026-12-02T00:00:00Z');
+  assert.equal(record.status, 'Paid Customer');
+  assert.equal(record.stripeInvoiceId, 'in_fixture');
+  assert.equal(record.lastPaymentAmountCents, 30000);
 });
