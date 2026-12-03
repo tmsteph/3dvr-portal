@@ -69,14 +69,15 @@ async function deliverCandidate(db, options = {}) {
     return { attempted: 0, sends: 0, deliveryUncertain: true,
       error: 'Unresolved delivery reservation; reconciliation required' };
   }
-  const candidate = loadCandidate();
-  if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
-  // No trusted approval-to-message binding exists yet. The CLI has no
-  // transport injection; only isolated in-process tests inject a fake sender.
-  // Do not promote the prospect or reserve a delivery on this blocked path.
+  // Reject the disabled real transport before opening any candidate file.
+  // Malformed or inaccessible drafts must not interrupt inbox/CRM maintenance
+  // or make the run claim an unknown send count when no send was possible.
+  // Only isolated in-process tests inject a fake sender.
   if (typeof options.send !== 'function') {
     return { attempted: 0, sends: 0, error: 'Authenticated human approval required; legacy sender disabled' };
   }
+  const candidate = loadCandidate();
+  if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
   const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);

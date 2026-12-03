@@ -377,3 +377,55 @@ test('real worker CLI fails closed on an untrusted candidate even when delivery 
     } finally { db.close(); }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('unapproved malformed draft cannot interrupt no-send CRM maintenance', async () => {
+  const { createProspect } = require('../thomas-agent/node/revenue-ledger');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-malformed-approval-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const inbox = path.join(tmp, 'inbox.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: ledger,
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'true',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try {
+    fs.writeFileSync(candidateFile, '{');
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    const db = openLedger({ filePath: ledger });
+    try {
+      createProspect(db, { name: 'Existing fixture', contact: 'fixture@example.test',
+        sourceUrl: 'https://example.test', campaignId: 'fixture' });
+    } finally { db.close(); }
+    let writes = 0;
+    const result = await run('malformed-unapproved', { crm: {
+      write: async ({ records, touches }) => {
+        writes++;
+        assert.equal(records.length, 1);
+        assert.equal(touches.length, 1);
+        return { records: 1, touches: 1, errors: [] };
+      },
+    } });
+    const summary = JSON.parse(result.summary_json);
+    assert.equal(result.status, 'failed');
+    assert.equal(summary.sends, 0);
+    assert.match(summary.delivery.error, /Authenticated human approval required/);
+    assert.ok(writes > 0);
+    assert.equal(summary.crm.failed, 0);
+    const check = openLedger({ filePath: ledger });
+    try {
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 1);
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    } finally { check.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
