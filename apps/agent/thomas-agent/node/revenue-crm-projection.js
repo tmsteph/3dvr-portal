@@ -32,7 +32,11 @@ function paymentReceiptFor(event = {}) {
   const recurringCents = Number(payment.recurring_cents ?? payment.recurringCents ?? payment.plan_amount_cents);
   const hasAmount = Number.isSafeInteger(amountCents) && amountCents > 0;
   const hasRecurring = Number.isFinite(recurringCents) && recurringCents >= 0;
-  if (!hasAmount) return null;
+  const reference = value => typeof value === 'string' ? value.trim() : '';
+  const paymentIntentId = reference(payment.payment_intent_id) || reference(payment.paymentIntentId);
+  const invoiceId = reference(payment.invoice_id) || reference(payment.invoiceId);
+  // A ledger event is not sufficient evidence of collected revenue without a receipt reference.
+  if (!hasAmount || (!paymentIntentId && !invoiceId)) return null;
   return {
     amountCents: hasAmount ? amountCents : null,
     amount: hasAmount ? `${currency} ${(amountCents / 100).toFixed(2)}` : '',
@@ -41,7 +45,8 @@ function paymentReceiptFor(event = {}) {
     recurringCents: hasRecurring ? recurringCents : null,
     recurringValue: hasRecurring ? `${currency} ${(recurringCents / 100).toFixed(2)}` : '',
     plan: String(payment.plan || payment.plan_name || '').trim(),
-    paymentIntentId: String(payment.payment_intent_id || payment.paymentIntentId || '').trim(),
+    paymentIntentId,
+    invoiceId,
     subscriptionId: String(payment.subscription_id || payment.subscriptionId || '').trim(),
   };
 }
@@ -100,6 +105,7 @@ function recordFor(prospect, event, now, paymentReceipt = paymentReceiptFor(even
       recurringPlanValue: paymentReceipt.recurringValue,
       billingPlan: paymentReceipt.plan,
       stripePaymentIntentId: paymentReceipt.paymentIntentId,
+      stripeInvoiceId: paymentReceipt.invoiceId,
       stripeSubscriptionId: paymentReceipt.subscriptionId,
     } : {}),
   };
