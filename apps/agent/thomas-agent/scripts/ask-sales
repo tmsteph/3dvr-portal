@@ -12,7 +12,7 @@ if [ "$MODE" = "loop" ]; then
   for arg in "${@:2}"; do
     [ "$arg" = "--dry-run" ] && dry_run="yes"
   done
-  if [ "$dry_run" != "yes" ]; then
+  if ! [ "$dry_run" = "yes" ]; then
     printf '%s\n' 'Legacy sales loop is preview-only; use --dry-run. Canonical Operator owns live revenue state.' >&2
     exit 1
   fi
