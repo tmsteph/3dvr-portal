@@ -221,13 +221,15 @@ test('hard-killed worker cannot resend an ambiguous delivery with a fresh attemp
     assert.equal(replay.status, 'running');
     assert.equal(replay.replayed, true);
     const same = await run('same-key', options);
-    assert.equal(same.status, 'failed');
-    assert.match(JSON.parse(same.summary_json).delivery.error, /ambiguous/);
+    assert.equal(same.status, 'blocked');
+    assert.equal(same.activeRunId, replay.id);
+    assert.equal(same.sends, 0);
     const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
     fs.writeFileSync(candidateFile, JSON.stringify({ ...data, attemptId: 'rotated-key' }));
     const rotated = await run('new-key', options);
-    assert.equal(rotated.status, 'failed');
-    assert.equal(JSON.parse(rotated.summary_json).sends, null);
+    assert.equal(rotated.status, 'blocked');
+    assert.equal(rotated.activeRunId, replay.id);
+    assert.equal(rotated.sends, 0);
     assert.equal(calls, 0);
     const db = openLedger({ filePath: ledger });
     try {
@@ -258,4 +260,65 @@ test('reconciliation report fails closed on a missing ledger and never initializ
     assert.match(result.stderr, /Read-only reconciliation report unavailable/);
     assert.equal(fs.existsSync(path.dirname(ledger)), false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('different triggers cannot enter delivery while a worker owns the ledger', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-exclusive-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const inbox = path.join(tmp, 'inbox.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: ledger,
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'false',
+    THREEDVR_REVENUE_DAILY_SEND_LIMIT: '1',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let calls = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let first;
+  try {
+    candidate(candidateFile);
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    first = run('owner', { send: async () => {
+      calls += 1;
+      await gate;
+      return { acknowledged: true, messageId: 'synthetic', transport: 'test' };
+    } });
+    // run() reaches the awaited injected transport before yielding.
+    assert.equal(calls, 1);
+    const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
+    fs.writeFileSync(candidateFile, JSON.stringify({ ...data, name: 'Beta', contact: 'owner@beta.test', attemptId: 'beta' }));
+    const options = { send: async () => { calls += 1; return { acknowledged: true }; } };
+    const blocked = await run('competitor', options);
+    const replay = await run('owner', options);
+    assert.equal(blocked.status, 'blocked');
+    assert.equal(blocked.activeRunId, replay.id);
+    assert.equal(blocked.sends, 0);
+    assert.equal(replay.status, 'running');
+    assert.equal(replay.replayed, true);
+    assert.equal(calls, 1);
+    release();
+    assert.equal((await first).status, 'succeeded');
+    const retry = await run('competitor', options);
+    assert.equal(retry.status, 'succeeded');
+    assert.equal(JSON.parse(retry.summary_json).delivery.reason, 'quota exhausted');
+    assert.equal(calls, 1);
+    const db = openLedger({ filePath: ledger });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_runs').get().n, 2);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 1);
+    } finally { db.close(); }
+  } finally {
+    release();
+    if (first) await first.catch(() => {});
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
