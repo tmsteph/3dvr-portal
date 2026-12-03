@@ -140,3 +140,33 @@ test('concurrent workers claim a trigger once and all others receive its durable
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+
+test('legacy import cannot overwrite suppression committed immediately before its writer reservation', () => withLedger(db => {
+  const prospect = createProspect(db, { name: 'Synthetic import race', contact: 'import-race@example.invalid' }).prospect;
+  const filePath = db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let raced = false;
+    const connection = {
+      prepare: sql => db.prepare(sql),
+      exec(sql) {
+        if (sql === 'BEGIN IMMEDIATE' && !raced) {
+          raced = true;
+          transitionProspect(other, { prospectId: prospect.id, toState: 'suppressed', idempotencyKey: 'race:opt-out' });
+        }
+        return db.exec(sql);
+      },
+    };
+    assert.throws(() => importProspectState(connection, {
+      prospectId: prospect.id, toState: 'verified', idempotencyKey: 'race:legacy-verified',
+    }), /Cannot import verified over existing suppressed state/);
+    assert.equal(raced, true);
+    assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect.id).state, 'suppressed');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 1);
+    assert.equal(pendingProjections(db).length, 1);
+    assert.equal(JSON.parse(pendingProjections(db)[0].payload_json).state, 'suppressed');
+    // A rejected import releases the writer reservation.
+    other.exec('BEGIN IMMEDIATE; ROLLBACK');
+  } finally { other.close(); }
+}));
