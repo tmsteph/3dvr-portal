@@ -244,7 +244,12 @@ test('owned service process opens private store, replays accepted intake without
       }
       assert.ok(output.includes('listening on ' + origin), output);
       assert.ok(output.includes(JSON.stringify({ event: 'free-site-storage', ready: expectedReady })), output);
-      assert.equal((await fetch(origin + '/__3dvr-health', { signal: AbortSignal.timeout(3000) })).status, 200);
+      const health = await fetch(origin + '/__3dvr-health', { signal: AbortSignal.timeout(3000) });
+      assert.equal(health.status, 200);
+      const healthBody = await health.json();
+      assert.equal(healthBody.ok, true);
+      assert.equal(healthBody.freeSiteStorageReady, expectedReady);
+      assert.ok(!JSON.stringify(healthBody).includes(path), 'health must not reveal the database path');
       async function submit(key, changes = {}) {
         return fetch(origin + '/api/calendar/reminder-email', {
           method: 'POST',
