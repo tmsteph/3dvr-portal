@@ -300,3 +300,39 @@ test('writeCrmSync acknowledges a local Gun write and survives an independent pr
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+
+test('legacy CRM CLI refuses live writes and permits isolated preview', async () => {
+  const { spawnSync } = require('node:child_process');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-crm-preview-'));
+  try {
+    const script = require.resolve('../thomas-agent/node/crm-sync');
+    const leadsFile = path.join(tmp, 'leads.csv');
+    await writeFile(leadsFile, 'name,link,contact,status,date,variant\nSynthetic fixture,https://fixture.example,owner@fixture.example,new,,route=email\n');
+    const options = { cwd: tmp, encoding: 'utf8', timeout: 10000,
+      env: { PATH: process.env.PATH || '', NODE_ENV: 'test' } };
+    const args = ['--leads-file', leadsFile, '--no-outreach-log'];
+    for (const flags of [[], ['--include-all']]) {
+      const blocked = spawnSync(process.execPath, [script, ...args, ...flags], options);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /Legacy CRM sync is preview-only/);
+      assert.doesNotMatch(blocked.stdout, /CRM sync preview/);
+    }
+    const preview = spawnSync(process.execPath, [script, ...args, '--dry-run'], options);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /records=1/);
+    assert.match(preview.stdout, /CRM sync dry-run only/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('legacy sales loop rejects live mode before invoking autopilot', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-sales');
+  const result = spawnSync('bash', [script, 'loop'], {
+    encoding: 'utf8', timeout: 10000, env: { PATH: process.env.PATH || '', NODE_ENV: 'test' },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Legacy sales loop is preview-only/);
+});
