@@ -196,6 +196,8 @@ test('owned service process opens private store, replays accepted intake without
   writeFileSync(databasePath, '', { mode: 0o600 });
   const input = { clientKey: randomUUID(), name: 'Synthetic', email: 'synthetic@example.invalid', offer: 'Synthetic site', owner: 'owner@example.invalid' };
   const initial = openPrivateFreeSiteStore({ databasePath, releaseRoot });
+  const ambiguousInput = { ...input, clientKey: randomUUID() };
+  const interruptedInput = { ...input, clientKey: randomUUID() };
   let fakeSends = 0;
   try {
     const { requestId } = initial.store.reserve(input);
@@ -210,6 +212,17 @@ test('owned service process opens private store, replays accepted intake without
     });
     assert.equal(accepted.outcome, 'accepted');
     assert.equal(fakeSends, 2);
+    const ambiguous = initial.store.reserve(ambiguousInput).requestId;
+    let attempts = 0;
+    const uncertain = await sendFreeSiteIntake({
+      store: initial.store, requestId: ambiguous,
+      transport: { sendMail: async () => { attempts++; throw Error('synthetic timeout'); } },
+      ownerMail: { subject: 'Synthetic owner' }, confirmationMail: { subject: 'Synthetic confirmation' }
+    });
+    assert.equal(uncertain.outcome, 'owner-pending');
+    assert.equal(attempts, 1);
+    const interrupted = initial.store.reserve(interruptedInput).requestId;
+    assert.equal(initial.store.owners.begin(interrupted), true);
   } finally { initial.close(); }
 
   async function exercise(path, expectedReady, runChecks, portalRoot = activeRoot) {
@@ -285,6 +298,11 @@ test('owned service process opens private store, replays accepted intake without
     assert.equal((await replay.json()).confirmationSent, true);
     assert.equal((await submit(input.clientKey, { offer: 'Changed synthetic description' }, alias)).status, 409);
     assert.equal((await submit(randomUUID(), {}, alias)).status, 503);
+    for (const key of [ambiguousInput.clientKey, interruptedInput.clientKey]) {
+      const pending = await submit(key, {}, alias);
+      assert.equal(pending.status, 503);
+      assert.equal((await pending.json()).error, 'Request delivery is awaiting verification. Do not submit a new request.');
+    }
   }, rollbackRoot);
   await exercise(join(privateDir, 'missing.sqlite'), false, async submit => {
     for (const alias of ['/api/calendar/reminder-email', '/api/account-recovery-email']) {
@@ -294,8 +312,11 @@ test('owned service process opens private store, replays accepted intake without
     }
   }, rollbackRoot);
   const check = openPrivateFreeSiteStore({ databasePath, releaseRoot });
-  try { assert.equal(check.store.replayStatus(input), 'accepted'); }
-  finally { check.close(); }
+  try {
+    assert.equal(check.store.replayStatus(input), 'accepted');
+    assert.equal(check.store.replayStatus(ambiguousInput), 'pending');
+    assert.equal(check.store.replayStatus(interruptedInput), 'pending');
+  } finally { check.close(); }
 });
 
 test('private startup refuses unsafe SQLite recovery sidecars before SQLite touches them', async t => {
