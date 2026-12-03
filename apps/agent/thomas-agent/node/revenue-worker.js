@@ -1,13 +1,9 @@
 const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, resolveLedgerPath, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
 const { deliverProspect } = require('./revenue-delivery');
 const { consumeInboxState } = require('./revenue-inbox-consumer');
 const { projectPendingCrm } = require('./revenue-crm-projection');
-
-const execFileAsync = promisify(execFile);
 
 function releaseSha() {
   return String(process.env.THREEDVR_RELEASE_SHA || 'unknown').trim();
@@ -58,13 +54,9 @@ function prepareCandidate(db, candidate) {
   return { prospect: getProspect(db, prospect.id), eligible: prospect.state === 'eligible' };
 }
 
-async function sendCandidate(candidate) {
-  const script = require.resolve('./send-outreach-email');
-  const contact = String(candidate.contact).replace(/^mailto:/i, '');
-  const result = await execFileAsync(process.execPath, [
-    script, '--to', contact, '--subject', candidate.subject, '--text', candidate.body,
-  ], { timeout: Number.parseInt(process.env.THREEDVR_REVENUE_SEND_TIMEOUT_MS || '30000', 10) });
-  return { acknowledged: true, messageId: '', transport: 'portal', stdout: result.stdout };
+// Candidate files and the delivery flag are not authenticated human approval.
+async function sendCandidate() {
+  throw new Error('Authenticated human approval required; legacy sender disabled');
 }
 
 async function deliverCandidate(db, options = {}) {
@@ -79,6 +71,12 @@ async function deliverCandidate(db, options = {}) {
   }
   const candidate = loadCandidate();
   if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
+  // No trusted approval-to-message binding exists yet. The CLI has no
+  // transport injection; only isolated in-process tests inject a fake sender.
+  // Do not promote the prospect or reserve a delivery on this blocked path.
+  if (typeof options.send !== 'function') {
+    return { attempted: 0, sends: 0, error: 'Authenticated human approval required; legacy sender disabled' };
+  }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
   const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
@@ -95,7 +93,7 @@ async function deliverCandidate(db, options = {}) {
   const result = await deliverProspect(
     db,
     { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
-    () => (options.send || sendCandidate)(candidate),
+    () => options.send(candidate),
   );
   return {
     attempted: 1,

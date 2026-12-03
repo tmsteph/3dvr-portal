@@ -340,3 +340,40 @@ test('different triggers cannot enter delivery while a worker owns the ledger', 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('real worker CLI fails closed on an untrusted candidate even when delivery is enabled', async () => {
+  const { spawnSync } = require('node:child_process');
+  const { sendCandidate } = require('../thomas-agent/node/revenue-worker');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-approval-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const inbox = path.join(tmp, 'inbox.json');
+  try {
+    candidate(candidateFile);
+    fs.writeFileSync(candidateFile, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(candidateFile, 'utf8')),
+      approved: true, humanReviewRequired: false, approvedBy: 'owner',
+    }));
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    await assert.rejects(sendCandidate(), /Authenticated human approval required/);
+    const result = spawnSync(process.execPath, [require.resolve('../thomas-agent/node/revenue-worker'), 'unapproved'], {
+      env: { PATH: process.env.PATH || '', THREEDVR_REVENUE_LEDGER_FILE: ledger,
+        THREEDVR_INBOX_STATE_FILE: inbox, THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+        THREEDVR_REVENUE_DELIVERY_ENABLED: 'true', THREEDVR_CRM_PROJECTION_ENABLED: 'false' },
+      encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    const summary = JSON.parse(receipt.summary_json);
+    assert.equal(receipt.status, 'failed');
+    assert.equal(summary.sends, 0);
+    assert.equal(summary.delivery.attempted, 0);
+    assert.match(summary.delivery.error, /Authenticated human approval required/);
+    const db = openLedger({ filePath: ledger });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 0);
+    } finally { db.close(); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
