@@ -187,8 +187,10 @@ test('owned service process opens private store, replays accepted intake without
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const releaseRoot = join(root, 'releases');
   const activeRoot = join(releaseRoot, 'active');
+  const rollbackRoot = join(releaseRoot, 'rollback');
   const privateDir = join(root, 'private');
   mkdirSync(activeRoot, { recursive: true, mode: 0o700 });
+  mkdirSync(rollbackRoot, { recursive: true, mode: 0o700 });
   mkdirSync(privateDir, { mode: 0o700 });
   const databasePath = join(privateDir, 'intake.sqlite');
   writeFileSync(databasePath, '', { mode: 0o600 });
@@ -210,7 +212,7 @@ test('owned service process opens private store, replays accepted intake without
     assert.equal(fakeSends, 2);
   } finally { initial.close(); }
 
-  async function exercise(path, expectedReady, runChecks) {
+  async function exercise(path, expectedReady, runChecks, portalRoot = activeRoot) {
     const reservation = createServer();
     reservation.listen(0, '127.0.0.1');
     await once(reservation, 'listening');
@@ -224,7 +226,7 @@ test('owned service process opens private store, replays accepted intake without
         PATH: process.env.PATH || '/usr/bin:/bin',
         HOME: root, TMPDIR: root,
         HOST: '127.0.0.1', PORT: String(port),
-        PORTAL_ROOT: activeRoot,
+        PORTAL_ROOT: portalRoot,
         PORTAL_RATE_LIMIT_DB: ':memory:',
         AUTOMATION_FUNNEL_DB: join(root, 'funnel.sqlite'),
         PORTAL_FREE_SITE_INTAKE_DB: path,
@@ -250,8 +252,8 @@ test('owned service process opens private store, replays accepted intake without
       assert.equal(healthBody.ok, true);
       assert.equal(healthBody.freeSiteStorageReady, expectedReady);
       assert.ok(!JSON.stringify(healthBody).includes(path), 'health must not reveal the database path');
-      async function submit(key, changes = {}) {
-        return fetch(origin + '/api/calendar/reminder-email', {
+      async function submit(key, changes = {}, alias = '/api/calendar/reminder-email') {
+        return fetch(origin + alias, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
           body: JSON.stringify({ mode: 'free-site-request', name: input.name, email: input.email, offer: input.offer, ...changes }),
@@ -274,11 +276,23 @@ test('owned service process opens private store, replays accepted intake without
     // A new request cannot send: no SMTP credentials exist in the child.
     assert.equal((await submit(randomUUID())).status, 503);
   });
+  // Model a restart under a different release root, using the same candidate
+  // code and durable ledger. This is not proof of compatibility with a legacy SHA.
+  await exercise(databasePath, true, async submit => {
+    const alias = '/api/account-recovery-email';
+    const replay = await submit(input.clientKey, {}, alias);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).confirmationSent, true);
+    assert.equal((await submit(input.clientKey, { offer: 'Changed synthetic description' }, alias)).status, 409);
+    assert.equal((await submit(randomUUID(), {}, alias)).status, 503);
+  }, rollbackRoot);
   await exercise(join(privateDir, 'missing.sqlite'), false, async submit => {
-    const rejected = await submit(input.clientKey);
-    assert.equal(rejected.status, 503);
-    assert.equal((await rejected.json()).error, 'Free-site intake is temporarily unavailable.');
-  });
+    for (const alias of ['/api/calendar/reminder-email', '/api/account-recovery-email']) {
+      const rejected = await submit(input.clientKey, {}, alias);
+      assert.equal(rejected.status, 503);
+      assert.equal((await rejected.json()).error, 'Free-site intake is temporarily unavailable.');
+    }
+  }, rollbackRoot);
   const check = openPrivateFreeSiteStore({ databasePath, releaseRoot });
   try { assert.equal(check.store.replayStatus(input), 'accepted'); }
   finally { check.close(); }
