@@ -1,7 +1,8 @@
 const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
+const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, resolveLedgerPath, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
 const { deliverProspect } = require('./revenue-delivery');
 const { consumeInboxState } = require('./revenue-inbox-consumer');
 const { projectPendingCrm } = require('./revenue-crm-projection');
@@ -142,10 +143,42 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
   }
 }
 
-if (require.main === module) {
+// A diagnostic snapshot, not a recovery action. A running row may still have
+// a live owner, and attempts are not linked to runs in the current schema.
+function reconciliationReport(filePath = resolveLedgerPath()) {
+  const db = new DatabaseSync(filePath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON; BEGIN');
+    const running = db.prepare("SELECT count(*) AS total FROM revenue_runs WHERE status = 'running'").get().total;
+    const inFlight = db.prepare("SELECT count(*) AS total FROM delivery_attempts WHERE status = 'in_flight'").get().total;
+    const runs = db.prepare("SELECT id, started_at FROM revenue_runs WHERE status = 'running' ORDER BY started_at, id LIMIT 100").all();
+    const attempts = db.prepare("SELECT id, prospect_id, created_at FROM delivery_attempts WHERE status = 'in_flight' ORDER BY created_at, id LIMIT 100").all();
+    const report = {
+      mode: 'read-only-reconciliation',
+      running: { total: running, rows: runs, truncated: running > runs.length },
+      inFlight: { total: inFlight, rows: attempts, truncated: inFlight > attempts.length },
+      ownershipVerified: false,
+      transportVerified: false,
+      sends: null,
+      action: 'Verify worker ownership and transport evidence independently; do not automatically replay.',
+    };
+    db.exec('COMMIT');
+    return report;
+  } finally { db.close(); }
+}
+
+if (require.main === module && process.argv[2] === '--reconcile-report') {
+  try {
+    if (process.argv.length !== 3) throw new Error('Unexpected arguments');
+    console.log(JSON.stringify(reconciliationReport(), null, 2));
+  } catch {
+    console.error('Read-only reconciliation report unavailable');
+    process.exitCode = 1;
+  }
+} else if (require.main === module) {
   run(process.argv[2])
     .then(result => { console.log(JSON.stringify(result, null, 2)); process.exit(result.status === 'succeeded' ? 0 : 1); })
     .catch(error => { console.error(error); process.exit(1); });
 }
 
-module.exports = { deliverCandidate, loadCandidate, prepareCandidate, run, sendCandidate };
+module.exports = { deliverCandidate, loadCandidate, prepareCandidate, reconciliationReport, run, sendCandidate };
