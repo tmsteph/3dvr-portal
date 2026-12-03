@@ -3,8 +3,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-source "$SCRIPT_DIR/lib/platform.sh"
 MODE="${1:-general}"
+
+# Reject a legacy live loop before loading any user configuration.
+# This is also required for workers with no HOME in their environment.
+if [ "$MODE" = "loop" ]; then
+  dry_run="no"
+  for arg in "${@:2}"; do
+    [ "$arg" = "--dry-run" ] && dry_run="yes"
+  done
+  if [ "$dry_run" != "yes" ]; then
+    printf '%s\n' 'Legacy sales loop is preview-only; use --dry-run. Canonical Operator owns live revenue state.' >&2
+    exit 1
+  fi
+fi
+source "$SCRIPT_DIR/lib/platform.sh"
 
 case "$MODE" in
   status|summary|publish|help|-h|--help)
@@ -19,19 +32,9 @@ case "$MODE" in
   loop)
     shift || true
     cd "$ROOT"
-    dry_run="no"
-    for arg in "$@"; do
-      [ "$arg" = "--dry-run" ] && dry_run="yes"
-    done
-    # The legacy live loop must not execute autopilot before discovering
-    # that canonical ledger ownership forbids direct CRM sync.
-    if [ "$dry_run" = "yes" ]; then
-      "$SCRIPT_DIR/ask-autopilot" "$@"
-      "$SCRIPT_DIR/ask-crm-sync" --dry-run
-      exec node "$ROOT/node/sales-summary.js"
-    fi
-    printf '%s\n' 'Legacy sales loop is preview-only; use --dry-run. Canonical Operator owns live revenue state.' >&2
-    exit 1
+    "$SCRIPT_DIR/ask-autopilot" "$@"
+    "$SCRIPT_DIR/ask-crm-sync" --dry-run
+    exec node "$ROOT/node/sales-summary.js"
     ;;
   website)
     printf '%s\n' \
