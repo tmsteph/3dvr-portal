@@ -298,3 +298,34 @@ test('positive successful payments require a nonblank receipt reference and pres
   assert.equal(record.stripeInvoiceId, 'in_fixture');
   assert.equal(record.lastPaymentAmountCents, 30000);
 });
+
+test('CRM projection explicitly holds unsent leads for qualification and human approval', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-review-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic review fixture', contact: 'review@example.invalid' }).prospect;
+    const event = { id: 'fixture' };
+    const initial = recordFor(prospect, event, '2026-12-03T00:00:00Z');
+    assert.match(initial.nextBestAction, /Verify public source/);
+    assert.equal(initial.nextFollowUp, '');
+    for (const [state, expected] of [
+      ['verified', /proposal-only draft for human review/],
+      ['drafted', /Await human review of the exact recipient and message/],
+      ['eligible', /Eligibility is not approval/],
+      ['suppressed', /Do not contact/],
+    ]) {
+      transitionProspect(db, { prospectId: prospect.id, toState: state, idempotencyKey: 'review-' + state });
+      const records = [];
+      const result = await projectPendingCrm(db, { write: async payload => {
+        records.push(...payload.records);
+        return { records: 1, touches: 1, errors: [] };
+      } });
+      assert.equal(result.succeeded, 1);
+      assert.equal(result.failed, 0);
+      assert.equal(records[0].canonicalState, state);
+      assert.match(records[0].nextBestAction, expected);
+      assert.equal(records[0].nextFollowUp, '');
+      assert.notEqual(records[0].status, 'Warm - Waiting');
+    }
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
