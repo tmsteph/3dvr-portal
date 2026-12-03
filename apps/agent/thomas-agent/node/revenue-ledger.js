@@ -92,17 +92,32 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
   const key = normalize(attemptId);
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
-  const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
-  if (existing) return { attempt: existing, replayed: true };
-  const now = new Date().toISOString();
-  const attempt = {
-    id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
-    message_id: '', transport: '', error: '', created_at: now, updated_at: now,
-  };
-  db.prepare(`INSERT INTO delivery_attempts
-    (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
-  return { attempt, replayed: false };
+  // A new attempt key must not bypass a reservation left by a dead worker.
+  // Serialize the check and insert across SQLite connections.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
+    if (existing && existing.prospect_id !== prospect) throw new Error('Delivery attempt belongs to another prospect');
+    if (existing) {
+      db.exec('COMMIT');
+      return { attempt: existing, replayed: true };
+    }
+    const ambiguous = db.prepare("SELECT 1 FROM delivery_attempts WHERE prospect_id = ? AND status = 'in_flight' LIMIT 1").get(prospect);
+    if (ambiguous) throw new Error('Previous delivery attempt is ambiguous; reconciliation required');
+    const now = new Date().toISOString();
+    const attempt = {
+      id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
+      message_id: '', transport: '', error: '', created_at: now, updated_at: now,
+    };
+    db.prepare(`INSERT INTO delivery_attempts
+      (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
+    db.exec('COMMIT');
+    return { attempt, replayed: false };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function finishDeliveryAttempt(db, { attemptId, status, messageId = '', transport = '', error = '' } = {}) {
