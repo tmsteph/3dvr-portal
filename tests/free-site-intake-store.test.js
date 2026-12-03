@@ -225,7 +225,7 @@ test('owned service process opens private store, replays accepted intake without
     assert.equal(initial.store.owners.begin(interrupted), true);
   } finally { initial.close(); }
 
-  async function exercise(path, expectedReady, runChecks, portalRoot = activeRoot) {
+  async function exercise(path, expectedReady, runChecks, portalRoot = activeRoot, standby = false) {
     const reservation = createServer();
     reservation.listen(0, '127.0.0.1');
     await once(reservation, 'listening');
@@ -240,6 +240,7 @@ test('owned service process opens private store, replays accepted intake without
         HOME: root, TMPDIR: root,
         HOST: '127.0.0.1', PORT: String(port),
         PORTAL_ROOT: portalRoot,
+        PORTAL_STANDBY: standby ? 'true' : 'false',
         PORTAL_RATE_LIMIT_DB: ':memory:',
         AUTOMATION_FUNNEL_DB: join(root, 'funnel.sqlite'),
         PORTAL_FREE_SITE_INTAKE_DB: path,
@@ -264,6 +265,7 @@ test('owned service process opens private store, replays accepted intake without
       const healthBody = await health.json();
       assert.equal(healthBody.ok, true);
       assert.equal(healthBody.freeSiteStorageReady, expectedReady);
+      assert.equal(healthBody.standby, standby);
       assert.ok(!JSON.stringify(healthBody).includes(path), 'health must not reveal the database path');
       async function submit(key, changes = {}, alias = '/api/calendar/reminder-email') {
         return fetch(origin + alias, {
@@ -311,6 +313,18 @@ test('owned service process opens private store, replays accepted intake without
       assert.equal((await rejected.json()).error, 'Free-site intake is temporarily unavailable.');
     }
   }, rollbackRoot);
+  // A standby with valid storage must still block both aliases before dispatch.
+  await exercise(databasePath, true, async submit => {
+    for (const alias of ['/api/calendar/reminder-email', '/api/account-recovery-email']) {
+      for (const key of [input.clientKey, randomUUID()]) {
+        const rejected = await submit(key, {}, alias);
+        assert.equal(rejected.status, 503);
+        const body = await rejected.json();
+        assert.equal(body.standby, true);
+        assert.equal(body.safeMode, true);
+      }
+    }
+  }, rollbackRoot, true);
   const check = openPrivateFreeSiteStore({ databasePath, releaseRoot });
   try {
     assert.equal(check.store.replayStatus(input), 'accepted');
