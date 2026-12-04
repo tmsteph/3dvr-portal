@@ -435,6 +435,13 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(sqlite.readTask(racedId, opts).status, 'running');
   assert.equal(modelCalls, 2);
   assert.equal(await privateWorker.runOnce(workerQueue), 0);
+  // Release the fixture winner's slot via its own token before the next
+  // unrelated test. This does not fabricate a successful planner receipt.
+  const racedRecord = sqlite.readTask(racedId, opts);
+  assert.ok(sqlite.finishTask(racedId, 'fixture-winning-claim', {
+    ...racedRecord, status: 'skipped', updatedAt: new Date().toISOString(),
+    resultText: '', resultSummary: 'Synthetic claim race cleanup',
+  }, opts));
 
   // Do not widen recovery to uncertain Codex execution.
   const codex = await request({ ...enqueue, action: 'enqueue', requestId: 'fixture-uncertain-codex' });
