@@ -126,3 +126,30 @@ test('demo consumes the shared model for its desktop operations', () => {
   assert.match(demo, /DeskModel\.renameDesktop\(state/);
   assert.match(demo, /DeskModel\.setActive\(state, id\)/);
 });
+
+test('swipe classification: horizontal flicks only, left is next, right is previous', () => {
+  assert.equal(M.classifySwipe(-120, 10), 1); // swipe left -> next desktop
+  assert.equal(M.classifySwipe(120, -10), -1); // swipe right -> previous desktop
+  assert.equal(M.classifySwipe(-56, 0), 1); // exactly at the travel threshold
+  assert.equal(M.classifySwipe(-55, 0), 0); // too short to count
+  assert.equal(M.classifySwipe(0, -140), 0); // pure vertical scroll
+  assert.equal(M.classifySwipe(-120, 90), 0); // diagonal: not dominant enough (120 < 144)
+  assert.equal(M.classifySwipe(-120, 60), 1); // dominant horizontal (120 >= 96)
+  assert.equal(M.classifySwipe(NaN, 0), 0);
+  assert.equal(M.classifySwipe(-120, Infinity), 0);
+});
+
+test('phone shell: dots switcher, touch wiring, and 44px touch targets', () => {
+  const h = fs.readFileSync('3dvr-os/index.html', 'utf8');
+  const d = fs.readFileSync('3dvr-os/desktops.js', 'utf8');
+  assert.match(h, /id="desktop-dots"/); // top-bar switcher dots live in the page
+  assert.match(h, /class="desktop-dot/); // dot styling ships (base + phone rules)
+  assert.match(h, /\.desktop-dot\.active::after/); // the active desktop is marked
+  assert.match(h, /min-height:44px/); // primary phone targets are 44px tall
+  assert.match(h, /slide-next/); // switching has a visible transition
+  assert.match(d, /classifySwipe/); // gesture classification is the shared model fn
+  assert.match(d, /addEventListener\('touchstart'/);
+  assert.match(d, /addEventListener\('touchend'/);
+  assert.match(d, /getElementById\('desktop-dots'\)/);
+  assert.match(d, /'Switch to ' \+ d\.name/); // dots are labelled switch buttons
+});
