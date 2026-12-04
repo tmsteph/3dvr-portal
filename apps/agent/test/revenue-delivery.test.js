@@ -58,3 +58,46 @@ test('restart with an in-flight attempt quarantines ambiguity without resending'
     assert.match(result.error, /ambiguous/);
   } finally { value.close(); }
 });
+
+test('a committed opt-out before reservation prevents invoking the sender', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let raced = false;
+    const connection = {
+      prepare: sql => value.db.prepare(sql),
+      exec(sql) {
+        if (sql === 'BEGIN IMMEDIATE' && !raced) {
+          raced = true;
+          transitionProspect(other, { prospectId: value.prospect.id, toState: 'suppressed', idempotencyKey: 'opt-out' });
+        }
+        return value.db.exec(sql);
+      },
+    };
+    let calls = 0;
+    await assert.rejects(deliverProspect(connection, { prospectId: value.prospect.id, attemptId: 'stale' }, async () => {
+      calls++;
+      return { acknowledged: true };
+    }), /not eligible/);
+    assert.equal(raced, true);
+    assert.equal(calls, 0);
+    assert.equal(other.prepare('SELECT state FROM prospects WHERE id = ?').get(value.prospect.id).state, 'suppressed');
+    assert.equal(other.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    other.exec('BEGIN IMMEDIATE; ROLLBACK');
+  } finally { other.close(); value.close(); }
+});
+
+test('a new attempt key cannot send again after acknowledged delivery', async () => {
+  const value = fixture();
+  try {
+    const input = { prospectId: value.prospect.id, attemptId: 'first' };
+    let calls = 0;
+    const send = async () => { calls++; return { acknowledged: true, messageId: 'fixture', transport: 'test' }; };
+    assert.equal((await deliverProspect(value.db, input, send)).prospect.state, 'sent');
+    assert.equal((await deliverProspect(value.db, input, send)).replayed, true);
+    await assert.rejects(deliverProspect(value.db, { ...input, attemptId: 'second' }, send), /not eligible/);
+    assert.equal(calls, 1);
+    assert.equal(value.db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 1);
+  } finally { value.close(); }
+});
