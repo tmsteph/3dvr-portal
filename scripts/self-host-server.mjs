@@ -404,7 +404,7 @@ function rewriteForHost(url, host) {
   if (url.pathname === '/' && hostname === 'crm.3dvr.tech') return '/crm/index.html';
   if (url.pathname === '/' && hostname === 'purpose.3dvr.tech') return '/purpose/index.html';
   if (url.pathname === '/' && hostname === 'growth.3dvr.tech') return '/growth-desk/index.html';
-  if (url.pathname === '/' && hostname === 'danny.3dvr.tech') return '/danny/index.html';
+  if (url.pathname === '/' && hostname === 'danny.3dvr.tech') return '/public/danny/index.html';
   for (const [subdomain, prefix] of [['thomas-av.3dvr.tech','/thomas-av'], ['thomas-cs.3dvr.tech','/thomas-cs'], ['wenzo.3dvr.tech','/wenzo']]) {
     if (hostname === subdomain) return `${prefix}${url.pathname === '/' ? '/index.html' : url.pathname}`;
   }

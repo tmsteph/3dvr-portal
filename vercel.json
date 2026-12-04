@@ -549,6 +549,26 @@
     {
       "source": "/video/index.html",
       "destination": "/portal.3dvr.tech/video/index.html"
+    },
+    {
+      "source": "/dictionary",
+      "has": [
+        {
+          "type": "host",
+          "value": "danny.3dvr.tech"
+        }
+      ],
+      "destination": "/danny/dictionary/index.html"
+    },
+    {
+      "source": "/dictionary/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "danny.3dvr.tech"
+        }
+      ],
+      "destination": "/danny/dictionary/:path*"
     }
   ],
   "redirects": [
