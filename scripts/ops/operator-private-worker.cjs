@@ -93,9 +93,11 @@ async function runOnce(queue, { reconcileDrafts } = {}) {
   // Reuse the existing atomic claim, native executor, and private result storage.
   // Only expired, server-originated proposal-only local plans may be reclaimed.
   // Running/uncertain Codex and legacy relay tasks are never replayed.
-  await queue.runQueuedTask(task, options);
+  const result = await queue.runQueuedTask(task, options);
   if (reconcileDrafts) reconcileDrafts();
-  return 1;
+  // Listing is not a claim. A competing worker may have acquired the task
+  // after our snapshot; skipped work is not proof of local execution.
+  return result?.skipped ? 0 : 1;
 }
 
 async function main() {
