@@ -106,6 +106,8 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
     // A candidate may have been suppressed or sent since it was prepared.
     const current = getProspect(db, prospect);
     if (!current || current.state !== 'eligible') throw new Error('Prospect is not eligible for a new delivery attempt');
+    // Never reserve a new send against an unresolved historical email alias.
+    if (current.contact) findProspectByContact(db, current.contact);
     const ambiguous = db.prepare("SELECT 1 FROM delivery_attempts WHERE prospect_id = ? AND status = 'in_flight' LIMIT 1").get(prospect);
     if (ambiguous) throw new Error('Previous delivery attempt is ambiguous; reconciliation required');
     const now = new Date().toISOString();
@@ -152,14 +154,29 @@ function contactKey({ contact, sourceUrl, name } = {}) {
   return `source:${normalize(sourceUrl).toLowerCase()}|name:${normalize(name).toLowerCase()}`;
 }
 
+// Only bare email addresses and simple mailto aliases share an identity.
+// Keep historical keys readable without rewriting their events or receipts.
+function emailContactKeys(contact) {
+  const value = normalize(contact).toLowerCase().replace(/^mailto:/i, '');
+  if (!/^[^\s@?#:]+@[^\s@?#:]+\.[^\s@?#:]+$/.test(value)) return null;
+  return [contactKey({ contact: value }), contactKey({ contact: 'mailto:' + value })];
+}
+
+function lookupContactKeys(db, keys) {
+  const rows = db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 2`).all(...keys);
+  if (rows.length > 1) throw new Error('Ambiguous prospect contact; reconciliation required');
+  return rows[0] || null;
+}
+
 function getProspect(db, id) {
   return db.prepare('SELECT * FROM prospects WHERE id = ?').get(id) || null;
 }
 
 function createProspect(db, input = {}) {
   const now = new Date().toISOString();
-  const key = contactKey(input);
-  const existing = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+  const keys = emailContactKeys(input.contact) || [contactKey(input)];
+  const key = keys[0];
+  const existing = lookupContactKeys(db, keys);
   if (existing) return { prospect: existing, created: false };
   const prospect = {
     id: normalize(input.id) || randomUUID(), contact_key: key, name: normalize(input.name) || 'Unknown',
@@ -172,7 +189,7 @@ function createProspect(db, input = {}) {
   const inserted = db.prepare(`INSERT INTO prospects (id, contact_key, name, source_url, contact, state, campaign_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(contact_key) DO NOTHING`).run(...Object.values(prospect));
   if (!inserted.changes) {
-    const winner = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+    const winner = lookupContactKeys(db, keys);
     if (!winner) throw new Error('Concurrent prospect no longer available');
     return { prospect: winner, created: false };
   }
@@ -247,10 +264,8 @@ function finishRun(db, { runId, status, summary } = {}) {
 
 function findProspectByContact(db, contact) {
   const value = normalize(contact);
-  const keys = [contactKey({ contact: value })];
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) keys.push(contactKey({ contact: `mailto:${value}` }));
-  if (/^mailto:/i.test(value)) keys.push(contactKey({ contact: value.replace(/^mailto:/i, '') }));
-  return db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 1`).get(...new Set(keys)) || null;
+  if (!value) return null;
+  return lookupContactKeys(db, emailContactKeys(value) || [contactKey({ contact: value })]);
 }
 
 function pendingProjections(db, limit = 100) {
