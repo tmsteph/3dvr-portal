@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect, importProspectState } = require('../thomas-agent/node/revenue-ledger');
+const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect, importProspectState, findProspectByContact, reserveDeliveryAttempt } = require('../thomas-agent/node/revenue-ledger');
 
 function withLedger(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-ledger-'));
@@ -196,4 +196,35 @@ test('concurrent contact discovery returns the existing suppressed prospect with
     assert.equal(pendingProjections(db).length, 1);
     assert.throws(() => createProspect(db, { id: winner.id, contact: 'different@example.invalid' }), /UNIQUE constraint failed/);
   } finally { other.close(); }
+}));
+
+test('plain and mailto discovery share one prospect including a historical alias and opt-out', () => withLedger(db => {
+  const original = createProspect(db, { contact: 'mailto:legacy@example.invalid' }).prospect;
+  // Simulate the key persisted by an earlier release.
+  db.prepare('UPDATE prospects SET contact_key = ? WHERE id = ?').run('contact:mailto:legacy@example.invalid', original.id);
+  transitionProspect(db, { prospectId: original.id, toState: 'suppressed', idempotencyKey: 'legacy:optout' });
+  const alias = createProspect(db, { contact: ' LEGACY@example.invalid ' });
+  assert.equal(alias.created, false);
+  assert.equal(alias.prospect.id, original.id);
+  assert.equal(alias.prospect.state, 'suppressed');
+  assert.equal(findProspectByContact(db, 'mailto:legacy@example.invalid').id, original.id);
+  const fresh = createProspect(db, { contact: 'mailto:fresh@example.invalid' }).prospect;
+  assert.equal(createProspect(db, { contact: 'FRESH@example.invalid' }).prospect.id, fresh.id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 2);
+}));
+
+test('historical duplicate aliases block lookup, new discovery and delivery without changing either record', () => withLedger(db => {
+  const a = createProspect(db, { contact: 'dupe@example.invalid' }).prospect;
+  transitionProspect(db, { prospectId: a.id, toState: 'verified', idempotencyKey: 'dupe:verified' });
+  transitionProspect(db, { prospectId: a.id, toState: 'eligible', idempotencyKey: 'dupe:eligible' });
+  const b = createProspect(db, { contact: 'old@example.invalid' }).prospect;
+  db.prepare('UPDATE prospects SET contact_key = ?, contact = ? WHERE id = ?').run('contact:mailto:dupe@example.invalid', 'mailto:dupe@example.invalid', b.id);
+  transitionProspect(db, { prospectId: b.id, toState: 'suppressed', idempotencyKey: 'dupe:optout' });
+  assert.throws(() => findProspectByContact(db, 'dupe@example.invalid'), /Ambiguous prospect contact/);
+  assert.throws(() => createProspect(db, { contact: 'mailto:dupe@example.invalid' }), /Ambiguous prospect contact/);
+  assert.throws(() => reserveDeliveryAttempt(db, { prospectId: a.id, attemptId: 'dupe:send' }), /Ambiguous prospect contact/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+  assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(b.id).state, 'suppressed');
+  assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(a.id).state, 'eligible');
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
 }));
