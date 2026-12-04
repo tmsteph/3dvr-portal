@@ -410,6 +410,32 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.match(rejected.data.record.error, /no fallback/);
   assert.equal(modelCalls, 2);
 
+  // Two workers can list the same signed task before either claims it.
+  // Use the actual SQLite queue to claim it between listing and execution.
+  const raced = await request({ ...enqueue, requestId: 'fixture-plan-claim-race' });
+  assert.equal(raced.statusCode, 202);
+  const racedId = raced.data.record.id;
+  let reconciled = 0;
+  const competingQueue = {
+    ...workerQueue,
+    async runQueuedTask(record, options) {
+      assert.equal(record.id, racedId);
+      assert.ok(sqlite.claimTask(record.id, 'fixture-winning-claim',
+        'other-worker', Date.now() + 60000, Date.now(), opts));
+      const result = await workerQueue.runQueuedTask(record, options);
+      assert.equal(result.skipped, true);
+      assert.match(result.reason, /claimed by another worker/);
+      return result;
+    },
+  };
+  assert.equal(await privateWorker.runOnce(competingQueue, {
+    reconcileDrafts: () => { reconciled++; },
+  }), 0);
+  assert.equal(reconciled, 1);
+  assert.equal(sqlite.readTask(racedId, opts).status, 'running');
+  assert.equal(modelCalls, 2);
+  assert.equal(await privateWorker.runOnce(workerQueue), 0);
+
   // Do not widen recovery to uncertain Codex execution.
   const codex = await request({ ...enqueue, action: 'enqueue', requestId: 'fixture-uncertain-codex' });
   assert.equal(codex.statusCode, 202);
