@@ -39,3 +39,34 @@ test('inbox projection bridges legacy mailto contact identities', () => {
     assert.equal(result.prospect.state, 'bounced');
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('multi-recipient delivery failure projects each prospect once, including historical replay', () => {
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-multi-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const contacts = ['first@example.invalid', 'second@example.invalid', 'third@example.invalid'];
+    const prospects = contacts.map((contact, index) => {
+      const prospect = createProspect(db, { name: 'Synthetic ' + index, contact }).prospect;
+      for (const state of ['verified', 'eligible', 'sent']) {
+        transitionProspect(db, { prospectId: prospect.id, toState: state, idempotencyKey: index + ':' + state });
+      }
+      return prospect;
+    });
+    // Simulate an older run that processed only the first recipient before
+    // the unscoped idempotency key blocked the remainder.
+    transitionProspect(db, { prospectId: prospects[0].id, toState: 'bounced',
+      type: 'inbox_bounced', idempotencyKey: 'inbox:fixture-dsn:bounced' });
+    const file = path.join(tmp, 'inbox.json');
+    fs.writeFileSync(file, JSON.stringify({ messages: {
+      'fixture-dsn': { bounceEmails: contacts, subject: 'Delivery failure', from: 'mailer-daemon' },
+    } }));
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, errors: [] });
+      for (const p of prospects) assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state, 'bounced');
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 3);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM projection_outbox').get().n, 12);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    }
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
