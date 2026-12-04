@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Weekly Checkpoint v0.0.74 (Week of November 30, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #8b5cf6; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.73.html">Previous checkpoint</a>
+    <span>Current checkpoint</span>
+  </nav>
+  <h1>Weekly Checkpoint v0.0.74</h1>
+  <div class="tag">Week of November 30, 2026</div>
+  <div class="section">
+    <h2>Release cadence</h2>
+    <p><strong>Current weekly checkpoint · validation pending</strong></p>
+    <p>Partial week, recorded December 3, 2026. Weeks use America/Los_Angeles, Monday through Sunday. Development history is distinct from a stable release.</p>
+  </div>
+  <div class="section">
+    <h2>The story this week</h2>
+    <ul>
+      <li><strong>Freelancer pilot.</strong> The <a href="../crew-availability/pilot.html">Founding Crew pilot</a> brings existing tools together, with a Digital Twin entry and roadmap (<a href="https://github.com/tmsteph/3dvr-portal/pull/4087">#4087</a>). The <a href="../crew-availability/history-review.html">private work-history reviewer</a> supports reviewing candidate records locally and an explicit export (<a href="https://github.com/tmsteph/3dvr-portal/pull/4086">#4086</a>). No automatic account provisioning or work-history verification is implied.</li>
+      <li><strong>Everyday home.</strong> The <a href="../life/">Life command center</a> organizes work and personal areas and exposes schedule refresh more clearly (<a href="https://github.com/tmsteph/3dvr-portal/pull/4075">#4075</a>, <a href="https://github.com/tmsteph/3dvr-portal/pull/4078">#4078</a>). A visual polish pass also merged (<a href="https://github.com/tmsteph/3dvr-portal/pull/4099">#4099</a>).</li>
+      <li><strong>Operator navigation.</strong> The main Portal Operator uses a source-verified app catalog for navigation recommendations (<a href="https://github.com/tmsteph/3dvr-portal/pull/4076">#4076</a>). Authenticated cross-device task execution remains a separate acceptance gate.</li>
+      <li><strong>OpenShow.</strong> The <a href="../show-control/">show-control workbench</a> gained quick-start links, a mobile navigation fix, and public demo and hardware setup routes (<a href="https://github.com/tmsteph/3dvr-portal/pull/4077">#4077</a>, <a href="https://github.com/tmsteph/3dvr-portal/pull/4080">#4080</a>, <a href="https://github.com/tmsteph/3dvr-portal/pull/4081">#4081</a>). Hardware experiments are not a claim of unattended production show readiness.</li>
+    </ul>
+  </div>
+  <div class="section">
+    <h2>Validation status</h2>
+    <p>Public pilot, Digital Twin and history-review pages were independently checked on December 3; a fictional work record was reviewed in a browser, with export enabled. The OpenShow public demo and hardware pages and Life home were also spot-checked earlier in the week. This does not establish authenticated external account sync, hardware coverage, or deployment of every later merge.</p>
+    <p>The latest inspected main commit <a href="https://github.com/tmsteph/3dvr-portal/commit/a8d0f16ba6b9e97e86a683095934726e681c4dce">a8d0f16</a> has a successful <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/47216402625">Playwright check</a> but a failed <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/47216402536">production workflow</a>. Full weekly acceptance and stable promotion remain unverified.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>The Portal is becoming a practical place to organize independent work, daily schedules and show-control experiments. This is a development checkpoint, not a certified stable release.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+  <script defer src="/issue-launcher.js"></script>
+</body>
+</html>
