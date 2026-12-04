@@ -65,6 +65,16 @@
     const next = state.desktops[idx + (dir < 0 ? -1 : 1)];
     return next ? next.id : null;
   }
+  // Touch flicks: a horizontal-dominant travel of at least 56px counts as a
+  // swipe. Returns 1 for "next desktop" (swipe left), -1 for "previous"
+  // (swipe right), 0 for anything else — vertical scrolls inside windows
+  // must never switch desktops, so dominance is strict.
+  function classifySwipe(dx, dy) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return 0;
+    if (Math.abs(dx) < 56) return 0;
+    if (Math.abs(dx) < Math.abs(dy) * 1.6) return 0;
+    return dx < 0 ? 1 : -1;
+  }
   function assignWindow(state, app, desktopId) {
     if (!state.desktops.some(d => d.id === desktopId)) return false;
     state.assignments[app] = desktopId;
@@ -89,7 +99,7 @@
       };
     } catch { return fallback; }
   }
-  const model = { STORAGE_KEY, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, assignWindow, desktopOf, serialize, deserialize };
+  const model = { STORAGE_KEY, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosDesktops = model;
   if (!root.document) return;
@@ -102,6 +112,7 @@
   const windows = [...workspace.querySelectorAll('.window')];
   const cardsEl = doc.getElementById('desktop-cards');
   const nameEl = doc.getElementById('current-desktop');
+  const dotsEl = doc.getElementById('desktop-dots');
   const toastEl = doc.getElementById('toast');
   const toast = msg => {
     if (!toastEl) return;
@@ -124,6 +135,19 @@
     state.openApps = windows.filter(w => w.classList.contains('open')).map(w => w.dataset.app);
     try { root.localStorage.setItem(STORAGE_KEY, serialize(state)); } catch { /* storage unavailable: session-only desktops */ }
   }
+  function renderDots() {
+    if (!dotsEl) return;
+    dotsEl.innerHTML = '';
+    for (const d of state.desktops) {
+      const dot = doc.createElement('button');
+      dot.type = 'button';
+      dot.className = 'desktop-dot' + (d.id === state.activeId ? ' active' : '');
+      dot.setAttribute('aria-label', 'Switch to ' + d.name);
+      if (d.id === state.activeId) dot.setAttribute('aria-current', 'true');
+      dot.addEventListener('click', () => switchDesktop(d.id));
+      dotsEl.appendChild(dot);
+    }
+  }
   function render() {
     for (const win of windows) {
       const app = win.dataset.app;
@@ -131,10 +155,21 @@
     }
     const active = state.desktops.find(d => d.id === state.activeId);
     if (nameEl && active) { nameEl.textContent = active.name; nameEl.title = 'Current desktop — open the desktops view'; }
+    renderDots();
     if (overlay.classList.contains('open')) renderCards();
   }
+  function animateSwitch(dir) {
+    workspace.classList.remove('slide-next', 'slide-prev');
+    void workspace.offsetWidth; // restart the animation when switching rapidly
+    workspace.classList.add(dir > 0 ? 'slide-next' : 'slide-prev');
+    clearTimeout(animateSwitch._t);
+    animateSwitch._t = setTimeout(() => workspace.classList.remove('slide-next', 'slide-prev'), 280);
+  }
   function switchDesktop(id) {
+    const from = state.desktops.findIndex(d => d.id === state.activeId);
     if (!setActive(state, id)) return;
+    const to = state.desktops.findIndex(d => d.id === state.activeId);
+    if (from >= 0 && to !== from) animateSwitch(to > from ? 1 : -1);
     render(); save();
   }
   function stepDesktop(dir, moveFocused) {
@@ -308,4 +343,39 @@
     if (!wasAlone) return;
     overlay.classList.contains('open') ? closeOverlay() : openOverlay();
   });
+
+  /* ----- touch -----
+     Phones have no Ctrl+Alt, so switching needs a gesture that cannot fight
+     the vertical scrolling inside windows. A horizontal flick counts when it
+     starts on the top bar, on the empty desktop background, or within 28px
+     of either screen edge; classifySwipe() rejects anything vertical-ish.
+     The always-available touch doors are the top-bar dots, the desktop-name
+     pill (opens the overlay), and the overlay's full-width cards. */
+  const desktopEl = doc.getElementById('desktop');
+  if (desktopEl) {
+    let touchStart = null;
+    desktopEl.addEventListener('touchstart', event => {
+      if (event.touches.length !== 1) { touchStart = null; return; }
+      const t = event.touches[0];
+      touchStart = {
+        x: t.clientX, y: t.clientY, target: event.target,
+        edge: Math.min(t.clientX, root.innerWidth - t.clientX) <= 28,
+      };
+    }, { passive: true });
+    desktopEl.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
+    desktopEl.addEventListener('touchend', event => {
+      if (!touchStart) return;
+      const start = touchStart; touchStart = null;
+      if (overlay.classList.contains('open')) return;
+      if (doc.querySelector('.palette-wrap.open')) return;
+      const t = event.changedTouches[0];
+      const dir = classifySwipe(t.clientX - start.x, t.clientY - start.y);
+      if (!dir) return;
+      const el = start.target;
+      const inTopbar = Boolean(el.closest && el.closest('.topbar'));
+      const onBackground = el === workspace || Boolean(el.closest && el.closest('.welcome'));
+      if (!inTopbar && !onBackground && !start.edge) return;
+      stepDesktop(dir, false);
+    }, { passive: true });
+  }
 })(globalThis);
