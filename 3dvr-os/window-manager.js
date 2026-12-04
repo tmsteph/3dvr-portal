@@ -41,6 +41,14 @@
   function apply(win, box) {
     for (const key of ['left', 'top', 'width', 'height']) win.style[key] = `${box[key]}px`;
   }
+  function syncArrangeButtons(win) {
+    const state = states.get(win);
+    if (!state || !state.buttons) return;
+    // Restore only exists once a window is arranged; Maximize is meaningless
+    // while the window is already maximized. Everything else always applies.
+    state.buttons.restore.hidden = !state.mode;
+    state.buttons.maximize.hidden = state.mode === 'maximize';
+  }
   function arrange(win, mode) {
     if (root.innerWidth <= 680) return; // Mobile uses full-window presentation.
     const state = states.get(win);
@@ -52,6 +60,7 @@
       state.mode = mode;
       apply(win, layout(mode, area()));
     }
+    syncArrangeButtons(win);
   }
   for (const win of windows) {
     const state = { mode: '', saved: null, drag: null };
@@ -63,12 +72,21 @@
       wasOpen = isOpen;
     }).observe(win, { attributes: true, attributeFilter: ['class'] });
     const bar = win.querySelector('.titlebar'), controls = win.querySelector('.window-actions');
+    state.buttons = {};
     for (const [mode, label, glyph] of [['left','Tile left','◧'],['right','Tile right','◨'],['maximize','Maximize','□'],['restore','Restore','↙']]) {
       const button = doc.createElement('button');
       button.type = 'button'; button.textContent = glyph; button.className = 'window-arrange';
       button.title = label; button.setAttribute('aria-label', label);
       button.addEventListener('click', () => arrange(win, mode));
       controls.insertBefore(button, controls.firstChild);
+      state.buttons[mode] = button;
+    }
+    syncArrangeButtons(win);
+    // Minimize/close ship with aria-labels only; mirror them into tooltips so
+    // hovering a control says what it does.
+    for (const btn of bar.querySelectorAll('button')) {
+      const label = btn.getAttribute('aria-label');
+      if (label && !btn.title) btn.title = label;
     }
     bar.addEventListener('pointerdown', event => {
       if (event.target.closest('button') || event.button !== 0 || root.innerWidth <= 680) return;
