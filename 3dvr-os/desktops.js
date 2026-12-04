@@ -75,6 +75,25 @@
     if (Math.abs(dx) < Math.abs(dy) * 1.6) return 0;
     return dx < 0 ? 1 : -1;
   }
+  // Desktop backgrounds: 'calm' is the built-in gradient (no image); the
+  // nature set ships as web-sized pictures under 3dvr-os/wallpapers/.
+  const BACKGROUND_KEY = 'daedalos.background.v1';
+  const HINT_KEY = 'daedalos.hint.v1';
+  const BACKGROUNDS = [
+    { id: 'calm', name: 'Calm', file: null },
+    { id: 'redwoods', name: 'Redwood forest', file: 'wallpapers/redwoods.jpg' },
+    { id: 'coast', name: 'Torrey coast', file: 'wallpapers/coast.jpg' },
+    { id: 'food-forest', name: 'Food forest', file: 'wallpapers/food-forest.jpg' },
+    { id: 'lake', name: 'Sierra lake', file: 'wallpapers/lake.jpg' },
+    { id: 'canyon', name: 'Desert canyon', file: 'wallpapers/canyon.jpg' },
+    { id: 'night', name: 'Night hills', file: 'wallpapers/night.jpg' },
+  ];
+  function backgroundById(id) {
+    return BACKGROUNDS.find(b => b.id === id) || BACKGROUNDS[0];
+  }
+  function isValidBackground(id) {
+    return BACKGROUNDS.some(b => b.id === id);
+  }
   function assignWindow(state, app, desktopId) {
     if (!state.desktops.some(d => d.id === desktopId)) return false;
     state.assignments[app] = desktopId;
@@ -99,7 +118,7 @@
       };
     } catch { return fallback; }
   }
-  const model = { STORAGE_KEY, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
+  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, backgroundById, isValidBackground, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosDesktops = model;
   if (!root.document) return;
@@ -313,6 +332,126 @@
     restoring = false;
   }
   render(); save();
+
+  /* ----- backgrounds, desktop icons, right-click menu, first-run hint ----- */
+  const shell = doc.getElementById('desktop');
+
+  /* Backgrounds: the choice persists like the desktops do (device-local,
+     daedalos.*). 'calm' keeps the built-in gradient; a picture gets a dark
+     scrim over it so the welcome text and top bar stay legible. */
+  let backgroundId = 'calm';
+  try { backgroundId = backgroundById(root.localStorage.getItem(BACKGROUND_KEY)).id; } catch { backgroundId = 'calm'; }
+  const bgPicker = doc.getElementById('bg-picker');
+  const bgOptions = doc.getElementById('bg-options');
+  function renderBackgroundOptions() {
+    if (!bgOptions) return;
+    bgOptions.innerHTML = '';
+    for (const bg of BACKGROUNDS) {
+      const opt = doc.createElement('button');
+      opt.type = 'button';
+      opt.className = 'bg-option' + (bg.id === backgroundId ? ' active' : '');
+      opt.setAttribute('aria-pressed', String(bg.id === backgroundId));
+      if (bg.file) {
+        const img = doc.createElement('img');
+        img.src = bg.file; img.alt = ''; img.loading = 'lazy';
+        opt.appendChild(img);
+      } else {
+        const sw = doc.createElement('span'); sw.className = 'bg-swatch calm'; opt.appendChild(sw);
+      }
+      const label = doc.createElement('span'); label.className = 'bg-name'; label.textContent = bg.name;
+      opt.appendChild(label);
+      opt.addEventListener('click', () => applyBackground(bg.id, true));
+      bgOptions.appendChild(opt);
+    }
+  }
+  function applyBackground(id, announce) {
+    const bg = backgroundById(id);
+    backgroundId = bg.id;
+    if (shell) {
+      if (bg.file) {
+        shell.classList.add('has-wallpaper');
+        shell.style.backgroundImage = 'linear-gradient(rgba(7,10,11,.42), rgba(7,10,11,.58)), url("' + bg.file + '")';
+      } else {
+        shell.classList.remove('has-wallpaper');
+        shell.style.backgroundImage = '';
+      }
+    }
+    try { root.localStorage.setItem(BACKGROUND_KEY, bg.id); } catch { /* storage unavailable: session-only background */ }
+    renderBackgroundOptions();
+    if (announce) toast('Background: ' + bg.name);
+  }
+  function openBackgroundPicker() { renderBackgroundOptions(); bgPicker?.classList.add('open'); }
+  function closeBackgroundPicker() { bgPicker?.classList.remove('open'); }
+  doc.getElementById('bg-close')?.addEventListener('click', closeBackgroundPicker);
+  doc.getElementById('bg-open')?.addEventListener('click', () => { closeOverlay(); openBackgroundPicker(); });
+  bgPicker?.addEventListener('pointerdown', event => { if (event.target === bgPicker) closeBackgroundPicker(); });
+  applyBackground(backgroundId, false);
+
+  /* Desktop icons: the same door as the dock — opening an app that lives on
+     another desktop switches to that desktop first. */
+  doc.getElementById('desktop-icons')?.addEventListener('click', event => {
+    if (restoring) return;
+    const btn = event.target.closest('[data-open]');
+    if (!btn) return;
+    const target = desktopOf(state, btn.dataset.open);
+    if (target !== state.activeId) switchDesktop(target);
+    if (!state.assignments[btn.dataset.open]) { assignWindow(state, btn.dataset.open, state.activeId); save(); }
+  }, true);
+
+  /* Right-click menu on the desktop background (windows, the dock, and the
+     top bar keep their own behaviour). */
+  const menu = doc.createElement('div');
+  menu.className = 'context-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Desktop menu');
+  menu.hidden = true;
+  for (const [label, run] of [
+    ['Activities — all desktops', () => openOverlay()],
+    ['Add desktop', () => {
+      const d = addDesktop(state, 'Desktop ' + state.desktops.length);
+      render(); save();
+      toast(d.name + ' added — Ctrl+Alt+→ visits it');
+    }],
+    ['Change background…', () => openBackgroundPicker()],
+    ['Fullscreen', () => toggleFullscreen()],
+  ]) {
+    const item = doc.createElement('button');
+    item.type = 'button'; item.className = 'context-item'; item.textContent = label;
+    item.setAttribute('role', 'menuitem');
+    item.addEventListener('click', () => { closeMenu(); run(); });
+    menu.appendChild(item);
+  }
+  doc.body.appendChild(menu);
+  function closeMenu() { menu.hidden = true; }
+  function openMenu(x, y) {
+    menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(x, root.innerWidth - w - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, root.innerHeight - h - 8)) + 'px';
+    menu.querySelector('.context-item')?.focus();
+  }
+  doc.addEventListener('contextmenu', event => {
+    const t = event.target;
+    if (!shell || !shell.contains(t)) return;
+    if (t.closest('.window, .dock, .topbar, .desktops-overlay, .palette-wrap, .bg-picker, .first-run-hint, .context-menu')) return;
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY);
+  });
+  doc.addEventListener('pointerdown', event => { if (!menu.hidden && !menu.contains(event.target)) closeMenu(); });
+  doc.addEventListener('keydown', event => { if (event.key === 'Escape') { closeMenu(); closeBackgroundPicker(); } });
+  root.addEventListener('resize', closeMenu);
+
+  /* First-run hint: teaches the handful of gestures once, then goes away. */
+  const hint = doc.getElementById('first-run-hint');
+  if (hint) {
+    let seen = false;
+    try { seen = root.localStorage.getItem(HINT_KEY) === 'seen'; } catch { seen = false; }
+    if (!seen && root.innerWidth > 680) hint.hidden = false;
+    doc.getElementById('hint-dismiss')?.addEventListener('click', () => {
+      hint.hidden = true;
+      try { root.localStorage.setItem(HINT_KEY, 'seen'); } catch { /* storage unavailable */ }
+    });
+  }
 
   /* ----- keyboard ----- */
   let metaAlone = false;

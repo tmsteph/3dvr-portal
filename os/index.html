@@ -74,6 +74,14 @@
 
   .name { flex: 0 0 auto; font-weight: 750; font-size: 1rem; letter-spacing: .01em; line-height: 1.15; }
   .sub { flex: 0 0 auto; font-size: .72rem; color: #9fb4d8; line-height: 1.25; }
+
+  /* Phones get five short rows in a fixed-height grid. A monogram sized by
+     width alone is taller than the squeezed .art area and spills over the
+     app name below it, so on small widths it is sized by the art height
+     instead and always fits its box. Desktop widths are unchanged. */
+  @media (max-width: 699px) {
+    .mono { width: auto; height: 100%; max-width: 64%; font-size: clamp(1.6rem, 8vw, 2.4rem); }
+  }
 </style>
 </head>
 <body>
@@ -131,11 +139,6 @@
       <span class="sub">The System, laid out</span>
     </a>
 
-    <a class="tile" href="https://portal.3dvr.tech/3dvr-girl/">
-      <span class="art"><span class="mono fallback">G</span><img src="/icons/3dvr-girl-512.png" alt="" loading="lazy" onerror="this.remove()"></span>
-      <span class="name">3DVR Girl</span>
-      <span class="sub">Her world and stories</span>
-    </a>
   </main>
 
 <script>

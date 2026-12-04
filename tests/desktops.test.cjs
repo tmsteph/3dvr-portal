@@ -153,3 +153,34 @@ test('phone shell: dots switcher, touch wiring, and 44px touch targets', () => {
   assert.match(d, /getElementById\('desktop-dots'\)/);
   assert.match(d, /'Switch to ' \+ d\.name/); // dots are labelled switch buttons
 });
+
+test('backgrounds: calm is the default and every picture ships on disk', () => {
+  assert.equal(M.BACKGROUND_KEY, 'daedalos.background.v1');
+  assert.equal(M.BACKGROUNDS[0].id, 'calm');
+  assert.equal(M.BACKGROUNDS[0].file, null); // the built-in gradient needs no image
+  assert.ok(M.BACKGROUNDS.length >= 5, 'a real nature set, not a token pair');
+  for (const bg of M.BACKGROUNDS.slice(1)) {
+    assert.match(bg.file, /^wallpapers\/[\w-]+\.jpg$/);
+    assert.ok(fs.existsSync('3dvr-os/' + bg.file), bg.file + ' exists');
+  }
+  assert.equal(M.backgroundById('redwoods').name, 'Redwood forest');
+  assert.equal(M.backgroundById('bogus').id, 'calm'); // unknown ids fall back to calm
+  assert.equal(M.backgroundById(null).id, 'calm');
+  assert.equal(M.isValidBackground('night'), true);
+  assert.equal(M.isValidBackground('bogus'), false);
+});
+
+test('desktop intuitiveness: icons, right-click menu, picker, first-run hint', () => {
+  const h = fs.readFileSync('3dvr-os/index.html', 'utf8');
+  const d = fs.readFileSync('3dvr-os/desktops.js', 'utf8');
+  assert.match(h, /id="desktop-icons"/); // app launchers live on the desktop itself
+  assert.match(h, /class="desktop-icon" data-open="terminal"/);
+  assert.match(h, /id="first-run-hint"/); // the teach-once card
+  assert.match(h, /id="hint-dismiss"/);
+  assert.match(h, /id="bg-picker"/); // background picker panel
+  assert.match(h, /id="bg-open"/); // ... also reachable from the desktops view
+  assert.match(d, /addEventListener\('contextmenu'/); // right-click menu is wired
+  assert.match(d, /localStorage\.setItem\(BACKGROUND_KEY/); // the choice persists
+  assert.match(d, /HINT_KEY/); // the hint shows once, keyed separately
+  assert.match(d, /has-wallpaper/); // picture backgrounds get the legibility scrim class
+});
