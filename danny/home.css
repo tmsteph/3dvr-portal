@@ -81,6 +81,29 @@ h1 {
   font-size: 0.9rem;
 }
 
+.offshoot {
+  margin-top: 2.5rem;
+  background: #f0e7cd;
+  border-radius: 14px;
+  padding: 1.25rem 1.25rem 0.75rem;
+}
+
+.offshoot h2 {
+  font-size: 1.3rem;
+  margin: 0 0 0.4rem;
+}
+
+.offshoot p {
+  line-height: 1.55;
+  margin: 0 auto 0.6rem;
+  max-width: 28rem;
+}
+
+.offshoot a {
+  color: var(--teal);
+  font-weight: 600;
+}
+
 footer {
   margin-top: 2.5rem;
   border-top: 1px solid #ddd3ba;
