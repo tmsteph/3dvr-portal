@@ -25,7 +25,9 @@ function projectInboxMessage(db, message = {}) {
     prospectId: prospect.id,
     toState: state,
     type: `inbox_${state}`,
-    idempotencyKey: `inbox:${messageId}:${state}`,
+    // A single DSN can report multiple recipients. Keep each prospect's
+    // event distinct while preserving replay safety for that recipient.
+    idempotencyKey: `inbox-prospect:${JSON.stringify([messageId, state, prospect.id])}`,
     payload: { messageId, uid: text(message.uid), subject: text(message.subject) },
   }) };
 }
