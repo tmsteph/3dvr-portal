@@ -237,3 +237,42 @@ test('backgrounds: picker offers Shuffle and the shell wires the rotation', () =
   assert.match(d, /SHUFFLE_INTERVAL_MS/);
   assert.match(d, /localStorage\.setItem\(BACKGROUND_KEY, serializeBackgroundPref\(bgPref\)\)/); // the mode persists
 });
+
+test('one-tap create: createAndActivate appends and lands on the new desktop', () => {
+  const s = seed(); // Main, Work, Comms — Main active
+  const d = M.createAndActivate(s, 'Desktop ' + s.desktops.length);
+  assert.equal(s.desktops.length, 4);
+  assert.equal(s.desktops[3].id, d.id); // appended at the end of the order
+  assert.equal(d.name, 'Desktop 3'); // the top-bar naming pattern
+  assert.equal(s.activeId, d.id); // one tap lands on it — no view in between
+  assert.ok(M.isValid(s));
+  const back = M.deserialize(M.serialize(s), null);
+  assert.equal(back.activeId, d.id); // the landing survives a reload
+  assert.deepEqual(back.desktops.map(x => x.name), ['Main', 'Work', 'Comms', 'Desktop 3']);
+});
+
+test('reorder persists: moveDesktop order survives a serialize round-trip', () => {
+  const s = seed();
+  const comms = s.desktops[2].id;
+  assert.equal(M.moveDesktop(s, comms, 0), true);
+  const back = M.deserialize(M.serialize(s), null);
+  assert.deepEqual(back.desktops.map(d => d.name), ['Comms', 'Main', 'Work']);
+  // Switching follows the persisted order: from Main, previous is Comms.
+  assert.equal(M.adjacentId(back, -1), comms);
+  assert.equal(M.adjacentId(back, 1), back.desktops[2].id);
+});
+
+test('one-tap UX: top-bar + button, always-visible dots, drag-to-reorder wiring', () => {
+  const h = fs.readFileSync('3dvr-os/index.html', 'utf8');
+  const d = fs.readFileSync('3dvr-os/desktops.js', 'utf8');
+  assert.match(h, /id="new-desktop"/); // the + lives in the top bar itself
+  assert.match(h, /class="topbtn new-desktop-btn" id="new-desktop"/);
+  assert.doesNotMatch(h, /\.desktop-dots\{display:none\}/); // dots are a switcher at every width now
+  assert.match(d, /getElementById\('new-desktop'\)/);
+  assert.match(d, /createAndActivate\(state, 'Desktop ' \+ state\.desktops\.length\)/); // create + switch in one step
+  assert.match(d, /attachCardDrag\(card, head, d\)/); // cards drag by their title row
+  assert.match(d, /head\.addEventListener\('touchstart'/); // touch: long-press then drag
+  assert.match(d, /moveDesktop\(state, d\.id, target\)/); // the drop writes through the shared model
+  assert.match(h, /\.desktop-card\.dragging/); // the lifted-card style ships
+  assert.match(h, /touch-action:none/); // the title row gives its gestures to the drag, not the scroll
+});
