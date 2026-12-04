@@ -166,8 +166,16 @@ function createProspect(db, input = {}) {
     source_url: normalize(input.sourceUrl), contact: normalize(input.contact), state: 'prospect',
     campaign_id: normalize(input.campaignId), created_at: now, updated_at: now,
   };
-  db.prepare(`INSERT INTO prospects (id, contact_key, name, source_url, contact, state, campaign_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(prospect));
+  // Concurrent discovery/import can insert the same contact after our read.
+  // Resolve only the contact-key conflict; never overwrite the winning row or
+  // swallow an unrelated ID collision or other integrity failure.
+  const inserted = db.prepare(`INSERT INTO prospects (id, contact_key, name, source_url, contact, state, campaign_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(contact_key) DO NOTHING`).run(...Object.values(prospect));
+  if (!inserted.changes) {
+    const winner = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+    if (!winner) throw new Error('Concurrent prospect no longer available');
+    return { prospect: winner, created: false };
+  }
   return { prospect, created: true };
 }
 
