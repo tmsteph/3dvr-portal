@@ -170,3 +170,30 @@ test('legacy import cannot overwrite suppression committed immediately before it
     other.exec('BEGIN IMMEDIATE; ROLLBACK');
   } finally { other.close(); }
 }));
+
+test('concurrent contact discovery returns the existing suppressed prospect without overwriting it', () => withLedger(db => {
+  const filePath = db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let winner;
+    const connection = {
+      prepare(sql) {
+        if (sql.includes('INSERT INTO prospects') && !winner) {
+          winner = createProspect(other, { name: 'Original', contact: 'race@example.invalid', sourceUrl: 'https://example.invalid/original' }).prospect;
+          transitionProspect(other, { prospectId: winner.id, toState: 'suppressed', idempotencyKey: 'race:suppression' });
+        }
+        return db.prepare(sql);
+      },
+    };
+    const duplicate = createProspect(connection, { name: 'Duplicate', contact: 'RACE@example.invalid', sourceUrl: 'https://example.invalid/duplicate' });
+    assert.ok(winner);
+    assert.equal(duplicate.created, false);
+    assert.equal(duplicate.prospect.id, winner.id);
+    assert.equal(duplicate.prospect.state, 'suppressed');
+    assert.equal(duplicate.prospect.name, 'Original');
+    assert.equal(duplicate.prospect.source_url, 'https://example.invalid/original');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 1);
+    assert.equal(pendingProjections(db).length, 1);
+    assert.throws(() => createProspect(db, { id: winner.id, contact: 'different@example.invalid' }), /UNIQUE constraint failed/);
+  } finally { other.close(); }
+}));
