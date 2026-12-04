@@ -181,14 +181,21 @@ function reconciliationReport(filePath = resolveLedgerPath()) {
     const inFlight = db.prepare("SELECT count(*) AS total FROM delivery_attempts WHERE status = 'in_flight'").get().total;
     const runs = db.prepare("SELECT id, started_at FROM revenue_runs WHERE status = 'running' ORDER BY started_at, id LIMIT 100").all();
     const attempts = db.prepare("SELECT id, prospect_id, created_at FROM delivery_attempts WHERE status = 'in_flight' ORDER BY created_at, id LIMIT 100").all();
+    // Report potential historical plain/mailto key pairs without exposing the
+    // contact strings or changing either prospect. This is deliberately a
+    // conservative key-shape diagnostic, not identity verification or a merge.
+    const aliasJoin = "FROM prospects a JOIN prospects b ON b.contact_key = 'contact:mailto:' || substr(a.contact_key, 9) WHERE a.contact_key GLOB 'contact:*@*' AND a.contact_key NOT GLOB 'contact:mailto:*'";
+    const aliasTotal = db.prepare("SELECT count(*) AS total " + aliasJoin).get().total;
+    const aliasRows = db.prepare("SELECT a.id AS plain_id, a.state AS plain_state, b.id AS mailto_id, b.state AS mailto_state " + aliasJoin + " ORDER BY a.id, b.id LIMIT 100").all();
     const report = {
       mode: 'read-only-reconciliation',
+      potentialAliasPairs: { total: aliasTotal, rows: aliasRows, truncated: aliasTotal > aliasRows.length },
       running: { total: running, rows: runs, truncated: running > runs.length },
       inFlight: { total: inFlight, rows: attempts, truncated: inFlight > attempts.length },
       ownershipVerified: false,
       transportVerified: false,
       sends: null,
-      action: 'Verify worker ownership and transport evidence independently; do not automatically replay.',
+      action: 'Verify worker ownership, transport evidence, and potential contact aliases independently; do not automatically replay or merge.',
     };
     db.exec('COMMIT');
     return report;
