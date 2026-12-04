@@ -243,3 +243,60 @@ test('normalizeEmail strips mailto and rejects non-email contacts', () => {
   assert.equal(normalizeEmail('mailto:Owner@Example.com'), 'owner@example.com');
   assert.equal(normalizeEmail('https://example.com/contact'), '');
 });
+
+
+test('writeCrmSync rejects missing and negative Gun acknowledgements', async () => {
+  const root = ack => ({ get: () => ({ put: (_payload, cb) => cb(ack) }) });
+  const payload = { records: [{ id: 'fixture' }], touches: [{ id: 'fixture-touch' }] };
+  for (const ack of [undefined, {}, { ok: false }, { ok: 0 }, { ok: {} }, { ok: { '': 0 } }, { ok: 1, err: 'rejected' }]) {
+    const result = await writeCrmSync(payload, { crmRoot: root(ack), touchRoot: root(ack), timeoutMs: 100 });
+    assert.equal(result.records, 0);
+    assert.equal(result.touches, 0);
+    assert.equal(result.errors.length, 2);
+  }
+  for (const ack of [{ ok: true }, { ok: 1 }, { ok: { '': 1 } }]) {
+    const result = await writeCrmSync(payload, { crmRoot: root(ack), touchRoot: root(ack), timeoutMs: 100 });
+    assert.deepEqual(result, { records: 1, touches: 1, errors: [] });
+  }
+  const partial = await writeCrmSync(payload, { crmRoot: root({ ok: 1 }), touchRoot: root(undefined), timeoutMs: 100 });
+  assert.equal(partial.records, 1);
+  assert.equal(partial.touches, 0);
+  assert.equal(partial.errors.length, 1);
+});
+
+
+// Use fresh processes and a temporary local Gun store. Never load gun-db,
+// the portal relay, customer data, or outbound transport in this test.
+test('writeCrmSync acknowledges a local Gun write and survives an independent process readback', async () => {
+  const { spawnSync } = require('node:child_process');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-crm-gun-readback-'));
+  try {
+    const gunPath = require.resolve('gun');
+    const syncPath = require.resolve('../thomas-agent/node/crm-sync');
+    const fixture = { records: [{ id: 'fixture', name: 'Synthetic fixture', status: 'Closed', nextBestAction: 'Do not contact.', lastPaymentAmountCents: 30000 }], touches: [{ id: 'fixture-touch', recordId: 'fixture', type: 'note' }] };
+    const shared = [
+      // node -e top-level lexical Gun shadows the dependency’s typeof Gun probe.
+      "const createGun = require(" + JSON.stringify(gunPath) + ");",
+      "const assert = require('node:assert/strict');",
+      "const fixture = " + JSON.stringify(fixture) + ";",
+      "const gun = createGun({ peers: [], axe: false, multicast: false, localStorage: false, stats: false, file: 'fixture-data' });",
+      "const crmRoot = gun.get('isolated-crm'); const touchRoot = gun.get('isolated-touch');",
+      "const watchdog = setTimeout(() => { console.error('fixture timed out'); process.exit(1); }, 15000);",
+      "function done(err) { clearTimeout(watchdog); if (err) { console.error(err); process.exit(1); } process.exit(0); }",
+    ].join('\n');
+    const write = shared + '\n' + [
+      "const { writeCrmSync } = require(" + JSON.stringify(syncPath) + ");",
+      "writeCrmSync(fixture, { crmRoot, touchRoot, timeoutMs: 5000 }).then(result => { assert.deepEqual(result, { records: 1, touches: 1, errors: [] }); done(); }).catch(done);",
+    ].join('\n');
+    const read = shared + '\n' + [
+      "function readExpected(root, expected) { return new Promise(resolve => { root.get(expected.id).on(data => { if (data && Object.entries(expected).every(([key, value]) => data[key] === value)) resolve(); }); }); }",
+      "Promise.all([readExpected(crmRoot, fixture.records[0]), readExpected(touchRoot, fixture.touches[0])]).then(() => done()).catch(done);",
+    ].join('\n');
+    for (const [phase, script] of [['write', write], ['independent readback', read]]) {
+      const child = spawnSync(process.execPath, ['-e', script], { cwd: tmp, encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH || '', NODE_ENV: 'test' } });
+      assert.equal(child.status, 0, phase + ': ' + (child.error || '') + '\n' + child.stdout + '\n' + child.stderr);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

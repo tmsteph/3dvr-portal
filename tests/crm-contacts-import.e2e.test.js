@@ -27,7 +27,7 @@ const MIME_TYPES = {
 
 const GUN_STUB_SOURCE = `
 (() => {
-  const store = new Map();
+  const store = new Map(window.__crmTestSeed || []);
   const listeners = new Map();
   const authListeners = new Set();
 
@@ -446,6 +446,66 @@ describe('CRM and Contacts import stories', () => {
       const detailMeta = await page.textContent('#crmDetailMeta');
       assert.match(detailMeta || '', /Warmth\s+Warm/);
       assert.match(detailMeta || '', /Next best action\s+Review fit and draft the first outreach\./);
+    } finally {
+      await browser.close();
+    }
+  }, { timeout: 90000 });
+
+  it('blocks acquisition drafts for suppressed and previously paid stale leads', async t => {
+    const browser = await launchBrowser(t);
+    if (!browser) return;
+
+    try {
+      for (const lifecycle of [
+        { canonicalState: 'suppressed' },
+        { canonicalState: 'drafted', lastPaymentAmountCents: 30000 },
+      ]) {
+        const context = await createContext(browser);
+        try {
+          // Only the local static server and existing intercepted fixture assets
+          // may respond. No real CRM, model, or outreach endpoints are reachable.
+          await context.route('**/*', route => {
+            if (route.request().url().startsWith(baseUrl + '/')) return route.continue();
+            return route.abort();
+          });
+          await installExternalRoutes(context);
+          await context.addInitScript(({ lifecycle }) => {
+            window.__crmTestSeed = [
+              ['3dvr-crm/lifecycle-fixture', {
+                id: 'lifecycle-fixture', recordType: 'person',
+                name: 'Synthetic Lifecycle Prospect', status: 'Lead', ...lifecycle,
+              }],
+            ];
+            window.__clipboardWrites = [];
+            Object.defineProperty(navigator, 'clipboard', {
+              configurable: true,
+              value: { async writeText(text) { window.__clipboardWrites.push(text); } },
+            });
+          }, { lifecycle });
+          const page = await context.newPage();
+          await page.goto(baseUrl + '/crm/index.html?focus=lifecycle-fixture', { waitUntil: 'domcontentloaded' });
+          // The focus query highlights a card; it does not open its detail overlay.
+          await page.locator('#contactList [data-action="open-detail"][data-record-id="lifecycle-fixture"]').click({ timeout: 10000 });
+          await page.waitForSelector('#crmDetailOverlay:not(.hidden)', { timeout: 10000 });
+          const input = page.locator('[data-draft-input][data-record-id="lifecycle-fixture"][data-draft-type="firstMessage"]');
+          await input.fill('Synthetic unsent draft');
+          for (const action of ['copy-draft', 'generate-draft', 'save-draft']) {
+            await page.locator('[data-action="' + action + '"][data-record-id="lifecycle-fixture"][data-draft-type="firstMessage"]').click();
+            await page.waitForFunction(() => /Acquisition drafts are disabled/.test(
+              document.getElementById('crmDetailSalesNote')?.textContent || ''
+            ));
+            assert.equal(await input.inputValue(), 'Synthetic unsent draft');
+          }
+          const effects = await page.evaluate(() => ({
+            copied: window.__clipboardWrites,
+            drafts: Object.keys(window.__gunStoreSnapshot()).filter(key => key.startsWith('3dvr-portal/crm-outreach-drafts/')),
+            touches: Object.keys(window.__gunStoreSnapshot()).filter(key => key.startsWith('3dvr-portal/crm-touch-log/')),
+          }));
+          assert.deepEqual(effects, { copied: [], drafts: [], touches: [] });
+        } finally {
+          await context.close();
+        }
+      }
     } finally {
       await browser.close();
     }

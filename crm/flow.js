@@ -4,6 +4,7 @@ import {
   buildCrmRelationshipBoard,
   normalizeCrmWarmth,
   sanitizeCrmRecord,
+  isCrmSalesClosed,
 } from './crm-editing.js';
 
 const gun = Gun(window.__GUN_PEERS__ || [
@@ -114,11 +115,6 @@ function resolveLeadWarmth(record = {}) {
   return normalizeCrmWarmth(record.warmth, record.status);
 }
 
-function isClosed(record = {}) {
-  const status = String(record.status || '').trim().toLowerCase();
-  return status === 'won' || status === 'lost';
-}
-
 function hasDueFollowUp(record = {}) {
   const followUp = normalizeFollowUpInput(record.nextFollowUp || '');
   return Boolean(followUp && followUp <= todayKey());
@@ -157,7 +153,7 @@ function getPeople() {
 }
 
 function getOpenPeople() {
-  return getPeople().filter(record => !isClosed(record));
+  return getPeople().filter(record => !isCrmSalesClosed(record));
 }
 
 function getLeadScore(record = {}) {
@@ -206,14 +202,14 @@ function getFilteredPeople() {
 
 function getTodayPeople() {
   return getFilteredPeople()
-    .filter(record => !isClosed(record))
+    .filter(record => !isCrmSalesClosed(record))
     .filter(record => hasDueFollowUp(record) || getLeadScore(record) >= 70)
     .sort(comparePriority);
 }
 
 function getHotPeople() {
   return getFilteredPeople()
-    .filter(record => !isClosed(record))
+    .filter(record => !isCrmSalesClosed(record))
     .filter(record => resolveLeadWarmth(record) === 'hot')
     .sort(comparePriority);
 }
@@ -316,7 +312,7 @@ function renderLeadCard(record = {}, { spotlight = false } = {}) {
 
 function renderMetrics() {
   const people = getPeople();
-  const open = people.filter(record => !isClosed(record));
+  const open = people.filter(record => !isCrmSalesClosed(record));
   const today = open.filter(hasDueFollowUp);
   const hot = open.filter(record => resolveLeadWarmth(record) === 'hot');
   const warm = open.filter(record => resolveLeadWarmth(record) === 'warm');

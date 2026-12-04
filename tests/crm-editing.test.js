@@ -19,6 +19,7 @@ import {
   parseCrmList,
   sanitizeConversationCaptureRecord,
   sanitizeCrmRecord,
+  isCrmSalesClosed,
   buildCrmRelationshipBoard,
 } from '../crm/crm-editing.js';
 
@@ -268,5 +269,26 @@ describe('crm relationship helpers', () => {
     assert.deepEqual(board.linkedProblemsByPersonId['person-a'].map(record => record.id), ['problem-a']);
     assert.deepEqual(board.linkedProblemsByPersonId['person-b'].map(record => record.id), ['problem-b']);
     assert.deepEqual(board.standaloneProblems.map(record => record.id), []);
+  });
+});
+
+
+describe('CRM acquisition exclusions', () => {
+  it('keeps canonical opt-outs and historical payments out of sales moves after a stale legacy overwrite', () => {
+    const legacy = { id: 'fixture', status: 'Lead', nextFollowUp: '2026-01-01', nextBestAction: 'Send opener' };
+    const records = [
+      { ...legacy, canonicalState: 'suppressed' },
+      { ...legacy, canonicalState: 'bounced' },
+      { ...legacy, canonicalState: 'drafted', lastPaymentAmountCents: 30000 },
+      { ...legacy, status: 'Closed' },
+      { ...legacy, status: 'Paid Customer' },
+      { ...legacy, status: 'Won' },
+      { ...legacy, status: 'Lost' },
+    ];
+    for (const record of records) assert.equal(isCrmSalesClosed(sanitizeCrmRecord(record)), true);
+    for (const record of [legacy, { ...legacy, lastPaymentAmountCents: 0 }, { ...legacy, lastPaymentAmountCents: -1 }, { ...legacy, lastPaymentAmountCents: true }]) {
+      assert.equal(isCrmSalesClosed(sanitizeCrmRecord(record)), false);
+    }
+    assert.equal(legacy.status, 'Lead');
   });
 });

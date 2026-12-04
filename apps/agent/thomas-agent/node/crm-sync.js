@@ -384,7 +384,13 @@ function putGun(node, payload, timeoutMs = DEFAULT_WRITE_TIMEOUT_MS) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(ack || { ok: true });
+      // Gun may acknowledge a batch with a scalar or an aggregate OK object.
+      // Missing or negative acknowledgement must not count as a successful write.
+      const ok = ack?.ok;
+      const positive = value => value === true || (typeof value === 'number' && Number.isFinite(value) && value > 0);
+      const acknowledged = positive(ok) || (ok && typeof ok === 'object' && !Array.isArray(ok)
+        && Object.values(ok).some(positive));
+      resolve(ack?.err ? ack : acknowledged ? ack : { err: 'crm sync write not acknowledged' });
     });
   });
 }

@@ -14,6 +14,7 @@ import {
   normalizeCrmWarmth,
   parseCrmList,
   sanitizeCrmRecord,
+  isCrmSalesClosed,
   buildCrmRelationshipBoard,
 } from './crm-editing.js';
 import {
@@ -1063,13 +1064,8 @@ function comparePeopleByRecencyThenName(a, b) {
   return String(a?.name || '').localeCompare(String(b?.name || ''));
 }
 
-function isClosedStatus(status = '') {
-  const normalized = String(status || '').trim().toLowerCase();
-  return normalized === 'won' || normalized === 'lost';
-}
-
 function needsReplyResponse(record = {}) {
-  if (!record.lastReplyAt || isClosedStatus(record.status)) {
+  if (!record.lastReplyAt || isCrmSalesClosed(record)) {
     return false;
   }
   const lastReplyAt = new Date(record.lastReplyAt);
@@ -2094,7 +2090,7 @@ function renderSalesMoveRows(target, records, formatter) {
 }
 
 function renderSalesMoves() {
-  const people = state.board.people.filter(record => !isClosedStatus(record.status));
+  const people = state.board.people.filter(record => !isCrmSalesClosed(record));
   const todayKey = normalizeFollowUpInput(new Date().toISOString().slice(0, 10));
   const staleCutoff = Date.now() - (SALES_STALE_DAYS * 24 * 60 * 60 * 1000);
 
@@ -2387,6 +2383,9 @@ async function saveLeadDraft(recordId, draftType, content) {
   const draftConfig = getDraftTypeConfig(draftType);
   const previous = getLeadDraftBundle(recordId);
   const nextValue = String(content || '').trim();
+  if (nextValue && isCrmSalesClosed(record)) {
+    throw new Error('Acquisition drafts are disabled for closed, suppressed, or previously paid records.');
+  }
   const now = new Date().toISOString();
   const payload = sanitizeDraftBundle(recordId, {
     ...previous,
@@ -3463,6 +3462,12 @@ async function handleDraftAction(action, recordId, draftType) {
 
   const input = getDetailDraftInput(recordId, draftType);
   const draftConfig = getDraftTypeConfig(draftType);
+  // Existing drafts may be cleared, but never copied, generated or replaced
+  // through this acquisition UI after the customer is closed or suppressed.
+  if (isCrmSalesClosed(record) && !(action === 'save-draft' && input && !String(input.value || '').trim())) {
+    showDetailSalesNote('Acquisition drafts are disabled for this record. Existing drafts can be cleared.', 'rose');
+    return;
+  }
 
   try {
     if (action === 'copy-draft') {
@@ -3474,10 +3479,10 @@ async function handleDraftAction(action, recordId, draftType) {
 
     if (action === 'generate-draft') {
       const nextValue = await generateOutreachDraft(record, draftConfig.value, getLeadDraftBundle(recordId).tone || DEFAULT_DRAFT_TONE);
+      await saveLeadDraft(recordId, draftConfig.value, nextValue);
       if (input) {
         input.value = nextValue;
       }
-      await saveLeadDraft(recordId, draftConfig.value, nextValue);
       renderTimeline(record);
       showDetailSalesNote(`Generated and saved a mock ${draftConfig.label.toLowerCase()}.`, 'amber');
       return;
