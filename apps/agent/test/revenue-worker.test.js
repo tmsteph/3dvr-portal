@@ -436,3 +436,43 @@ test('unapproved malformed draft cannot interrupt no-send CRM maintenance', asyn
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('read-only reconciliation reports bounded historical alias pairs without mutating ledger or exposing contacts', () => {
+  const { reconciliationReport } = require('../thomas-agent/node/revenue-worker');
+  const { createProspect, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-alias-report-'));
+  const filePath = path.join(tmp, 'ledger.sqlite');
+  const db = openLedger({ filePath });
+  try {
+    assert.deepEqual(reconciliationReport(filePath).potentialAliasPairs, { total: 0, rows: [], truncated: false });
+    for (let i = 0; i < 101; i++) {
+      const suffix = String(i).padStart(3, '0');
+      const contact = 'alias-' + suffix + '@example.invalid';
+      createProspect(db, { id: 'plain-' + suffix, contact });
+      createProspect(db, { id: 'old-' + suffix, contact: 'temp-' + contact });
+      db.prepare('UPDATE prospects SET contact_key=?, contact=? WHERE id=?')
+        .run('contact:mailto:' + contact, 'mailto:' + contact, 'old-' + suffix);
+    }
+    createProspect(db, { id: 'unpaired', contact: 'unpaired@example.invalid' });
+    transitionProspect(db, { prospectId: 'old-000', toState: 'suppressed', idempotencyKey: 'fixture:opt-out' });
+    const snapshot = () => ({
+      prospects: db.prepare('SELECT * FROM prospects ORDER BY id').all(),
+      events: db.prepare('SELECT * FROM revenue_events ORDER BY id').all(),
+      projections: db.prepare('SELECT * FROM projection_outbox ORDER BY id').all(),
+      attempts: db.prepare('SELECT * FROM delivery_attempts ORDER BY id').all(),
+      runs: db.prepare('SELECT * FROM revenue_runs ORDER BY id').all(),
+    });
+    const before = snapshot();
+    const report = reconciliationReport(filePath);
+    assert.equal(report.potentialAliasPairs.total, 101);
+    assert.equal(report.potentialAliasPairs.rows.length, 100);
+    assert.equal(report.potentialAliasPairs.truncated, true);
+    assert.deepEqual({ ...report.potentialAliasPairs.rows[0] }, {
+      plain_id: 'plain-000', plain_state: 'prospect', mailto_id: 'old-000', mailto_state: 'suppressed',
+    });
+    assert.doesNotMatch(JSON.stringify(report), /@example\.invalid|contact:mailto:/);
+    assert.equal(report.sends, null);
+    assert.deepEqual(reconciliationReport(filePath), report);
+    assert.deepEqual(snapshot(), before);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
