@@ -1,5 +1,16 @@
 :root {
-  --page-background: #f5f7fb;
+  --backdrop-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+  --backdrop-dark:
+    var(--backdrop-noise),
+    radial-gradient(130% 90% at 50% -12%, rgba(56, 189, 248, 0.16), transparent 56%),
+    radial-gradient(80% 60% at 88% 108%, rgba(244, 210, 122, 0.05), transparent 62%),
+    radial-gradient(70% 55% at 6% 110%, rgba(45, 212, 191, 0.07), transparent 60%),
+    linear-gradient(180deg, #0d1622 0%, #0a0f16 48%, #060a10 100%);
+  --page-background:
+    var(--backdrop-noise),
+    radial-gradient(120% 85% at 50% -10%, rgba(255, 255, 255, 0.95), transparent 55%),
+    radial-gradient(90% 70% at 92% 112%, rgba(244, 210, 122, 0.08), transparent 60%),
+    linear-gradient(180deg, #f8f7f2 0%, #f2f4f8 55%, #e8ecf3 100%);
   --surface: #ffffff;
   --surface-alt: #eef2ff;
   --surface-border: rgba(148, 163, 184, 0.18);
@@ -142,7 +153,7 @@ body:not(.landing) .top-buttons a {
 body.theme-dark {
   position: relative;
   overflow-x: hidden;
-  --page-background: radial-gradient(140% 140% at 16% 0%, #1c2640 0%, #0b1220 55%, #05070c 100%);
+  --page-background: var(--backdrop-dark);
   --surface: rgba(17, 24, 39, 0.75);
   --surface-alt: rgba(30, 41, 59, 0.85);
   --surface-border: rgba(148, 163, 184, 0.24);

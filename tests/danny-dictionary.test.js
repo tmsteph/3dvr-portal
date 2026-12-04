@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 test('Danny dictionary ships a complete lookup surface', async () => {
-  const html = await readFile(new URL('../danny/index.html', import.meta.url), 'utf8');
-  const app = await readFile(new URL('../danny/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../public/danny/dictionary/index.html', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../public/danny/dictionary/app.js', import.meta.url), 'utf8');
   assert.match(html, /Danny's Dictionary/);
   assert.match(html, /wordInput/);
   assert.match(html, /definitions/);

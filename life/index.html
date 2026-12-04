@@ -9,8 +9,8 @@
     :root {
       color-scheme: dark;
       --bg: #07131d;
-      --panel: rgba(14, 27, 41, 0.94);
-      --panel-soft: rgba(22, 40, 58, 0.78);
+      --panel: rgba(15, 29, 45, 0.9);
+      --panel-soft: rgba(23, 42, 60, 0.72);
       --line: rgba(148, 197, 255, 0.18);
       --text: #f6fbff;
       --muted: #aebfd0;
@@ -18,8 +18,8 @@
       --mint: #9be7c7;
       --gold: #f4d27a;
       --danger: #ff9b9b;
-      --shadow: 0 18px 54px rgba(0, 0, 0, 0.3);
-      --radius: 18px;
+      --shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+      --radius: 20px;
     }
 
     * { box-sizing: border-box; }
@@ -29,29 +29,33 @@
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       color: var(--text);
       background:
-        radial-gradient(circle at 12% 0%, rgba(140, 196, 255, 0.16), transparent 30rem),
-        linear-gradient(180deg, #06101a, #0d1b29);
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E"),
+        radial-gradient(120% 80% at 50% -10%, rgba(140, 196, 255, 0.2), transparent 55%),
+        radial-gradient(80% 55% at 90% 108%, rgba(244, 210, 122, 0.05), transparent 60%),
+        linear-gradient(180deg, #0b1826 0%, #081120 52%, #05090f 100%);
+      background-color: #05090f;
     }
     a { color: inherit; }
     button, input, textarea, select { font: inherit; }
     button { cursor: pointer; }
 
-    .shell { width: min(100% - 22px, 920px); margin: 0 auto; padding: 12px 0 30px; }
+    .shell { width: min(100% - 32px, 1120px); margin: 0 auto; padding: 16px 0 40px; }
     .topbar,
     .panel,
     details.checkin {
       border: 1px solid var(--line);
       border-radius: var(--radius);
       background: var(--panel);
-      box-shadow: var(--shadow);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow);
     }
 
     .topbar {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      box-shadow: none;
     }
     .topbar__identity { margin-right: auto; min-width: 0; }
     .topbar strong { display: block; }
@@ -71,7 +75,7 @@
       font-weight: 800;
     }
 
-    .panel { padding: 16px; margin-bottom: 12px; }
+    .panel { padding: 18px; margin-bottom: 14px; }
     .hero { display: grid; gap: 12px; }
     .eyebrow { color: var(--blue); font-size: .75rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
     h1, h2, h3, p { margin-top: 0; }
@@ -85,7 +89,7 @@
       align-items: center;
       padding: 13px;
       border-radius: 15px;
-      background: linear-gradient(135deg, rgba(140,196,255,.12), rgba(155,231,199,.08));
+      background: linear-gradient(135deg, rgba(140,196,255,.1), rgba(155,231,199,.06));
       border: 1px solid rgba(140,196,255,.22);
     }
     .focus small { display: block; margin-bottom: 4px; color: var(--muted); font-weight: 800; }
@@ -152,6 +156,30 @@
     .item__text { overflow-wrap: anywhere; line-height: 1.35; }
     .empty { padding: 16px 4px 8px; color: var(--muted); text-align: center; }
 
+    .home-intro { padding: 30px 4px 18px; display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px; }
+    .home-intro h1 { font-size:clamp(2.2rem, 6vw, 3.8rem); margin:.2rem 0 .55rem; }
+    .home-intro p { margin:0; color:var(--muted); }
+    .wins { min-width:150px; border:1px solid var(--line); border-radius:16px; padding:14px 16px; background:rgba(255,255,255,.04); }
+    .wins strong { display:block; color:var(--mint); font-size:1.35rem; }
+    .wins span { color:var(--muted); font-size:.8rem; }
+    .home-lanes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0 0 18px; }
+    .lane { min-width:0; border-radius:20px; border:1px solid var(--line); background:var(--panel); padding:18px; display:grid; align-content:start; gap:12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.05), var(--shadow); }
+    .lane h2 { font-size:1.11rem; margin:0; display:flex; align-items:center; gap:8px; }
+    .lane h2 span { display:grid; place-items:center; width:34px; height:34px; flex:0 0 auto; border-radius:10px; background:rgba(140,196,255,.12); color:var(--blue); }
+    .lane h2 span svg { width:19px; height:19px; }
+    .home-lanes .lane:nth-child(2) h2 span { background:rgba(244,210,122,.1); color:var(--gold); }
+    .home-lanes .lane:nth-child(3) h2 span { background:rgba(155,231,199,.1); color:var(--mint); }
+    .home-lanes .lane:nth-child(4) h2 span { background:rgba(127,212,232,.1); color:#7fd4e8; }
+    .lane p { font-size:.86rem; color:var(--muted); margin:0; line-height:1.4; }
+    .lane a { display:block; padding:11px 8px; margin:0 -8px; border-bottom:1px solid var(--line); border-radius:10px; text-decoration:none; font-weight:750; font-size:.9rem; transition: background .2s ease, color .2s ease; }
+    .lane a:hover { background:rgba(140,196,255,.08); color:var(--text); }
+    .lane a:focus-visible { color:var(--text); outline:2px solid var(--blue); outline-offset:2px; border-radius:10px; }
+    .hero h2 { margin:0; font-size:1.55rem; }
+    .home-footer { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    @media(max-width:900px) { .home-lanes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:560px) { .home-lanes { grid-template-columns:1fr; } .lane a { font-size:.92rem; } }
+    @media(max-width:460px) { .home-lanes { gap:8px; } .lane { padding:12px; } .lane a { padding:10px 2px; font-size:.84rem; } .home-intro { padding-top:12px; } .wins { width:100%; } }
+
     .sources { display: flex; flex-wrap: wrap; gap: 8px; }
     .sources .chip { min-height: 38px; color: var(--muted); }
 
@@ -180,7 +208,7 @@
     .response-loop { display: none; }
 
     @media (max-width: 700px) {
-      .shell { width: min(100% - 14px, 920px); }
+      .shell { width: min(100% - 18px, 1120px); }
       .topbar { align-items: flex-start; flex-wrap: wrap; }
       .capture { grid-template-columns: 1fr auto; }
       .capture select { grid-column: 1 / -1; grid-row: 2; }
@@ -197,16 +225,31 @@
     <header class="topbar">
       <div class="topbar__identity">
         <strong id="commandCenterTitle">Command Center</strong>
-        <span>One place for what matters.</span>
+        <span>Your workspace, not another inbox.</span>
       </div>
       <a class="chip" href="../index.html">Portal</a>
-      <a class="chip" href="../operator/">Operator</a>
+      <a class="chip" href="../os/">All apps</a>
     </header>
+
+    <section class="home-intro" aria-labelledby="homeTitle">
+      <div><span class="eyebrow">Your home</span><h1 id="homeTitle">Make today yours.</h1><p id="homeDate">A little progress, a little breathing room.</p></div>
+      <div class="wins" aria-live="polite"><strong id="todayWins">0 / 3</strong><span>Small wins today</span></div>
+    </section>
+    <section class="panel focus" aria-labelledby="scheduleTitle">
+      <div><small>Schedule</small><strong id="scheduleTitle">Check your next seven days.</strong><p class="small-note">Work, family and personal plans in one calendar. Refresh connected sources before making commitments; blank dates do not confirm availability.</p></div>
+      <a class="button" href="../calendar/">Open calendar →</a>
+    </section>
+    <nav class="home-lanes" aria-label="Life workspaces">
+      <section class="lane"><h2><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7a5 5 0 1 0 5 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg></span> 3DVR</h2><p>Build, serve customers and grow.</p><a href="../crm/">Customers &amp; leads →</a><a href="../workboard/">Projects &amp; goals →</a><a href="../growth-desk/">Revenue →</a></section>
+      <section class="lane"><h2><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h4M14 17h6"/><circle cx="15" cy="7" r="2.2"/><circle cx="11" cy="17" r="2.2"/></svg></span> Work</h2><p>Find work and run a better show.</p><a href="../calendar/">Calendar &amp; shifts →</a><a href="../freelance/">Freelance workspace →</a><a href="../show-control/">OpenShow AV tools →</a></section>
+      <section class="lane"><h2><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5"/><path d="M6.5 9.8V20h11V9.8"/><path d="M10 20v-5.5h4V20"/></svg></span> Family</h2><p>Make room for your people.</p><a href="../calendar/">Family calendar →</a><a href="../life-space/">Shared plans &amp; notes →</a><a href="../little-fish/">Play together →</a></section>
+      <section class="lane"><h2><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 18.5C5.5 10.5 11.5 4.5 19.5 4.5c0 8-5.5 14-14 14Z"/><path d="M5.5 18.5c1.8-4.8 5.4-8.6 9.8-10.8"/></svg></span> Personal</h2><p>Care for yourself and your future.</p><a href="../today/">Pause &amp; reset →</a><a href="../finance/">Money →</a><a href="../highest-vibration/">Daily wellbeing →</a></section>
+    </nav>
 
     <section class="panel hero" aria-labelledby="commandTitle">
       <span class="eyebrow">Today</span>
-      <h1 id="commandTitle">What matters now?</h1>
-      <p class="lead">Capture it once. Keep it moving.</p>
+      <h2 id="commandTitle">What matters now?</h2>
+      <p class="lead">Pick the next useful step. The rest can wait.</p>
 
       <div class="focus" id="focusCard">
         <div>
@@ -244,7 +287,7 @@
       <p class="empty" id="commandEmpty">Nothing here.</p>
     </section>
 
-    <section class="panel" aria-label="Connected workspaces">
+    <section class="panel" aria-label="Local workspace signals"><h2 style="font-size:1.15rem;margin-bottom:12px">At a glance</h2><p class="small-note">Signals from this browser only. Open the source app for fresh or connected data.</p>
       <div class="sources">
         <a class="chip" href="../calendar/">Calendar</a>
         <a class="chip" href="../crm/">CRM</a>
@@ -313,7 +356,7 @@
     <p class="small-note">The command center is account-scoped in this browser. The Thomas Brief and connected systems remain the source of fresh external data while we add safe sync.</p>
   </main>
 
-  <script src="./command-center.js?v=20260907-command-center"></script>
+  <script src="./command-center.js?v=20261202-home"></script>
   <script type="module" src="./app.js?v=20260630-daily-direction"></script>
   <script defer src="/issue-launcher.js"></script>
 </body>

@@ -21,7 +21,7 @@ export function isPrivateStaticPath(pathname) {
   // OpenShow ships its local SQLite backend alongside its browser application.
   if (clean.startsWith('/show-control/open-show/')) {
     const relative = clean.slice('/show-control/open-show/'.length);
-    return !/^(?:index\.html|LICENSE|DEVELOPMENT_MAP\.md|mvp\/(?:index\.html|src\/[a-zA-Z]+\.mjs)?|src\/engine\/cueState\.mjs)?$/.test(relative);
+    return !/^(?:index\.html|LICENSE|DEVELOPMENT_MAP\.md|mvp\/(?:index\.html|hardware\.html|vegas\.html|src\/[a-zA-Z]+\.mjs)?|src\/engine\/cueState\.mjs)?$/.test(relative);
   }
   if (PUBLIC_SHARED_MODULES.has(clean)) return false;
   return PRIVATE_ROOT_FILES.has(clean)

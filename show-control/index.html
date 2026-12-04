@@ -28,6 +28,9 @@
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
+      display: block;
+      height: auto;
+      min-height: 100vh;
       background:
         radial-gradient(circle at 50% -8rem, rgba(88, 166, 255, .16), transparent 34rem),
         var(--bg);
@@ -44,7 +47,7 @@
       display: flex;
       gap: .5rem;
       align-items: center;
-      overflow-x: auto;
+      flex-wrap: wrap;
       padding: .75rem max(1rem, calc((100vw - 1080px) / 2));
       border-bottom: 1px solid rgba(48,54,61,.8);
       background: rgba(13,17,23,.9);
@@ -87,6 +90,26 @@
     p { color: var(--muted); }
     .lede { max-width: 60ch; font-size: clamp(1.05rem, 2.2vw, 1.3rem); }
     .motto { margin-top: 1.4rem; font-size: 1.05rem; font-weight: 900; color: var(--gold); }
+    .launchers { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.5rem; }
+    .launchers a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: .65rem 1rem;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+      text-decoration: none;
+      font-weight: 800;
+    }
+    .launchers a.primary { color: #0d1117; background: var(--cyan); border-color: var(--cyan); }
+    .launchers a:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+    .launch-note { font-size: .9rem; margin-bottom: 0; }
+    .preflight { margin: 1rem 0 0; padding-left: 1.4rem; }
+    .preflight li { padding: .35rem 0; color: var(--muted); }
+    .preflight strong { color: var(--text); }
+
 
     .system {
       padding: 1rem;
@@ -191,13 +214,16 @@
       .hero { min-height: auto; grid-template-columns: 1fr; padding-top: 4rem; }
       .grid, .grid.two, .compare { grid-template-columns: 1fr; }
       h1 { max-width: none; }
-      .nav { padding-left: 1rem; padding-right: 1rem; }
+      .nav { position: static; gap: .25rem; padding: .5rem 1rem; }
+      .nav a { padding: .35rem .5rem; font-size: .8rem; }
+      .nav a:first-child { flex-basis: 100%; margin-right: 0; }
     }
   </style>
 </head>
 <body>
   <nav class="nav" aria-label="Open Show Control navigation">
     <a href="../index.html">3DVR Portal</a>
+    <a href="#start">Start</a>
     <a href="#model">Model</a>
     <a href="#cues">Cues</a>
     <a href="#protocols">Protocols</a>
@@ -214,6 +240,12 @@
         <h1>Any device can be anything.</h1>
         <p class="lede">A distributed live-production system where devices advertise capabilities, shows assign roles, and cues coordinate presentation, audio, lighting, video, control, and automation across the network.</p>
         <p class="motto">Device ≠ role.</p>
+        <div class="launchers" aria-label="Start OpenShow">
+          <a class="primary" href="./open-show/mvp/">Open playback desk →</a>
+          <a href="./open-show/mvp/vegas.html">Try Fun Mode</a>
+          <a href="./open-show/mvp/hardware.html">Connect local gear</a>
+        </div>
+        <p class="launch-note">The playback desk is preview-only. Fun Mode is a simulator. Neither sends commands to your equipment.</p>
       </div>
       <div class="system" aria-label="Core architecture flow">
         <div class="flow">
@@ -223,6 +255,40 @@
           <div>Resources</div>
           <div>Cues</div>
         </div>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="section-copy">
+        <p class="eyebrow">Portable show kit</p>
+        <h2>Start here, on any laptop.</h2>
+        <p>Rehearse in your browser first. Bring existing equipment online only when you can verify each connection with an engineer at the controls.</p>
+      </div>
+      <div class="grid two">
+        <article class="card">
+          <span class="tag">1 · Browser only</span>
+          <h3>Prepare and rehearse</h3>
+          <p>Open the playback desk to preview your cues, or try the simulated motorized faders. Export your showfile JSON for portability. No console or connection to hardware is required for this step.</p>
+          <div class="launchers">
+            <a class="primary" href="./open-show/mvp/">Playback desk</a>
+            <a href="./open-show/mvp/vegas.html">Fun Mode simulator</a>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tag">2 · Local only</span>
+          <h3>Connect your Qu-16 bench</h3>
+          <p>Use the local Python bridge on your own laptop and approved show LAN. Start read-only and check the actual console state. The hardware desk has setup instructions; it is not a public remote-control service.</p>
+          <div class="launchers"><a href="./open-show/mvp/hardware.html">Local hardware setup →</a></div>
+        </article>
+      </div>
+      <div class="card" style="margin-top:1rem">
+        <h3>Before a physical rehearsal</h3>
+        <ul class="preflight">
+          <li><strong>Audio and lighting:</strong> keep outputs isolated for bench tests; do not touch life-safety lighting.</li>
+          <li><strong>Manual control:</strong> an engineer must be able to stop the local rehearsal, take over on the physical controls, and check state directly if the connection is lost.</li>
+          <li><strong>Local availability:</strong> cache original media and your showfile, and keep a manual fallback for every essential cue. Browser preview alone is not a verified live show system.</li>
+        </ul>
+        <p class="launch-note"><a href="https://github.com/tmsteph/3dvr-portal/issues/4074">Portable AV kit roadmap</a> · <a href="https://github.com/tmsteph/3dvr-portal/issues/4062">Scene and manual-override roadmap</a></p>
       </div>
     </section>
 

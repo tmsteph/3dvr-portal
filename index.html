@@ -7,24 +7,24 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1117">
   <title>3DVR Portal</title>
-  <meta name="description" content="Tell the system what you want to do.">
+  <meta name="description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
   <link rel="canonical" href="https://portal.3dvr.tech/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="3DVR Portal">
   <meta property="og:title" content="3DVR Portal">
-  <meta property="og:description" content="Tell the system what you want to do.">
+  <meta property="og:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
   <meta property="og:url" content="https://portal.3dvr.tech/">
   <meta property="og:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:secure_url" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="3DVR Portal — Tell the system what you want to do.">
+  <meta property="og:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="3DVR Portal">
-  <meta name="twitter:description" content="Tell the system what you want to do.">
+  <meta name="twitter:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
   <meta name="twitter:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
-  <meta name="twitter:image:alt" content="3DVR Portal — Tell the system what you want to do.">
+  <meta name="twitter:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/brand/portal-mark.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -32,7 +32,7 @@
     :root {
       color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #0d1117;
+      background: #0a0f16;
       color: #e6edf3;
     }
 
@@ -42,8 +42,12 @@
       margin: 0;
       min-height: 100vh;
       background:
-        radial-gradient(circle at 50% 0%, rgba(39, 125, 161, 0.16), transparent 34rem),
-        #0d1117;
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E"),
+        radial-gradient(130% 90% at 50% -12%, rgba(56, 189, 248, 0.16), transparent 56%),
+        radial-gradient(80% 60% at 88% 108%, rgba(244, 210, 122, 0.05), transparent 62%),
+        radial-gradient(70% 55% at 6% 110%, rgba(45, 212, 191, 0.07), transparent 60%),
+        linear-gradient(180deg, #0d1622 0%, #0a0f16 48%, #060a10 100%);
+      background-color: #060a10;
       color: #e6edf3;
     }
 
@@ -751,6 +755,7 @@
           <a href="/operator/">Operator</a>
           <a href="/digital-twin/">Digital Twin</a>
           <a href="#appsDialog" data-open-apps>All apps</a>
+          <a href="/life/">My home</a>
           <a href="/home/">Apps &amp; workspace</a>
           <a href="/calendar/">Calendar</a>
           <a href="/crm/">CRM</a>
@@ -783,6 +788,7 @@
           </div>
         </div>
         <h1 id="home-title">What do you want to do?</h1>
+        <a class="top-action" href="/life/" style="display:flex;margin:0 0 14px;justify-content:center">Open my home →</a>
 
         <section class="operator-result" id="homeOperatorResult" aria-live="polite" hidden>
           <div class="operator-result__head">
@@ -805,6 +811,8 @@
           <p class="guest-start__title">New here? Start with one of these:</p>
           <div class="guest-start__links">
             <a href="/free-page/"><strong>Get a free website</strong><span>Your name and a one-page site, free.</span></a>
+            <a href="/crew-availability/"><strong>Crew Availability</strong><span>For AV techs and crew: one public page showing when you are available or booked. Free early access.</span></a>
+            <a href="/shop-sites/"><strong>Shop Sites</strong><span>For small shops: a one-page website with your hours, location, and number. Free early access.</span></a>
             <a href="/billing/"><strong>See plans &amp; pricing</strong><span>Free, Member $5, and up.</span></a>
             <a href="/os/"><strong>Open the OS launcher</strong><span>Browse all the portal apps.</span></a>
           </div>
@@ -831,7 +839,7 @@
       <a class="app-link" href="/digital-twin/" data-app="digital twin booking agent work schedule accounts access autonomy personal ai"><strong>Digital Twin</strong><span>Manage your booking agent, schedule, access, and autonomy.</span></a>
       <a class="app-link" href="/notes/" data-app="master notes notes knowledge memory inbox ideas decisions reference"><strong>Master Notes</strong><span>Capture first. Keep the durable version organized.</span></a>
       <a class="app-link" href="/science/" data-app="science experiments hypothesis evidence replication verification citizen participatory"><strong>Science Lab</strong><span>Turn curiosity into reproducible experiments.</span></a>
-      <a class="app-link" href="/life/" data-app="life daily direction plan today"><strong>Daily Direction</strong><span>Plan the next useful step.</span></a>
+      <a class="app-link" href="/life/" data-app="life daily direction plan today"><strong>My home</strong><span>Life, work, family, and your next useful step.</span></a>
       <a class="app-link" href="/highest-vibration/" data-app="highest vibration state wellbeing flourishing spiritual alignment check in"><strong>Highest Vibration</strong><span>Check your state before choosing the next move.</span></a>
       <a class="app-link" href="purpose-movement/" data-app="purpose movement vision founder meaningful movement"><strong>Purpose Movement</strong><span>See the journey from inner signal to meaningful movement.</span></a>
       <a class="app-link" href="/life-space/" data-app="life space notes files sketches"><strong>Life Space</strong><span>Notes, files, links, and sketches.</span></a>
