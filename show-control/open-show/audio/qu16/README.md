@@ -14,6 +14,14 @@ On the same wired LAN as a Qu-16, substitute its actual IP. This command only re
 python3 qu16.py 192.168.1.60 11
 ```
 
+To read all 16 inputs with one state request, use:
+
+```sh
+python3 qu16.py 192.168.1.60 --all
+```
+
+This mode cannot write and reports missing faders as unknown. It reports state request and parsing duration, not meter levels or motor travel.
+
 On an unused rehearsal channel, explicitly request a write. **98 means 0 dB; 0 takes the fader to the bottom.** The example below sets channel 11 to unity.
 
 ```sh

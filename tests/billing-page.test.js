@@ -70,9 +70,9 @@ describe('billing center', () => {
     assert.ok(proIndex !== -1, 'Pro plan card should be present');
     assert.ok(starterIndex !== -1, 'Starter plan card should be present');
     assert.ok(freeIndex !== -1, 'Free plan card should be present');
-    assert.ok(proIndex < starterIndex, 'Pro should render before Starter');
-    assert.ok(starterIndex < freeIndex, 'Starter should render before Free');
-    assert.ok(freeIndex < builderIndex, 'Free should render before Builder');
+    assert.ok(freeIndex < starterIndex, 'Free should render before Starter');
+    assert.ok(starterIndex < proIndex, 'Starter should render before Pro');
+    assert.ok(proIndex < builderIndex, 'Pro should render before Builder');
     assert.ok(builderIndex < embeddedIndex || embeddedIndex === -1, 'Builder should render before Embedded');
   });
 

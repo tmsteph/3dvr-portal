@@ -345,10 +345,10 @@
         </div>
         <div class="status">
           <span class="pill" id="showfile-pill">Showfile: ACME_2026_Q1.oshow</span>
-          <span class="pill" id="outputs-pill">Outputs: 2 online</span>
+          <span class="pill" id="outputs-pill">Outputs: 2 configured</span>
           <span class="pill" id="save-state-pill">Changes: saved</span>
           <span class="pill" id="api-status-pill">API: unknown</span>
-          <span class="pill">Engine: healthy</span>
+          <span class="pill">Engine: preview only</span>
         </div>
         <div class="actions">
           <input id="api-base-input" class="btn" style="max-width:220px" placeholder="http://localhost:4173" />
@@ -359,8 +359,10 @@
           <a class="btn" href="#" id="load-from-db">Load from DB</a>
           <a class="btn" href="#" id="import-showfile">Import Showfile</a>
           <input id="showfile-input" type="file" accept="application/json,.json" hidden />
+          <a class="btn" href="vegas.html">Vegas Mode</a>
           <a class="btn" href="#">Rehearsal</a>
           <a class="btn" href="#">Outputs</a>
+          <a class="btn" href="hardware.html">Hardware Desk</a>
           <a class="btn primary" href="#" id="top-go">GO</a>
         </div>
       </div>
@@ -491,11 +493,11 @@
             <div style="margin-top:14px" class="cue">
               <div class="cueRow">
                 <span class="cueId">OUTPUTS</span>
-                <span class="meta">Health</span>
+                <span class="meta">Not monitored</span>
               </div>
-              <div class="cueMeta" id="health-output-1">Output 1 (HDMI) • 59.9 fps • OK</div>
-              <div class="cueMeta" id="health-output-2">Output 2 (USB-C) • 59.9 fps • OK</div>
-              <div class="cueMeta" id="health-output-3">Capture card • Idle</div>
+              <div class="cueMeta" id="health-output-1">Output 1 • Physical status unverified</div>
+              <div class="cueMeta" id="health-output-2">Output 2 • Physical status unverified</div>
+              <div class="cueMeta" id="health-output-3">Capture card • Not monitored</div>
             </div>
 
             <div style="margin-top:14px" class="cue">
@@ -503,9 +505,9 @@
                 <span class="cueId">ENGINE</span>
                 <span class="meta">System</span>
               </div>
-              <div class="cueMeta" id="engine-latency">Latency 18ms • No drops</div>
-              <div class="cueMeta" id="engine-sync">Sync: 2 nodes online</div>
-              <div class="cueMeta" id="engine-save">Showfile autosave 10:24:58</div>
+              <div class="cueMeta" id="engine-latency">Latency / dropped frames • Not measured</div>
+              <div class="cueMeta" id="engine-sync">Node connectivity • Not monitored</div>
+              <div class="cueMeta" id="engine-save">Save status • See header</div>
             </div>
 
             <div class="runNotes cue">

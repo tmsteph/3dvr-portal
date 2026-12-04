@@ -683,9 +683,10 @@ if (form && input && submit && status && result && reply && followUps && actionL
     title: document.title,
     heading: document.querySelector('#home-title')?.textContent?.trim() || '',
     area: 'home',
-    visibleActions: Array.from(document.querySelectorAll('.action-card strong'))
+    visibleActions: Array.from(document.querySelectorAll('#appsList .app-link strong, .guest-start__links strong, .action-card strong'))
       .map(node => node.textContent?.trim())
       .filter(Boolean)
+      .slice(0, 40)
   });
 
   const requestOperator = (payload, handlers = {}) => fetchOperatorStream(payload, handlers);

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crew Availability | One link that shows when you're free | 3DVR</title>
+  <meta name="description" content="A public page that shows which days a freelance AV tech, stagehand, or union crew member is available or booked, so labor coordinators stop texting to ask. Join the free early-access list.">
+  <link rel="canonical" href="https://portal.3dvr.tech/crew-availability/">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+  <script src="../gun-init.js"></script>
+</head>
+<body>
+  <main>
+    <a href="../">3DVR</a>
+    <p class="meta">Crew Availability · Early access</p>
+    <h1>Stop answering “are you free on the 12th?”</h1>
+    <p>
+      Crew Availability gives you one public page that shows which days you are
+      available and which days you are already booked. Send the link to labor
+      coordinators, production companies, and your hall, and the texts asking
+      about dates slow down.
+    </p>
+    <p>
+      Booked days can show your role and venue, so a coordinator sees at a
+      glance that you are on a show, not just “busy.”
+    </p>
+    <p><a class="btn" href="#signup">Join the early-access list</a></p>
+
+    <section aria-labelledby="who-heading">
+      <h2 id="who-heading">Built for people who get crewed by text</h2>
+      <ul>
+        <li>Freelance AV techs: A1s, A2s, lighting, video, and breakout ops</li>
+        <li>Stagehands and union crew who take calls from more than one hall or company</li>
+        <li>Anyone whose availability lives in a thread of text messages right now</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ol class="steps">
+        <li>
+          <strong>Mark your days</strong>
+          <p>Available, or booked with the role and venue. That is the whole job.</p>
+        </li>
+        <li>
+          <strong>Share one link</strong>
+          <p>Text it, email it, or put it on your card. It always shows the current picture.</p>
+        </li>
+        <li>
+          <strong>Get asked less</strong>
+          <p>Coordinators check the page first and only reach out about days that are actually open.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="sample-heading">
+      <h2 id="sample-heading">What your page looks like</h2>
+      <p class="muted">
+        This is a live sample with made-up dates for a made-up tech, so you can
+        see exactly what a coordinator would see.
+      </p>
+      <div class="sample-frame">
+        <span class="sample-tag">Sample page</span>
+        <p class="sample-name">Alex R. · A1 Audio Engineer</p>
+        <p class="sample-sub">San Diego · Pacific time</p>
+        <div class="calendar-controls">
+          <button id="sample-previous" type="button" aria-label="Previous month">‹</button>
+          <h3 id="sample-month-label" aria-live="polite"></h3>
+          <button id="sample-next" type="button" aria-label="Next month">›</button>
+        </div>
+        <table aria-labelledby="sample-month-label">
+          <thead><tr>
+            <th scope="col"><abbr title="Sunday">Sun</abbr></th>
+            <th scope="col"><abbr title="Monday">Mon</abbr></th>
+            <th scope="col"><abbr title="Tuesday">Tue</abbr></th>
+            <th scope="col"><abbr title="Wednesday">Wed</abbr></th>
+            <th scope="col"><abbr title="Thursday">Thu</abbr></th>
+            <th scope="col"><abbr title="Friday">Fri</abbr></th>
+            <th scope="col"><abbr title="Saturday">Sat</abbr></th>
+          </tr></thead>
+          <tbody id="sample-days"></tbody>
+        </table>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="swatch offered"></span>Available</li>
+          <li><span class="swatch booked"></span>Booked</li>
+        </ul>
+        <div id="sample-openings" hidden>
+          <h4>Available dates</h4>
+          <ul id="sample-openings-list"></ul>
+        </div>
+        <div id="sample-booked" hidden>
+          <h4>Booked dates</h4>
+          <ul id="sample-booked-list"></ul>
+        </div>
+      </div>
+      <p class="muted">
+        The sample is modeled on a real page already in use:
+        <a href="https://tmsteph.com/av/availability/">Thomas Stephens’ AV availability page</a>,
+        a working San Diego A1 who takes bookings from it.
+      </p>
+    </section>
+
+    <section aria-labelledby="history-heading">
+      <h2 id="history-heading">Try the private work-history review prototype</h2>
+      <p>Use a fictional call sheet or redacted export to review individual assignments and download your own private record. No account connection, sync or publishing.</p>
+      <p><a class="btn" href="./history-review.html">Open work history review</a></p>
+    </section>
+
+    <section id="signup" aria-labelledby="signup-heading">
+      <h2 id="signup-heading">Get your page when early access opens</h2>
+      <p>
+        Early access is free while we build it with working techs. Join the
+        list and we will email you when the first pages open up. No card, no
+        commitment.
+      </p>
+      <form class="signup-card" id="crewSignup">
+        <label>
+          Your name
+          <input name="name" type="text" autocomplete="name" placeholder="Example: Alex Rivera" required>
+        </label>
+        <label>
+          Email
+          <input name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+        </label>
+        <label>
+          What do you mostly get called for?
+          <select name="trade" required>
+            <option value="">Pick one</option>
+            <option>Audio (A1 / A2)</option>
+            <option>Lighting</option>
+            <option>Video</option>
+            <option>Stagehand / general crew</option>
+            <option>Breakout / floor</option>
+            <option>Other</option>
+          </select>
+        </label>
+        <label>
+          City (optional)
+          <input name="city" type="text" autocomplete="address-level2" placeholder="Example: San Diego">
+        </label>
+        <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
+        <button class="btn" type="submit">Join the early-access list</button>
+        <p id="signup-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+      <p class="muted">
+        Rather email? Write to
+        <a id="mailtoLink" href="mailto:3dvr.tech@gmail.com?subject=Crew%20Availability%20early%20access">3dvr.tech@gmail.com</a>
+        with your name and trade.
+      </p>
+    </section>
+
+    <footer>
+      <p>Crew Availability is a 3DVR project, built in the open. Planning and progress live in the
+        <a href="https://github.com/tmsteph/3dvr-portal/issues/4012">project issue on GitHub</a>.</p>
+      <p>3DVR · A useful place on the web for everyone.</p>
+    </footer>
+  </main>
+
+  <script src="./demo.js" defer></script>
+  <script src="./app.js" type="module"></script>
+</body>
+</html>
