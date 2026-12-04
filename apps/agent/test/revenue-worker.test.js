@@ -476,3 +476,50 @@ test('read-only reconciliation reports bounded historical alias pairs without mu
     assert.deepEqual(snapshot(), before);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('configured missing or malformed inbox fails before delivery and permits explicit fresh-trigger recovery', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-inbox-shape-'));
+  const inbox = path.join(tmp, 'inbox.json');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'false',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let calls = 0;
+  const options = { send: async () => { calls++; return { acknowledged: true, messageId: 'synthetic', transport: 'test' }; } };
+  try {
+    candidate(candidateFile);
+    const invalid = [undefined, {}, { messages: null }, { messages: [] }, { messages: 'x' }, null, []];
+    for (const [index, value] of invalid.entries()) {
+      if (value !== undefined) fs.writeFileSync(inbox, JSON.stringify(value));
+      const result = await run('invalid-inbox-' + index, options);
+      assert.equal(result.status, 'failed');
+      const summary = JSON.parse(result.summary_json);
+      assert.deepEqual(summary.error, { code: 'unexpected_worker_failure', phase: 'inbox' });
+      assert.equal(summary.sends, 0);
+      assert.equal(calls, 0);
+    }
+    fs.writeFileSync(inbox, '{"messages":{}}');
+    const replay = await run('invalid-inbox-0', options);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.status, 'failed');
+    process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'false';
+    assert.equal((await run('repaired-inbox', options)).status, 'succeeded');
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: env.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_runs WHERE status = 'failed'").get().n, invalid.length);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
