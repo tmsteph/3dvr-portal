@@ -24,6 +24,13 @@
     state.desktops.push(desktop);
     return desktop;
   }
+  // The one-tap path: create a desktop and land on it in a single step, so
+  // the top-bar + button never needs the desktops view as a middleman.
+  function createAndActivate(state, name, id) {
+    const desktop = addDesktop(state, name, id);
+    state.activeId = desktop.id;
+    return desktop;
+  }
   function renameDesktop(state, id, name) {
     const desktop = state.desktops.find(d => d.id === id);
     const clean = String(name || '').trim().slice(0, 40);
@@ -154,7 +161,7 @@
       };
     } catch { return fallback; }
   }
-  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, WALLPAPERS, SHUFFLE_INTERVAL_MS, backgroundById, isValidBackground, parseBackgroundPref, serializeBackgroundPref, pickWallpaperId, initialBackgroundId, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
+  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, WALLPAPERS, SHUFFLE_INTERVAL_MS, backgroundById, isValidBackground, parseBackgroundPref, serializeBackgroundPref, pickWallpaperId, initialBackgroundId, createState, isValid, addDesktop, createAndActivate, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosDesktops = model;
   if (!root.document) return;
@@ -282,9 +289,120 @@
       const hint = doc.createElement('span'); hint.className = 'desktop-card-hint';
       hint.textContent = d.id === state.activeId ? 'Current desktop' : 'Click to switch';
       card.appendChild(hint);
-      card.addEventListener('click', () => { switchDesktop(d.id); closeOverlay(); });
+      card.addEventListener('click', () => {
+        if (suppressCardClick) { suppressCardClick = false; return; }
+        switchDesktop(d.id); closeOverlay();
+      });
+      attachCardDrag(card, head, d);
       cardsEl.appendChild(card);
     });
+  }
+  /* Drag to reorder, the GNOME Activities way: press a card's title row and
+     drag it to its new slot. Mouse drags start after a few pixels; touch
+     needs a short hold first (the row is touch-action:none, so a hold-then-
+     drag in any direction reaches us instead of scrolling the overlay, and
+     a quick flick just scrolls/cancels). The order writes through the same
+     moveDesktop + save as the arrow buttons, which stay as the fallback;
+     the top-bar dots and swipe order read the same state, so they follow
+     the new order immediately. */
+  let suppressCardClick = false;
+  function attachCardDrag(card, head, d) {
+    let drag = null;
+    const currentIndex = () => state.desktops.findIndex(x => x.id === d.id);
+    const clearMarkers = () => cardsEl.querySelectorAll('.drop-before,.drop-after')
+      .forEach(c => c.classList.remove('drop-before', 'drop-after'));
+    function targetIndex(x, y) {
+      // Reading order: a card counts as "before the pointer" when the pointer
+      // is past it — below its row in the stacked (phone) layout, or past its
+      // midpoint in the row layout. The count is the dragged card's index in
+      // the final order, which is exactly what moveDesktop expects.
+      const others = [...cardsEl.querySelectorAll('.desktop-card')].filter(c => c !== card);
+      if (!others.length) return 0;
+      const first = others[0].getBoundingClientRect();
+      const second = others[1] ? others[1].getBoundingClientRect() : null;
+      const column = !second || Math.abs(second.left - first.left) < Math.abs(second.top - first.top);
+      let target = 0;
+      for (const other of others) {
+        const r = other.getBoundingClientRect();
+        const before = column
+          ? (y > r.bottom ? true : y < r.top ? false : y > r.top + r.height / 2)
+          : (y > r.bottom ? true : y < r.top ? false : x > r.left + r.width / 2);
+        if (before) target++;
+      }
+      return target;
+    }
+    function markTarget(target) {
+      clearMarkers();
+      const others = [...cardsEl.querySelectorAll('.desktop-card')].filter(c => c !== card);
+      if (target < others.length) others[target].classList.add('drop-before');
+      else if (others.length) others[others.length - 1].classList.add('drop-after');
+    }
+    function beginDrag() {
+      drag.active = true;
+      card.classList.add('dragging');
+    }
+    function moveDrag(x, y) {
+      card.style.transform = 'translate(' + (x - drag.x) + 'px,' + (y - drag.y) + 'px)';
+      drag.target = targetIndex(x, y);
+      markTarget(drag.target);
+    }
+    function finishDrag(commit) {
+      if (!drag) return;
+      if (drag.timer) clearTimeout(drag.timer);
+      const wasActive = drag.active, target = drag.target;
+      drag = null;
+      card.classList.remove('dragging');
+      card.style.transform = '';
+      clearMarkers();
+      if (!wasActive) return;
+      suppressCardClick = true;
+      setTimeout(() => { suppressCardClick = false; }, 80);
+      if (commit && target !== currentIndex() && moveDesktop(state, d.id, target)) {
+        render(); save(); toast(d.name + ' moved');
+      }
+    }
+    const startDrag = (x, y, touch) => {
+      drag = { x, y, active: false, target: currentIndex(), timer: null };
+      if (touch) drag.timer = setTimeout(() => { if (drag) beginDrag(); }, 320);
+    };
+    // Mouse and pen: pointer events, drag starts on movement.
+    head.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch') return; // touch path below
+      if (event.target.closest('button, input') || event.button > 0) return;
+      startDrag(event.clientX, event.clientY, false);
+      try { head.setPointerCapture(event.pointerId); } catch { /* capture is a nicety */ }
+    });
+    head.addEventListener('pointermove', event => {
+      if (!drag || event.pointerType === 'touch') return;
+      if (!drag.active) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+        beginDrag();
+      }
+      moveDrag(event.clientX, event.clientY);
+    });
+    head.addEventListener('pointerup', event => { if (event.pointerType !== 'touch') finishDrag(true); });
+    head.addEventListener('pointercancel', event => { if (event.pointerType !== 'touch') finishDrag(false); });
+    // Touch: hold the title row, then drag. Moving before the hold lands
+    // cancels the pending drag (that was a scroll or a tap, not a drag).
+    head.addEventListener('touchstart', event => {
+      if (event.target.closest('button, input') || event.touches.length !== 1) return;
+      const t = event.touches[0];
+      startDrag(t.clientX, t.clientY, true);
+    }, { passive: true });
+    head.addEventListener('touchmove', event => {
+      if (!drag) return;
+      const t = event.touches[0];
+      if (!drag.active) {
+        if (Math.hypot(t.clientX - drag.x, t.clientY - drag.y) > 10) {
+          clearTimeout(drag.timer); drag.timer = null; drag = null;
+        }
+        return;
+      }
+      event.preventDefault();
+      moveDrag(t.clientX, t.clientY);
+    }, { passive: false });
+    head.addEventListener('touchend', () => finishDrag(true));
+    head.addEventListener('touchcancel', () => finishDrag(false));
   }
   function startRename(card, d) {
     const nameEl2 = card.querySelector('.desktop-card-name');
@@ -313,6 +431,14 @@
     render(); save();
     const card = cardsEl.querySelectorAll('.desktop-card')[state.desktops.length - 1];
     if (card) startRename(card, d);
+  });
+  // One tap from anywhere: the top-bar + creates a desktop and switches to
+  // it. Renaming stays in the desktops view; this path is for starting fresh
+  // without opening a view to find the control.
+  doc.getElementById('new-desktop')?.addEventListener('click', () => {
+    const d = createAndActivate(state, 'Desktop ' + state.desktops.length);
+    render(); save();
+    toast(d.name + ' — a fresh desktop');
   });
   overlay.addEventListener('pointerdown', event => { if (event.target === overlay) closeOverlay(); });
 
