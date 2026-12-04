@@ -97,6 +97,13 @@ wait_for_release() {
   return 1
 }
 
+validate_candidate_free_site_storage() {
+  local log="$1"
+  [ -f "$log" ] || return 1
+  if grep -Fxq '{"event":"free-site-storage","ready":false}' "$log"; then return 1; fi
+  grep -Fxq '{"event":"free-site-storage","ready":true}' "$log"
+}
+
 validate_workboard() {
   local base_url="$1"
   local html feed
@@ -133,7 +140,7 @@ validate_critical_routes() {
 }
 
 atomic_current() {
-  ln -s "$1" "$base/.current-$$"
+  ln -s "$1" "$base/.current-$$" || return 1
   mv -Tf "$base/.current-$$" "$current"
 }
 
@@ -191,6 +198,12 @@ if ! wait_for_release "$candidate_url" "$sha"; then
   tail -n 100 "$candidate_log" >&2 2>/dev/null || true
   exit 4
 fi
+# Generic portal health deliberately remains available when intake storage fails.
+# Require the fresh candidate startup receipt before changing the live release.
+if ! validate_candidate_free_site_storage "$candidate_log"; then
+  echo 'Candidate free-site storage readiness not established; production is untouched.' >&2
+  exit 4
+fi
 if ! validate_workboard "$candidate_url"; then
   echo 'Candidate 3DVR portal release failed Workboard validation.' >&2
   tail -n 100 "$candidate_log" >&2 2>/dev/null || true
@@ -215,7 +228,7 @@ fi
 start_with_systemd() {
   [ "$(id -u)" = 0 ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
-  cat > /etc/systemd/system/3dvr-portal.service <<EOF
+  cat > /etc/systemd/system/3dvr-portal.service <<EOF || return 1
 [Unit]
 Description=3DVR self-hosted portal
 After=network-online.target
@@ -235,8 +248,8 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable --now 3dvr-portal.service
+  systemctl daemon-reload || return 1
+  systemctl enable --now 3dvr-portal.service || return 1
   systemctl restart 3dvr-portal.service
 }
 
@@ -306,17 +319,19 @@ EOF
 start_with_tmux() {
   local session=3dvr-portal-production
   local log="$state/server.log"
+  local current_q common_env_q portal_env_q portal_secrets_env_q log_q command
   command -v tmux >/dev/null 2>&1 || {
     echo 'Neither systemd nor tmux is available for the portal service.' >&2
-    exit 3
+    return 3
   }
   tmux kill-session -t "$session" 2>/dev/null || true
   printf -v current_q '%q' "$current"
   printf -v common_env_q '%q' "$common_env"
   printf -v portal_env_q '%q' "$portal_env"
+  printf -v portal_secrets_env_q '%q' "$portal_secrets_env"
   printf -v log_q '%q' "$log"
-  command="set -a; [ -f $common_env_q ] && . $common_env_q; . $portal_env_q; set +a; cd $current_q; exec node scripts/self-host-server.mjs >>$log_q 2>&1"
-  tmux new-session -d -s "$session" "$command"
+  command="set -e; set -a; if [ -f $common_env_q ]; then . $common_env_q; fi; . $portal_env_q; if [ -f $portal_secrets_env_q ]; then . $portal_secrets_env_q; fi; set +a; cd $current_q; exec node scripts/self-host-server.mjs >>$log_q 2>&1"
+  tmux new-session -d -s "$session" /bin/bash -c "$command"
 }
 
 live_backend=''
@@ -324,15 +339,9 @@ live_backend=''
 restart_live_service() {
   case "$live_backend" in
     systemd)
-      if systemctl restart 3dvr-portal.service; then
-        return 0
-      fi
-      if command -v tmux >/dev/null 2>&1; then
-        start_with_tmux
-        live_backend=tmux
-        return 0
-      fi
-      return 1
+      # A failed restart does not prove systemd has stopped the service.
+      # Keep rollback on the selected backend to avoid two active writers.
+      systemctl restart 3dvr-portal.service
       ;;
     tmux)
       start_with_tmux
@@ -347,25 +356,23 @@ rollback_live() {
   [ "$promoted" = true ] || return 0
   promoted=false
   echo 'Rolling back the failed 3DVR portal release.' >&2
-  set +e
   if [ -n "$previous_release" ] && [ -d "$previous_release" ]; then
-    atomic_current "$previous_release"
+    atomic_current "$previous_release" || return 1
     if [ "$had_previous_env" = true ]; then
-      cp "$previous_env" "$portal_env"
-      chmod 600 "$portal_env"
+      cp "$previous_env" "$portal_env" || return 1
+      chmod 600 "$portal_env" || return 1
     else
-      rm -f "$portal_env"
+      rm -f "$portal_env" || return 1
     fi
-    restart_live_service
+    restart_live_service || return 1
   else
     if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
-      systemctl stop 3dvr-portal.service
+      systemctl stop 3dvr-portal.service || return 1
     fi
     if command -v tmux >/dev/null 2>&1; then
-      tmux kill-session -t 3dvr-portal-production 2>/dev/null
+      tmux kill-session -t 3dvr-portal-production 2>/dev/null || true
     fi
   fi
-  set -e
 }
 
 promoted=false
@@ -375,7 +382,10 @@ finish_deploy() {
   trap - EXIT INT TERM
   cleanup_candidate
   if [ "$promoted" = true ] && [ "$validated" != true ]; then
-    rollback_live
+    if ! rollback_live; then
+      echo 'Rollback failed; retaining recovery environment for manual recovery.' >&2
+      exit 7
+    fi
     [ "$status" != 0 ] || status=4
   fi
   rm -f "$previous_env" "$base/.current-$$"
@@ -423,6 +433,19 @@ for key in OPENAI_API_KEY AI_GATEWAY_API_KEY THREEDVR_CLOUDFLARE_TUNNEL_TOKEN GO
     printf '%s=%s\n' "$key" "$value" >> "$portal_env.tmp"
   fi
 done
+
+# Candidate and live both load the rendered portal.env. Preserve the exact
+# existing storage assignments (including quotes, ordering and explicit empty
+# values) rather than deriving a new database or release root at promotion.
+# The common and private env layers are left untouched. Do not print paths.
+if [ "$had_previous_env" = true ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      PORTAL_FREE_SITE_INTAKE_DB=*|PORTAL_FREE_SITE_RELEASE_ROOT=*)
+        printf '%s\n' "$line" >> "$portal_env.tmp" ;;
+    esac
+  done < "$previous_env"
+fi
 mv "$portal_env.tmp" "$portal_env"
 chmod 600 "$portal_env"
 if [ "$(id -u)" = 0 ] && [ "$HOME" = /home/debian ] && id debian >/dev/null 2>&1; then
@@ -436,11 +459,13 @@ if [ "$(id -u)" = 0 ] && [ -f "$current/ops/secrets-broker/install.sh" ]; then
   done
 fi
 
-if start_with_systemd; then
-  live_backend=systemd
+# Do not start a second backend after a partially successful systemd start.
+# The EXIT trap handles failed promotion using the selected backend.
+if [ "$live_backend" = systemd ]; then
+  start_with_systemd || { echo "Systemd portal startup failed; rolling back." >&2; exit 4; }
 else
-  start_with_tmux
   live_backend=tmux
+  start_with_tmux || exit 4
 fi
 if [ "$live_backend" = systemd ]; then
   install_systemd_crons
@@ -451,13 +476,11 @@ if ! wait_for_release "$live_url" "$sha"; then
   echo '3DVR portal service did not become healthy.' >&2
   systemctl status 3dvr-portal.service --no-pager 2>/dev/null || true
   [ -f "$state/server.log" ] && tail -n 100 "$state/server.log" >&2 || true
-  rollback_live
   exit 4
 fi
 
 if ! validate_workboard "$live_url"; then
   echo 'Live 3DVR portal release failed Workboard validation.' >&2
-  rollback_live
   exit 4
 fi
 if ! validate_critical_routes "$live_url"; then

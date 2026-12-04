@@ -156,22 +156,39 @@ function buildMailto(formData) {
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+// Retain the retry token for the same brief during this page lifetime. Do not
+// persist contact details or the brief in browser storage. Reload recovery is
+// a separate release gate; this does not claim cross-reload idempotency.
+let pendingBrief = null;
+
 async function submitDirectRequest(formData) {
+  const body = JSON.stringify({
+    mode: 'free-site-request',
+    name: valueFor(formData, 'name', ''),
+    email: valueFor(formData, 'email', ''),
+    offer: valueFor(formData, 'offer', ''),
+    website: valueFor(formData, 'website', '')
+  });
+  if (pendingBrief && pendingBrief.body !== body) {
+    throw Object.assign(new Error('Your previous request may already be queued. Restore the original brief to retry it, or contact us before starting another request.'), { status: 409 });
+  }
+  if (!pendingBrief) {
+    pendingBrief = { body, key: window.crypto.randomUUID(), attempts: 0 };
+  }
+  const attempt = pendingBrief;
+  const firstAttempt = ++attempt.attempts === 1;
   const response = await fetch('/api/calendar/reminder-email', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      mode: 'free-site-request',
-      name: valueFor(formData, 'name', ''),
-      email: valueFor(formData, 'email', ''),
-      offer: valueFor(formData, 'offer', ''),
-      website: valueFor(formData, 'website', '')
-    })
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt.key },
+    body
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload?.success) {
+    // Only a validation rejection proves this submission did not send mail.
+    if (response.status === 400 && firstAttempt && attempt.attempts === 1 && pendingBrief === attempt) pendingBrief = null;
     throw Object.assign(new Error(payload?.error || `Free-site intake returned ${response.status}`), { status: response.status });
   }
+  if (pendingBrief === attempt) pendingBrief = null;
   return payload;
 }
 
@@ -410,9 +427,9 @@ if (form && mailtoLink && handoffCopy) {
       form.reset();
       showConfirmation(leadEmail);
     } catch (error) {
-      handoffCopy.textContent = error.status === 400 || error.status === 429
+      handoffCopy.textContent = [400, 409, 429, 503].includes(error.status)
         ? error.message
-        : 'Direct intake is temporarily unavailable. Please try again later.';
+        : 'We could not verify your request. Retry the same brief without reloading, or contact us before starting a new request.';
       if (submitButton) submitButton.disabled = false;
     }
   });
