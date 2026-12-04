@@ -124,11 +124,15 @@
     <div class="desk-flash" id="desk-flash" aria-hidden="true"></div>
   </main>
 
+<script src="../desktops.js"></script>
 <script>
 'use strict';
 /* Portal workspaces demo — a fast, honest preview of shell spec #3954.
    Window chrome, drag and focus behaviour are copied from 3dvr-os
-   (index.html + window-manager.js). State persists in localStorage. */
+   (index.html + window-manager.js). Desktop list operations (switching,
+   reorder, add, rename) run through the shared model in ../desktops.js —
+   the same model the real shell uses. State persists in localStorage. */
+const DeskModel = window.DaedalosDesktops;
 const STORAGE_KEY = 'portal.desktops-demo.v1';
 const workspace = document.getElementById('workspace');
 const dock = document.getElementById('dock');
@@ -413,16 +417,15 @@ function render() {
   }
 }
 function switchDesktop(id) {
-  if (!state.desktops.some(d => d.id === id)) return;
+  if (!DeskModel.setActive(state, id)) return;
   disarmCapture();
-  state.activeId = id;
   const top = Object.entries(state.windows).filter(([, w]) => w.desktop === id && w.open).sort((a, b) => b[1].z - a[1].z)[0];
   for (const [wid, w] of Object.entries(state.windows)) w.focused = top ? wid === top[0] : false;
   render(); save();
 }
 function stepDesktop(dir, moveFocused) {
-  const idx = state.desktops.findIndex(d => d.id === state.activeId);
-  const next = state.desktops[idx + dir];
+  const nextId = DeskModel.adjacentId(state, dir);
+  const next = state.desktops.find(d => d.id === nextId);
   if (!next) { toast(dir > 0 ? 'Last desktop' : 'First desktop'); return; }
   if (moveFocused) {
     const focused = Object.entries(state.windows).find(([, w]) => w.focused && w.open && w.desktop === state.activeId);
@@ -472,8 +475,7 @@ function attachCardTouch(card, d) { // long-press, then drag to reorder (touch p
       const from = state.desktops.findIndex(x => x.id === d.id);
       const to = state.desktops.findIndex(x => x.id === target.dataset.id);
       if (from >= 0 && to >= 0 && from !== to) {
-        const [moved] = state.desktops.splice(from, 1);
-        state.desktops.splice(to, 0, moved);
+        DeskModel.moveDesktop(state, d.id, to);
         save();
       }
     }
@@ -508,7 +510,7 @@ function renderCards() {
     card.querySelectorAll('[data-move]').forEach(btn => btn.addEventListener('click', () => {
       const j = i + Number(btn.dataset.move);
       if (j < 0 || j >= state.desktops.length) return;
-      [state.desktops[i], state.desktops[j]] = [state.desktops[j], state.desktops[i]];
+      DeskModel.moveDesktop(state, d.id, j);
       renderCards(); render(); save();
     }));
     card.addEventListener('dragstart', event => { card.classList.add('dragging'); event.dataTransfer.setData('text/plain', d.id); event.dataTransfer.effectAllowed = 'move'; });
@@ -520,8 +522,7 @@ function renderCards() {
       const fromId = event.dataTransfer.getData('text/plain');
       const from = state.desktops.findIndex(x => x.id === fromId), to = state.desktops.findIndex(x => x.id === d.id);
       if (from < 0 || to < 0 || from === to) return;
-      const [moved] = state.desktops.splice(from, 1);
-      state.desktops.splice(to, 0, moved);
+      DeskModel.moveDesktop(state, fromId, to);
       renderCards(); render(); save();
     });
     cardsEl.appendChild(card);
@@ -530,7 +531,7 @@ function renderCards() {
   add.type = 'button'; add.className = 'add-card'; add.textContent = '+ Add desktop';
   add.addEventListener('click', () => {
     const id = 'd-' + Date.now().toString(36);
-    state.desktops.push({ id, name: 'Desktop ' + state.desktops.length });
+    DeskModel.addDesktop(state, 'Desktop ' + state.desktops.length, id);
     renderCards(); render(); save();
     const card = cardsEl.querySelector(`[data-id="${id}"]`);
     if (card) startRename(card, state.desktops[state.desktops.length - 1]);
@@ -546,8 +547,7 @@ function startRename(card, d) {
   nameEl.replaceWith(input);
   input.focus(); input.select();
   const commit = () => {
-    const name = input.value.trim();
-    if (name) d.name = name;
+    DeskModel.renameDesktop(state, d.id, input.value);
     renderCards(); render(); save();
   };
   input.addEventListener('blur', commit);

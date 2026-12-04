@@ -1,0 +1,311 @@
+(function (root) {
+  'use strict';
+  // Daedalos desktops — GNOME-style virtual desktops for the 3DVR OS shell.
+  // Spec: portal issue #3954 and the workspaces first-slice plan.
+  // The pure model is exported for node tests (same pattern as window-manager.js);
+  // the DOM wiring below it only runs in a browser.
+  const STORAGE_KEY = 'daedalos.desktops.v1';
+  let counter = 0;
+  const genId = () => 'd-' + Date.now().toString(36) + '-' + (++counter).toString(36);
+
+  function createState(names, assignments) {
+    const desktops = (Array.isArray(names) && names.length ? names : ['Main', 'Work'])
+      .map(name => ({ id: genId(), name: String(name || 'Desktop').slice(0, 40) }));
+    return { desktops, activeId: desktops[0].id, assignments: { ...(assignments || {}) } };
+  }
+  function isValid(state) {
+    return Boolean(state && Array.isArray(state.desktops) && state.desktops.length &&
+      state.desktops.every(d => d && typeof d.id === 'string' && typeof d.name === 'string') &&
+      state.desktops.some(d => d.id === state.activeId) &&
+      state.assignments && typeof state.assignments === 'object' && !Array.isArray(state.assignments));
+  }
+  function addDesktop(state, name, id) {
+    const desktop = { id: id || genId(), name: String(name || 'Desktop ' + state.desktops.length).slice(0, 40) };
+    state.desktops.push(desktop);
+    return desktop;
+  }
+  function renameDesktop(state, id, name) {
+    const desktop = state.desktops.find(d => d.id === id);
+    const clean = String(name || '').trim().slice(0, 40);
+    if (!desktop || !clean) return false;
+    desktop.name = clean;
+    return true;
+  }
+  // Removing a desktop never closes its windows: they move to a neighbour
+  // (the previous desktop, or the next one when removing the first).
+  function removeDesktop(state, id) {
+    if (state.desktops.length <= 1) return false;
+    const idx = state.desktops.findIndex(d => d.id === id);
+    if (idx < 0) return false;
+    const neighbour = state.desktops[idx - 1] || state.desktops[idx + 1];
+    for (const app of Object.keys(state.assignments)) {
+      if (state.assignments[app] === id) state.assignments[app] = neighbour.id;
+    }
+    state.desktops.splice(idx, 1);
+    if (state.activeId === id) state.activeId = neighbour.id;
+    return true;
+  }
+  function moveDesktop(state, id, toIndex) {
+    const from = state.desktops.findIndex(d => d.id === id);
+    if (from < 0) return false;
+    const to = Math.max(0, Math.min(state.desktops.length - 1, toIndex));
+    if (from === to) return true;
+    const [moved] = state.desktops.splice(from, 1);
+    state.desktops.splice(to, 0, moved);
+    return true;
+  }
+  function setActive(state, id) {
+    if (!state.desktops.some(d => d.id === id)) return false;
+    state.activeId = id;
+    return true;
+  }
+  // Switching follows visual order and stops at the ends (GNOME-style, no wrap).
+  function adjacentId(state, dir) {
+    const idx = state.desktops.findIndex(d => d.id === state.activeId);
+    const next = state.desktops[idx + (dir < 0 ? -1 : 1)];
+    return next ? next.id : null;
+  }
+  function assignWindow(state, app, desktopId) {
+    if (!state.desktops.some(d => d.id === desktopId)) return false;
+    state.assignments[app] = desktopId;
+    return true;
+  }
+  function desktopOf(state, app) {
+    const id = state.assignments[app];
+    return state.desktops.some(d => d.id === id) ? id : state.activeId;
+  }
+  function serialize(state) {
+    return JSON.stringify({ version: 1, desktops: state.desktops, activeId: state.activeId, assignments: state.assignments, openApps: state.openApps || [] });
+  }
+  function deserialize(raw, fallback) {
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!isValid(parsed)) return fallback;
+      return {
+        desktops: parsed.desktops.map(d => ({ id: d.id, name: d.name.slice(0, 40) })),
+        activeId: parsed.activeId,
+        assignments: { ...parsed.assignments },
+        openApps: Array.isArray(parsed.openApps) ? parsed.openApps.filter(a => typeof a === 'string') : [],
+      };
+    } catch { return fallback; }
+  }
+  const model = { STORAGE_KEY, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, assignWindow, desktopOf, serialize, deserialize };
+  if (typeof module !== 'undefined') module.exports = model;
+  root.DaedalosDesktops = model;
+  if (!root.document) return;
+
+  /* ---------------- browser wiring ---------------- */
+  const doc = root.document;
+  const workspace = doc.getElementById('workspace');
+  const overlay = doc.getElementById('desktops-overlay');
+  if (!workspace || !overlay) return;
+  const windows = [...workspace.querySelectorAll('.window')];
+  const cardsEl = doc.getElementById('desktop-cards');
+  const nameEl = doc.getElementById('current-desktop');
+  const toastEl = doc.getElementById('toast');
+  const toast = msg => {
+    if (!toastEl) return;
+    toastEl.textContent = msg; toastEl.classList.add('show');
+    clearTimeout(toastEl._t); toastEl._t = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  };
+  const appTitle = app => windows.find(w => w.dataset.app === app)?.querySelector('.title')?.textContent || app;
+
+  let saved = null;
+  try { saved = root.localStorage.getItem(STORAGE_KEY); } catch { saved = null; }
+  const hadSaved = Boolean(saved);
+  const state = deserialize(saved, createState());
+  if (!Array.isArray(state.openApps)) state.openApps = [];
+  // First run: the windows the shell auto-opened belong to the first desktop.
+  if (!hadSaved) {
+    for (const win of windows) if (win.classList.contains('open')) state.assignments[win.dataset.app] = state.activeId;
+    state.openApps = windows.filter(w => w.classList.contains('open')).map(w => w.dataset.app);
+  }
+  function save() {
+    state.openApps = windows.filter(w => w.classList.contains('open')).map(w => w.dataset.app);
+    try { root.localStorage.setItem(STORAGE_KEY, serialize(state)); } catch { /* storage unavailable: session-only desktops */ }
+  }
+  function render() {
+    for (const win of windows) {
+      const app = win.dataset.app;
+      win.classList.toggle('on-other-desktop', desktopOf(state, app) !== state.activeId);
+    }
+    const active = state.desktops.find(d => d.id === state.activeId);
+    if (nameEl && active) { nameEl.textContent = active.name; nameEl.title = 'Current desktop — open the desktops view'; }
+    if (overlay.classList.contains('open')) renderCards();
+  }
+  function switchDesktop(id) {
+    if (!setActive(state, id)) return;
+    render(); save();
+  }
+  function stepDesktop(dir, moveFocused) {
+    const next = adjacentId(state, dir);
+    if (!next) { toast(dir > 0 ? 'Last desktop' : 'First desktop'); return; }
+    if (moveFocused) {
+      const focused = workspace.querySelector('.window.open.focused');
+      if (!focused || desktopOf(state, focused.dataset.app) !== state.activeId) { toast('No focused window to move'); return; }
+      assignWindow(state, focused.dataset.app, next);
+    }
+    switchDesktop(next);
+  }
+
+  /* ----- overlay ----- */
+  function renderCards() {
+    cardsEl.innerHTML = '';
+    state.desktops.forEach((d, i) => {
+      const card = doc.createElement('div');
+      card.className = 'desktop-card' + (d.id === state.activeId ? ' active' : '');
+      const head = doc.createElement('div'); head.className = 'desktop-card-head';
+      const moveL = doc.createElement('button'); moveL.type = 'button'; moveL.textContent = '←'; moveL.disabled = i === 0;
+      moveL.setAttribute('aria-label', 'Move ' + d.name + ' left');
+      moveL.addEventListener('click', () => { moveDesktop(state, d.id, i - 1); render(); save(); });
+      const name = doc.createElement('span'); name.className = 'desktop-card-name'; name.textContent = d.name; name.title = d.name;
+      const rename = doc.createElement('button'); rename.type = 'button'; rename.textContent = '✎';
+      rename.setAttribute('aria-label', 'Rename ' + d.name);
+      rename.addEventListener('click', () => startRename(card, d));
+      name.addEventListener('dblclick', () => startRename(card, d));
+      const moveR = doc.createElement('button'); moveR.type = 'button'; moveR.textContent = '→'; moveR.disabled = i === state.desktops.length - 1;
+      moveR.setAttribute('aria-label', 'Move ' + d.name + ' right');
+      moveR.addEventListener('click', () => { moveDesktop(state, d.id, i + 1); render(); save(); });
+      const remove = doc.createElement('button'); remove.type = 'button'; remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove ' + d.name); remove.disabled = state.desktops.length <= 1;
+      remove.title = state.desktops.length <= 1 ? 'At least one desktop always remains' : 'Remove ' + d.name + ' (its windows move to a neighbour)';
+      remove.addEventListener('click', () => { if (removeDesktop(state, d.id)) { render(); save(); toast('Desktop removed — its windows moved'); } });
+      head.append(moveL, name, rename, moveR, remove);
+      card.appendChild(head);
+      const apps = windows.map(w => w.dataset.app).filter(app => desktopOf(state, app) === d.id);
+      if (!apps.length) {
+        const empty = doc.createElement('span'); empty.className = 'chip closed'; empty.textContent = 'No windows';
+        card.appendChild(empty);
+      }
+      for (const app of apps) {
+        const win = windows.find(w => w.dataset.app === app);
+        const chip = doc.createElement('button'); chip.type = 'button';
+        chip.className = 'chip' + (win.classList.contains('open') ? '' : ' closed');
+        chip.textContent = appTitle(app) + (win.classList.contains('open') ? '' : ' (closed)');
+        chip.title = d.id === state.activeId ? 'Already on this desktop' : 'Move ' + appTitle(app) + ' to ' + d.name;
+        chip.addEventListener('click', event => {
+          event.stopPropagation();
+          if (desktopOf(state, app) !== d.id) { assignWindow(state, app, d.id); render(); save(); toast(appTitle(app) + ' moved to ' + d.name); }
+        });
+        card.appendChild(chip);
+      }
+      const hint = doc.createElement('span'); hint.className = 'desktop-card-hint';
+      hint.textContent = d.id === state.activeId ? 'Current desktop' : 'Click to switch';
+      card.appendChild(hint);
+      card.addEventListener('click', () => { switchDesktop(d.id); closeOverlay(); });
+      cardsEl.appendChild(card);
+    });
+  }
+  function startRename(card, d) {
+    const nameEl2 = card.querySelector('.desktop-card-name');
+    if (!nameEl2 || card.querySelector('.desktop-card-input')) return;
+    const input = doc.createElement('input');
+    input.className = 'desktop-card-input'; input.value = d.name; input.maxLength = 40;
+    input.setAttribute('aria-label', 'Desktop name');
+    nameEl2.replaceWith(input);
+    input.focus(); input.select();
+    const commit = () => { renameDesktop(state, d.id, input.value); render(); save(); };
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') input.blur();
+      if (event.key === 'Escape') { input.value = d.name; input.blur(); }
+      event.stopPropagation();
+    });
+    input.addEventListener('click', event => event.stopPropagation());
+  }
+  function openOverlay() { renderCards(); overlay.classList.add('open'); }
+  function closeOverlay() { overlay.classList.remove('open'); }
+  doc.getElementById('activities-btn')?.addEventListener('click', openOverlay);
+  nameEl?.addEventListener('click', openOverlay);
+  doc.getElementById('close-overlay')?.addEventListener('click', closeOverlay);
+  doc.getElementById('add-desktop')?.addEventListener('click', () => {
+    const d = addDesktop(state, 'Desktop ' + state.desktops.length);
+    render(); save();
+    const card = cardsEl.querySelectorAll('.desktop-card')[state.desktops.length - 1];
+    if (card) startRename(card, d);
+  });
+  overlay.addEventListener('pointerdown', event => { if (event.target === overlay) closeOverlay(); });
+
+  /* ----- fullscreen ----- */
+  function toggleFullscreen() {
+    if (doc.fullscreenElement) { doc.exitFullscreen?.(); return; }
+    doc.documentElement.requestFullscreen?.().catch(() => toast('Fullscreen was blocked by the browser'));
+  }
+  function syncFullscreenButtons() {
+    const on = Boolean(doc.fullscreenElement);
+    doc.querySelectorAll('.fullscreen-action').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(on));
+      const label = btn.querySelector('.fullscreen-label');
+      if (label) label.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+    });
+  }
+  doc.querySelectorAll('.fullscreen-action').forEach(btn => btn.addEventListener('click', toggleFullscreen));
+  doc.addEventListener('fullscreenchange', syncFullscreenButtons);
+  syncFullscreenButtons();
+
+  /* ----- dock: opening an app that lives elsewhere switches to its desktop ----- */
+  const dock = doc.querySelector('.dock');
+  let restoring = false;
+  dock?.addEventListener('click', event => {
+    if (restoring) return;
+    const btn = event.target.closest('[data-open]');
+    if (!btn) return;
+    const target = desktopOf(state, btn.dataset.open);
+    if (target !== state.activeId) switchDesktop(target);
+    if (!state.assignments[btn.dataset.open]) { assignWindow(state, btn.dataset.open, state.activeId); save(); }
+  }, true);
+
+  /* ----- track open/close so assignments + the open set persist ----- */
+  for (const win of windows) {
+    let wasOpen = win.classList.contains('open');
+    new root.MutationObserver(() => {
+      const isOpen = win.classList.contains('open');
+      if (isOpen && !wasOpen && !state.assignments[win.dataset.app]) assignWindow(state, win.dataset.app, state.activeId);
+      wasOpen = isOpen;
+      render(); save();
+    }).observe(win, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  /* ----- restore the saved open set (replaces the forced startup layout) ----- */
+  if (hadSaved) {
+    restoring = true;
+    for (const win of windows) {
+      const app = win.dataset.app;
+      const shouldOpen = state.openApps.includes(app);
+      if (shouldOpen && !win.classList.contains('open')) doc.querySelector(`[data-open="${app}"]`)?.click();
+      if (!shouldOpen && win.classList.contains('open')) win.querySelector('[data-close]')?.click();
+    }
+    restoring = false;
+  }
+  render(); save();
+
+  /* ----- keyboard ----- */
+  let metaAlone = false;
+  doc.addEventListener('keydown', event => {
+    if (event.key === 'Meta') { metaAlone = true; return; }
+    if (event.key !== 'Control' && event.key !== 'Alt' && event.key !== 'Shift') metaAlone = false;
+    const target = event.target;
+    const typing = Boolean(target) && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable);
+    if (event.key === 'Escape' && overlay.classList.contains('open')) { closeOverlay(); return; }
+    if (typing) return;
+    if (event.ctrlKey && event.altKey && !event.metaKey) {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        stepDesktop(event.key === 'ArrowRight' ? 1 : -1, event.shiftKey);
+      } else if (event.key === 'ArrowUp') { event.preventDefault(); openOverlay(); }
+      else if (event.key === 'ArrowDown') { event.preventDefault(); closeOverlay(); }
+      else if (event.key.toLowerCase() === 'f') { event.preventDefault(); toggleFullscreen(); }
+    } else if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault(); toggleFullscreen();
+    }
+  });
+  // Super alone toggles the overlay (GNOME). Best effort: some systems
+  // intercept Super before the page ever sees it — the Activities button,
+  // the desktop name, and Ctrl+Alt+Up are the always-available doors.
+  doc.addEventListener('keyup', event => {
+    if (event.key !== 'Meta') return;
+    const wasAlone = metaAlone; metaAlone = false;
+    if (!wasAlone) return;
+    overlay.classList.contains('open') ? closeOverlay() : openOverlay();
+  });
+})(globalThis);
