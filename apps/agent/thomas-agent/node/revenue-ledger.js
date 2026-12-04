@@ -102,6 +102,10 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
       db.exec('COMMIT');
       return { attempt: existing, replayed: true };
     }
+    // Recheck authoritative state while holding the same writer reservation.
+    // A candidate may have been suppressed or sent since it was prepared.
+    const current = getProspect(db, prospect);
+    if (!current || current.state !== 'eligible') throw new Error('Prospect is not eligible for a new delivery attempt');
     const ambiguous = db.prepare("SELECT 1 FROM delivery_attempts WHERE prospect_id = ? AND status = 'in_flight' LIMIT 1").get(prospect);
     if (ambiguous) throw new Error('Previous delivery attempt is ambiguous; reconciliation required');
     const now = new Date().toISOString();
