@@ -94,6 +94,42 @@
   function isValidBackground(id) {
     return BACKGROUNDS.some(b => b.id === id);
   }
+  // Shuffle mode: the shell starts on a random wallpaper and rotates to a
+  // different one every few minutes. The stored preference records the
+  // mode, not the momentary picture: { mode: 'shuffle' } or
+  // { mode: 'pinned', id }. PR #4120 stored the bare id ('coast'), so a
+  // plain valid id still parses — as a pin, which is what picking it meant.
+  const SHUFFLE_INTERVAL_MS = 3 * 60 * 1000;
+  const WALLPAPERS = BACKGROUNDS.filter(b => b.file);
+  function parseBackgroundPref(raw) {
+    if (typeof raw === 'string' && isValidBackground(raw)) return { mode: 'pinned', id: raw };
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && parsed.mode === 'shuffle') return { mode: 'shuffle', id: null };
+      if (parsed && parsed.mode === 'pinned') {
+        return { mode: 'pinned', id: isValidBackground(parsed.id) ? parsed.id : 'calm' };
+      }
+    } catch { /* fall through to the default */ }
+    return { mode: 'shuffle', id: null };
+  }
+  function serializeBackgroundPref(pref) {
+    return pref && pref.mode === 'pinned'
+      ? JSON.stringify({ mode: 'pinned', id: backgroundById(pref.id).id })
+      : JSON.stringify({ mode: 'shuffle' });
+  }
+  // A random wallpaper, never the one already showing (when the current one
+  // is a wallpaper at all). rng is injectable so tests can seed it.
+  function pickWallpaperId(currentId, rng) {
+    const rand = typeof rng === 'function' ? rng : Math.random;
+    const pool = WALLPAPERS.filter(b => b.id !== currentId);
+    const pick = pool[Math.floor(rand() * pool.length)] || WALLPAPERS[0];
+    return pick.id;
+  }
+  // What the shell shows first: a pin is honoured; shuffle starts fresh on
+  // a random wallpaper every load (that is the point of the mode).
+  function initialBackgroundId(pref, rng) {
+    return pref && pref.mode === 'pinned' ? backgroundById(pref.id).id : pickWallpaperId(null, rng);
+  }
   function assignWindow(state, app, desktopId) {
     if (!state.desktops.some(d => d.id === desktopId)) return false;
     state.assignments[app] = desktopId;
@@ -118,7 +154,7 @@
       };
     } catch { return fallback; }
   }
-  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, backgroundById, isValidBackground, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
+  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, WALLPAPERS, SHUFFLE_INTERVAL_MS, backgroundById, isValidBackground, parseBackgroundPref, serializeBackgroundPref, pickWallpaperId, initialBackgroundId, createState, isValid, addDesktop, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosDesktops = model;
   if (!root.document) return;
@@ -336,21 +372,74 @@
   /* ----- backgrounds, desktop icons, right-click menu, first-run hint ----- */
   const shell = doc.getElementById('desktop');
 
-  /* Backgrounds: the choice persists like the desktops do (device-local,
-     daedalos.*). 'calm' keeps the built-in gradient; a picture gets a dark
-     scrim over it so the welcome text and top bar stay legible. */
-  let backgroundId = 'calm';
-  try { backgroundId = backgroundById(root.localStorage.getItem(BACKGROUND_KEY)).id; } catch { backgroundId = 'calm'; }
+  /* Backgrounds: the preference persists like the desktops do (device-local,
+     daedalos.*) as a mode, not a fixed picture. Shuffle is the default: a
+     fresh random wallpaper on every load, rotating to a different one every
+     few minutes. Picking a picture (or Calm) pins it and pauses rotation;
+     picking Shuffle resumes with a fresh pick. Pictures get a dark scrim
+     over them so the welcome text and top bar stay legible. */
+  let bgPref = { mode: 'shuffle', id: null };
+  try { bgPref = parseBackgroundPref(root.localStorage.getItem(BACKGROUND_KEY)); } catch { /* storage unavailable: session shuffle */ }
+  let backgroundId = initialBackgroundId(bgPref);
   const bgPicker = doc.getElementById('bg-picker');
   const bgOptions = doc.getElementById('bg-options');
+
+  /* Crossfade: two stacked layers behind everything else in the shell. The
+     incoming picture fades in over the outgoing one; Calm fades both out to
+     the shell's own gradient. Layers never take pointer events, so the
+     desktop's clicks, swipes, and right-click menu are untouched. */
+  const SCRIM = 'linear-gradient(rgba(7,10,11,.42), rgba(7,10,11,.58))';
+  const wpLayers = [];
+  if (shell) {
+    for (let i = 0; i < 2; i++) {
+      const layer = doc.createElement('div');
+      layer.className = 'wallpaper-layer';
+      layer.setAttribute('aria-hidden', 'true');
+      shell.insertBefore(layer, shell.firstChild);
+      wpLayers.push(layer);
+    }
+  }
+  let wpFront = 0; // index of the layer currently faded in
+  function showBackground(id) {
+    const bg = backgroundById(id);
+    backgroundId = bg.id;
+    if (shell && wpLayers.length) {
+      if (bg.file) {
+        shell.classList.add('has-wallpaper');
+        const back = wpLayers[1 - wpFront];
+        back.style.backgroundImage = SCRIM + ', url("' + bg.file + '")';
+        void back.offsetWidth; // settle the new image before the fade starts
+        back.style.opacity = '1';
+        wpLayers[wpFront].style.opacity = '0';
+        wpFront = 1 - wpFront;
+      } else {
+        shell.classList.remove('has-wallpaper');
+        for (const layer of wpLayers) layer.style.opacity = '0';
+      }
+    }
+    renderBackgroundOptions();
+  }
+  function saveBackgroundPref() {
+    try { root.localStorage.setItem(BACKGROUND_KEY, serializeBackgroundPref(bgPref)); } catch { /* storage unavailable: session-only background */ }
+  }
   function renderBackgroundOptions() {
     if (!bgOptions) return;
     bgOptions.innerHTML = '';
+    const shuffleOpt = doc.createElement('button');
+    shuffleOpt.type = 'button';
+    shuffleOpt.className = 'bg-option' + (bgPref.mode === 'shuffle' ? ' active' : '');
+    shuffleOpt.setAttribute('aria-pressed', String(bgPref.mode === 'shuffle'));
+    const shuffleSw = doc.createElement('span'); shuffleSw.className = 'bg-swatch shuffle'; shuffleOpt.appendChild(shuffleSw);
+    const shuffleLabel = doc.createElement('span'); shuffleLabel.className = 'bg-name'; shuffleLabel.textContent = 'Shuffle — a new view every few minutes';
+    shuffleOpt.appendChild(shuffleLabel);
+    shuffleOpt.addEventListener('click', () => enableShuffle(true));
+    bgOptions.appendChild(shuffleOpt);
     for (const bg of BACKGROUNDS) {
       const opt = doc.createElement('button');
       opt.type = 'button';
-      opt.className = 'bg-option' + (bg.id === backgroundId ? ' active' : '');
-      opt.setAttribute('aria-pressed', String(bg.id === backgroundId));
+      const active = bgPref.mode === 'pinned' && bg.id === bgPref.id;
+      opt.className = 'bg-option' + (active ? ' active' : '');
+      opt.setAttribute('aria-pressed', String(active));
       if (bg.file) {
         const img = doc.createElement('img');
         img.src = bg.file; img.alt = ''; img.loading = 'lazy';
@@ -360,32 +449,59 @@
       }
       const label = doc.createElement('span'); label.className = 'bg-name'; label.textContent = bg.name;
       opt.appendChild(label);
-      opt.addEventListener('click', () => applyBackground(bg.id, true));
+      opt.addEventListener('click', () => pinBackground(bg.id, true));
       bgOptions.appendChild(opt);
     }
   }
-  function applyBackground(id, announce) {
+  /* Rotation runs on a timeout chain, not an interval, so hiding the tab
+     pauses it cleanly and showing the tab again resumes with a fresh
+     countdown. The next picture is chosen and preloaded right after each
+     switch, so the fade never waits on the network. */
+  let rotationTimer = null;
+  let nextWallpaperId = null;
+  function preloadWallpaper(id) {
     const bg = backgroundById(id);
-    backgroundId = bg.id;
-    if (shell) {
-      if (bg.file) {
-        shell.classList.add('has-wallpaper');
-        shell.style.backgroundImage = 'linear-gradient(rgba(7,10,11,.42), rgba(7,10,11,.58)), url("' + bg.file + '")';
-      } else {
-        shell.classList.remove('has-wallpaper');
-        shell.style.backgroundImage = '';
-      }
-    }
-    try { root.localStorage.setItem(BACKGROUND_KEY, bg.id); } catch { /* storage unavailable: session-only background */ }
-    renderBackgroundOptions();
-    if (announce) toast('Background: ' + bg.name);
+    if (bg.file) { const img = new root.Image(); img.src = bg.file; }
   }
+  function scheduleRotation() {
+    clearTimeout(rotationTimer); rotationTimer = null;
+    if (bgPref.mode !== 'shuffle' || doc.hidden) return;
+    nextWallpaperId = pickWallpaperId(backgroundId);
+    preloadWallpaper(nextWallpaperId);
+    rotationTimer = setTimeout(rotateBackground, SHUFFLE_INTERVAL_MS);
+  }
+  function rotateBackground() {
+    rotationTimer = null;
+    if (bgPref.mode !== 'shuffle' || doc.hidden) return;
+    const next = nextWallpaperId && nextWallpaperId !== backgroundId ? nextWallpaperId : pickWallpaperId(backgroundId);
+    showBackground(next);
+    scheduleRotation();
+  }
+  function pinBackground(id, announce) {
+    bgPref = { mode: 'pinned', id: backgroundById(id).id };
+    saveBackgroundPref();
+    clearTimeout(rotationTimer); rotationTimer = null;
+    showBackground(bgPref.id);
+    if (announce) toast('Background: ' + backgroundById(bgPref.id).name);
+  }
+  function enableShuffle(announce) {
+    bgPref = { mode: 'shuffle', id: null };
+    saveBackgroundPref();
+    showBackground(pickWallpaperId(backgroundId));
+    scheduleRotation();
+    if (announce) toast('Background: Shuffle');
+  }
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) { clearTimeout(rotationTimer); rotationTimer = null; }
+    else scheduleRotation();
+  });
   function openBackgroundPicker() { renderBackgroundOptions(); bgPicker?.classList.add('open'); }
   function closeBackgroundPicker() { bgPicker?.classList.remove('open'); }
   doc.getElementById('bg-close')?.addEventListener('click', closeBackgroundPicker);
   doc.getElementById('bg-open')?.addEventListener('click', () => { closeOverlay(); openBackgroundPicker(); });
   bgPicker?.addEventListener('pointerdown', event => { if (event.target === bgPicker) closeBackgroundPicker(); });
-  applyBackground(backgroundId, false);
+  showBackground(backgroundId);
+  scheduleRotation();
 
   /* Desktop icons: the same door as the dock — opening an app that lives on
      another desktop switches to that desktop first. */

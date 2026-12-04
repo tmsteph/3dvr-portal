@@ -154,7 +154,7 @@ test('phone shell: dots switcher, touch wiring, and 44px touch targets', () => {
   assert.match(d, /'Switch to ' \+ d\.name/); // dots are labelled switch buttons
 });
 
-test('backgrounds: calm is the default and every picture ships on disk', () => {
+test('backgrounds: calm leads the list and every picture ships on disk', () => {
   assert.equal(M.BACKGROUND_KEY, 'daedalos.background.v1');
   assert.equal(M.BACKGROUNDS[0].id, 'calm');
   assert.equal(M.BACKGROUNDS[0].file, null); // the built-in gradient needs no image
@@ -183,4 +183,57 @@ test('desktop intuitiveness: icons, right-click menu, picker, first-run hint', (
   assert.match(d, /localStorage\.setItem\(BACKGROUND_KEY/); // the choice persists
   assert.match(d, /HINT_KEY/); // the hint shows once, keyed separately
   assert.match(d, /has-wallpaper/); // picture backgrounds get the legibility scrim class
+});
+
+test('backgrounds: shuffle is the default mode and pins survive the round-trip', () => {
+  assert.equal(M.SHUFFLE_INTERVAL_MS, 3 * 60 * 1000); // "every few minutes"
+  // Nothing stored (or junk) means shuffle — the default behaviour.
+  assert.deepEqual(M.parseBackgroundPref(null), { mode: 'shuffle', id: null });
+  assert.deepEqual(M.parseBackgroundPref(''), { mode: 'shuffle', id: null });
+  assert.deepEqual(M.parseBackgroundPref('not json'), { mode: 'shuffle', id: null });
+  assert.deepEqual(M.parseBackgroundPref('{"mode":"shuffle"}'), { mode: 'shuffle', id: null });
+  assert.deepEqual(M.parseBackgroundPref('{"mode":"pinned","id":"coast"}'), { mode: 'pinned', id: 'coast' });
+  assert.deepEqual(M.parseBackgroundPref('{"mode":"pinned","id":"bogus"}'), { mode: 'pinned', id: 'calm' });
+  // PR #4120 stored the bare id: that was an explicit pick, so it is a pin.
+  assert.deepEqual(M.parseBackgroundPref('lake'), { mode: 'pinned', id: 'lake' });
+  assert.deepEqual(M.parseBackgroundPref('calm'), { mode: 'pinned', id: 'calm' });
+  // Round-trips.
+  assert.deepEqual(M.parseBackgroundPref(M.serializeBackgroundPref({ mode: 'shuffle', id: null })), { mode: 'shuffle', id: null });
+  assert.deepEqual(M.parseBackgroundPref(M.serializeBackgroundPref({ mode: 'pinned', id: 'night' })), { mode: 'pinned', id: 'night' });
+});
+
+test('backgrounds: shuffle picks are random wallpapers, never the current one twice', () => {
+  const ids = M.WALLPAPERS.map(b => b.id);
+  assert.equal(ids.length, 6); // the nature set, calm excluded
+  assert.ok(!ids.includes('calm'));
+  // A seeded rng makes the rotation sequence checkable.
+  let s = 42;
+  const rng = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  let current = M.pickWallpaperId(null, rng);
+  assert.ok(ids.includes(current));
+  for (let i = 0; i < 200; i++) {
+    const next = M.pickWallpaperId(current, rng);
+    assert.ok(ids.includes(next));
+    assert.notEqual(next, current); // never the same one twice in a row
+    current = next;
+  }
+  // From Calm (not a wallpaper) any wallpaper may come up.
+  assert.ok(ids.includes(M.pickWallpaperId('calm', rng)));
+  // The start-of-load choice: shuffle starts on a fresh random wallpaper,
+  // a pin starts on the pin.
+  assert.ok(ids.includes(M.initialBackgroundId({ mode: 'shuffle', id: null }, rng)));
+  assert.equal(M.initialBackgroundId({ mode: 'pinned', id: 'coast' }), 'coast');
+  assert.equal(M.initialBackgroundId({ mode: 'pinned', id: 'calm' }), 'calm');
+});
+
+test('backgrounds: picker offers Shuffle and the shell wires the rotation', () => {
+  const h = fs.readFileSync('3dvr-os/index.html', 'utf8');
+  const d = fs.readFileSync('3dvr-os/desktops.js', 'utf8');
+  assert.match(h, /wallpaper-layer/); // crossfade layers ship in the page styles
+  assert.match(h, /transition:opacity 1s/); // the fade is gentle, not a cut
+  assert.match(d, /enableShuffle/); // picking Shuffle resumes rotation
+  assert.match(d, /pinBackground/); // picking a picture pins it and pauses
+  assert.match(d, /visibilitychange/); // rotation pauses in a hidden tab
+  assert.match(d, /SHUFFLE_INTERVAL_MS/);
+  assert.match(d, /localStorage\.setItem\(BACKGROUND_KEY, serializeBackgroundPref\(bgPref\)\)/); // the mode persists
 });

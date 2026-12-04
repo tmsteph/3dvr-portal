@@ -78,6 +78,11 @@
     .desktop.has-wallpaper{background-size:cover;background-position:center}
     .has-wallpaper .welcome h1,.has-wallpaper .welcome p,.has-wallpaper .desktop-hint{text-shadow:0 1px 10px rgba(0,0,0,.65)}
     .has-wallpaper .welcome p{color:#cfd6da}
+    /* Wallpaper pictures live on two stacked layers that crossfade behind
+       the shell; the scrim is baked into each layer's background stack. */
+    .wallpaper-layer{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transition:opacity 1s ease;pointer-events:none}
+    @media (prefers-reduced-motion:reduce){.wallpaper-layer{transition:none}}
+    .bg-swatch.shuffle{background:linear-gradient(120deg,#33523f 0 34%,#8a6a3f 34% 67%,#2c4a63 67%)}
     /* Right-click menu on the desktop background. */
     .context-menu{position:fixed;z-index:260;min-width:216px;padding:6px;border:1px solid #3a4249;border-radius:12px;background:rgba(23,26,29,.98);box-shadow:var(--shadow)}
     .context-menu[hidden]{display:none}
