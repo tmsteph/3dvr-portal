@@ -716,6 +716,31 @@ const goldenHour = [
     copy: 'First bite at the harbor stand: the burrito was bigger than the plan.'
   },
   {
+    kind: 'photo',
+    id: 'gh-food-forest-3dvr',
+    title: 'Food forest hour',
+    mode: 'Sun',
+    image: 'assets/golden-hour/food-forest-3dvr.webp',
+    alt: '3DVR Girl with long blonde hair and blue streaks in a sage sundress, smiling among strawberries and tomato vines in a food forest garden at golden hour',
+    copy: 'Sage sundress, ripe strawberries, and the whole food forest going gold around her.'
+  },
+  {
+    kind: 'video',
+    id: 'gh-hotdog-video-3dvr',
+    title: 'Hot dog, in motion',
+    video: 'assets/golden-hour/video-hotdog-3dvr.mp4',
+    poster: 'assets/golden-hour/video-hotdog-3dvr-poster.webp',
+    alt: '3DVR Girl eating a hot dog in the food forest garden at golden hour'
+  },
+  {
+    kind: 'video',
+    id: 'gh-hotdog-spicy-video-3dvr',
+    title: 'Second helping, in motion',
+    video: 'assets/golden-hour/video-hotdog-spicy-3dvr.mp4',
+    poster: 'assets/golden-hour/video-hotdog-spicy-3dvr-poster.webp',
+    alt: '3DVR Girl with a playful grin taking another bite of a hot dog in the garden at golden hour'
+  },
+  {
     kind: 'video',
     id: 'gh-beach-video-explorer',
     title: 'Shoreline, in motion',
