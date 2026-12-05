@@ -339,20 +339,6 @@
     }
     .operator-status:empty { visibility: hidden; }
 
-    .desktop-door {
-      display: block;
-      margin: 18px 4px 0;
-      padding: 14px 16px;
-      border: 1px solid #1f6feb;
-      border-radius: 14px;
-      background: linear-gradient(160deg, rgba(31, 111, 235, 0.30), rgba(31, 111, 235, 0.12));
-      text-decoration: none;
-      text-align: left;
-    }
-    .desktop-door:hover, .desktop-door:focus-visible { border-color: #58a6ff; outline: none; }
-    .desktop-door strong { display: block; color: #e6edf3; font-size: 1.05rem; }
-    .desktop-door span { display: block; margin-top: 2px; color: #9da7b3; font-size: 0.86rem; line-height: 1.4; }
-
     .guest-start { margin: 26px 4px 0; text-align: left; }
     .guest-start[hidden] { display: none; }
     .guest-start__title { margin: 0 0 10px; color: #9da7b3; font-size: 0.9rem; }
@@ -803,8 +789,6 @@
         </div>
         <h1 id="home-title">What do you want to do?</h1>
 
-        <a class="desktop-door" href="/3dvr-os/"><strong>Open your desktop</strong><span>Your windows, workspaces, and apps — the full portal desktop, one tap away.</span></a>
-
         <section class="operator-result" id="homeOperatorResult" aria-live="polite" hidden>
           <div class="operator-result__head">
             <strong>Operator</strong>
@@ -836,7 +820,7 @@
       </section>
     </main>
 
-    <footer>Open personal computing · <a href="https://3dvr.tech/">3dvr.tech ↗</a> · <a href="/os/">OS Start</a></footer>
+    <footer>Open personal computing · <a href="https://3dvr.tech/">3dvr.tech ↗</a> · <a href="/3dvr-os/">OS Start</a></footer>
   </div>
 
   <dialog id="appsDialog" aria-labelledby="apps-title">
