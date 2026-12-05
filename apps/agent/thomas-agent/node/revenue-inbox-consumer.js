@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { projectInboxMessage } = require('./revenue-inbox-projection');
+const { inboxState, projectInboxMessage } = require('./revenue-inbox-projection');
 
 function consumeInboxState(db, filePath) {
   if (!filePath) return { scanned: 0, matched: 0, unmatched: 0, errors: [] };
@@ -23,7 +23,16 @@ function consumeInboxState(db, filePath) {
         && /^(?:mailto:)?[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(contact.trim()))) {
       throw new Error('Invalid inbox message contact');
     }
-    return { messageId, message, contacts };
+    // Older snapshots did not record deliveryNotice or extracted recipients.
+    // Never attribute an inferred bounce to the From address. In particular,
+    // an old delivery-system message may contain a quoted opt-out.
+    const legacyDeliverySender = message.deliveryNotice === undefined
+      && /^(?:mailto:)?(?:mailer-daemon|postmaster)@/i.test(String(message.fromEmail || '').trim());
+    const inferredBounceWithoutRecipient = !message.prospectEmail
+      && inboxState(message) === 'bounced';
+    const ignored = !message.bounceEmails?.length
+      && (legacyDeliverySender || inferredBounceWithoutRecipient);
+    return { messageId, message, contacts: ignored ? [] : contacts };
   });
   const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };
   for (const { messageId, message, contacts } of records) {

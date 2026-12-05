@@ -192,3 +192,38 @@ test('producer delivery notices project only explicit permanent recipients, neve
     assert.throws(() => consumeInboxState(db, file), /Invalid inbox message record/);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('historical snapshots never attribute inferred bounces or quoted opt-outs to a delivery sender', () => {
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-legacy-notice-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const contacts = ['mailer-daemon@example.invalid', 'postmaster@example.invalid',
+      'human@example.invalid', 'optout@example.invalid', 'failed@example.invalid', 'reply@example.invalid'];
+    const prospects = contacts.map((contact, i) => {
+      const p = createProspect(db, { name: 'Legacy ' + i, contact }).prospect;
+      for (const state of ['verified', 'eligible', 'sent']) {
+        transitionProspect(db, { prospectId: p.id, toState: state, idempotencyKey: 'legacy-notice:' + i + ':' + state });
+      }
+      return p;
+    });
+    const file = path.join(tmp, 'inbox.json');
+    fs.writeFileSync(file, JSON.stringify({ messages: {
+      daemon: { fromEmail: contacts[0], subject: 'Returned mail' },
+      postmaster: { fromEmail: contacts[1], subject: 'Delivery failure', optOut: true },
+      ambiguous: { fromEmail: contacts[2], subject: 'Delivery failure' },
+      optout: { fromEmail: contacts[3], subject: 'Unsubscribe', optOut: true },
+      explicit: { fromEmail: contacts[0], bounceEmails: [contacts[4]], subject: 'Delivery failure' },
+      reply: { fromEmail: contacts[5], subject: 'Re: project' },
+    } }));
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, errors: [] });
+      assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state),
+        ['sent', 'sent', 'sent', 'suppressed', 'bounced', 'replied']);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 1);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_suppressed'").get().n, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    }
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
