@@ -329,3 +329,35 @@ test('CRM projection explicitly holds unsent leads for qualification and human a
     }
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('CRM projection persists safe failure codes instead of private writer details', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-private-errors-'));
+  const filePath = path.join(tmp, 'ledger.sqlite');
+  let db = openLedger({ filePath });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic fixture', contact: 'fixture@example.invalid' }).prospect;
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'private-error-fixture' });
+    const privateMarker = 'private@example.invalid synthetic-token';
+    const cases = [
+      [async () => { throw new Error(privateMarker); }, 'crm_projection_failed'],
+      [async () => ({ records: 0, touches: 0, errors: [privateMarker] }), 'crm_projection_failed'],
+      [async () => ({ records: 1, touches: 0, errors: [] }), 'crm_projection_unacknowledged'],
+    ];
+    for (const [write, code] of cases) {
+      const result = await projectPendingCrm(db, { write });
+      assert.deepEqual(result, { attempted: 1, succeeded: 0, failed: 1, errors: [code] });
+      db.close();
+      db = openLedger({ filePath });
+      const pending = pendingProjections(db);
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0].last_error, code);
+      assert.ok(!JSON.stringify(pending).includes(privateMarker));
+    }
+    assert.equal(pendingProjections(db)[0].attempts, 3);
+    const result = await projectPendingCrm(db, { write: async () => ({ records: 1, touches: 1, errors: [] }) });
+    assert.equal(result.succeeded, 1);
+    assert.equal(pendingProjections(db).length, 0);
+    const stored = db.prepare('SELECT last_error FROM projection_outbox').get();
+    assert.equal(stored.last_error, '');
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
