@@ -139,21 +139,27 @@ async function projectPendingCrm(db, options = {}) {
   for (const row of rows) {
     const prospect = getProspect(db, row.prospect_id);
     const event = db.prepare('SELECT * FROM revenue_events WHERE id = ?').get(row.event_id);
+    let failureCode = 'crm_projection_failed';
     try {
-      if (!(prospect && event)) throw new Error('Projection references missing canonical data');
+      if (!(prospect && event)) {
+        failureCode = 'crm_canonical_data_missing';
+        throw new Error(failureCode);
+      }
       const now = new Date().toISOString();
       const response = await write({ records: [recordFor(prospect, event, now, latestPaymentReceipt(db, prospect.id))], touches: [touchFor(prospect, event, now)] }, writeOptions);
-      if (response?.errors?.length) throw new Error(response.errors.join('; '));
+      if (response?.errors?.length) throw new Error(failureCode);
       if (!response || response.records !== 1 || response.touches !== 1 || !Array.isArray(response.errors)) {
-        throw new Error('CRM projection did not acknowledge both record and touch');
+        failureCode = 'crm_projection_unacknowledged';
+        throw new Error(failureCode);
       }
       finishProjection(db, { id: row.id, status: 'succeeded' });
       result.succeeded += 1;
-    } catch (error) {
-      const message = String(error?.message || error);
-      finishProjection(db, { id: row.id, status: 'failed', error: message });
+    } catch {
+      // Writer exceptions and response errors may contain private customer data.
+      // Persist only locally selected codes, never text supplied by the writer.
+      finishProjection(db, { id: row.id, status: 'failed', error: failureCode });
       result.failed += 1;
-      result.errors.push(message);
+      result.errors.push(failureCode);
     }
   }
   return result;
