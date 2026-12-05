@@ -113,10 +113,14 @@
     if (state.open) {
       menu.hidden = false;
       if (catcher) catcher.hidden = false;
+      // A dragged orb can sit too high for the fan to open upwards;
+      // fan downwards instead so the pills always stay reachable.
+      orbRoot.classList.toggle('fan-below', orbBtn.getBoundingClientRect().top < menu.offsetHeight + 24);
       void menu.offsetWidth; // settle the closed pose so the fan animates open
       orbRoot.classList.add('open');
     } else {
       orbRoot.classList.remove('open');
+      orbRoot.classList.remove('fan-below');
       menu.hidden = true;
       if (catcher) catcher.hidden = true;
     }
