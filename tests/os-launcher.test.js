@@ -13,7 +13,7 @@ test('OS launcher is only apps and navigation: every tile is a real app surface'
   const expectedHrefs = [
     'https://operator.3dvr.tech/',
     'https://helm.3dvr.tech/',
-    'https://portal.3dvr.tech/',
+    'https://portal.3dvr.tech/3dvr-os/',
     'https://portal.3dvr.tech/calendar/',
     'https://portal.3dvr.tech/finance/dashboard.html',
     'https://portal.3dvr.tech/contacts/',
