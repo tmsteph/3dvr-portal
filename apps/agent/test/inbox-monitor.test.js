@@ -419,3 +419,42 @@ test('contact opt-outs survive pruning and block all legacy auto-reply candidate
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr+result.stdout);
 });
+
+test('delivery notices never become legacy reply candidates or campaign replies', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../thomas-agent/node/inbox-monitor');
+  const fixture = [
+    "const assert = require('node:assert/strict');",
+    "const m = require(process.argv[1]);",
+    "const lead = {name:'Fixture',contact:'lead@example.invalid'};",
+    "const leads = new Map([['lead@example.invalid',lead]]);",
+    "const bounce = {messageId:'bounce',from:'Mailer Daemon',fromEmail:'mailer-daemon@example.invalid',replyToEmail:'lead@example.invalid',subject:'Delivery failed',preview:'Recipient address rejected'};",
+    "const publicBounce = {...bounce,messageId:'public',from:'Person',fromEmail:'other@example.invalid',replyToEmail:'',subject:'Need help from 3dvr-agent'};",
+    "const designBounce = {...publicBounce,messageId:'design',subject:'Free web design'};",
+    "const reply = {messageId:'reply',fromEmail:'lead@example.invalid',subject:'Re: inquiry'};",
+    "const state = {messages:{},seen:{}};",
+    "const dueAt = '2000-01-01T00:00:00Z';",
+    "for(const msg of [bounce,publicBounce,designBounce,reply]) state.messages[msg.messageId]={fromEmail:msg.fromEmail,dueAt};",
+    "assert.deepEqual(m.classifyInboxMessages([bounce,publicBounce,designBounce,reply],leads).bounceCandidates.map(x=>x.messageId),['bounce','public','design']);",
+    "assert.deepEqual(m.pickReplyPreviewCandidates([bounce,reply],leads).map(x=>x.message.messageId),['reply']);",
+    "assert.deepEqual(m.pickAutoReplyCandidates([bounce,reply],leads,state).map(x=>x.message.messageId),['reply']);",
+    "assert.equal(m.pickPublicAgentAutoReplyCandidates([publicBounce],leads,state).length,0);",
+    "assert.equal(m.pickFreeDesignAutoReplyCandidates([designBounce],leads,state).length,0);",
+    "assert.equal(m.recordLeadReplyFeedback(bounce,lead,state).recorded,false);",
+    "delete state.messages.bounce.dueAt;",
+    "assert.equal(m.upsertMessageState(state,bounce,lead).deliveryNotice,true);",
+    "assert.equal(state.messages.bounce.dueAt,undefined);",
+    "state.messages.bounce.fromEmail='lead@example.invalid';",
+    "m.backfillPendingAutoReplies(state,leads);",
+    "assert.equal(state.messages.bounce.dueAt,undefined);",
+    "state.messages.bounce.dueAt=dueAt;",
+    "assert.equal(m.pickAutoReplyCandidates([{...reply,messageId:'bounce'}],leads,state).length,0);",
+  ].join('\n');
+  const result = spawnSync(process.execPath,['-e',fixture,script],{
+    encoding:'utf8',timeout:10000,env:{PATH:process.env.PATH || '',NODE_ENV:'test',
+      THREEDVR_INBOX_AUTO_REPLY:'1',THREEDVR_INBOX_PUBLIC_AUTO_REPLY:'1',
+      THREEDVR_INBOX_FREE_DESIGN_AUTO_REPLY:'1',THREEDVR_INBOX_AUTO_REPLY_LIMIT:'2'},
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr+result.stdout);
+});

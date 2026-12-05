@@ -517,6 +517,7 @@ function latestOutboundForLead(entries, lead, email) {
 
 function recordLeadReplyFeedback(message, lead, state, options = {}) {
   if (!(message && lead && state)) return { recorded: false, reason: 'missing reply context' };
+  if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice) return { recorded: false, reason: 'delivery notice is not a reply' };
   const messageId = normalizeText(message.messageId);
   if (!messageId) return { recorded: false, reason: 'message id missing' };
   const meta = state.messages[messageId] || {};
@@ -657,7 +658,8 @@ function upsertMessageState(state, message, lead, options = {}) {
   const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
   if (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || '')) existing.optOut = true;
   if (existing.optOut && normalizeEmail(message.replyToEmail)) existing.replyToEmail = normalizeEmail(message.replyToEmail);
-  const shouldScheduleReply = !existing.optOut && !isSuppressedContact(message, optedOutContacts(state)) && (lead
+  if (looksLikeBounce(message)) existing.deliveryNotice = true;
+  const shouldScheduleReply = !existing.deliveryNotice && !existing.optOut && !isSuppressedContact(message, optedOutContacts(state)) && (lead
     ? DEFAULT_AUTO_REPLY
     : Boolean(
       (options.publicAgent && DEFAULT_PUBLIC_AUTO_REPLY)
@@ -687,7 +689,7 @@ function backfillPendingAutoReplies(state, leadMap) {
 
   const suppressed = optedOutContacts(state);
   for (const meta of Object.values(state.messages || {})) {
-    if (!meta || meta.optOut || meta.autoRepliedAt || meta.dueAt || isSuppressedContact(meta, suppressed)) continue;
+    if (!meta || meta.deliveryNotice || looksLikeBounce(meta) || meta.optOut || meta.autoRepliedAt || meta.dueAt || isSuppressedContact(meta, suppressed)) continue;
     const fromEmail = normalizeEmail(meta.fromEmail);
     if (!fromEmail) continue;
     const lead = leadMap.get(fromEmail);
@@ -1875,7 +1877,7 @@ function pickAutoReplyCandidates(messages, leadMap, state) {
   const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
-      if (isSuppressedContact(message, suppressed)) return null;
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
       const meta = state.messages[message.messageId];
@@ -1898,7 +1900,7 @@ function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
   const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
-      if (isSuppressedContact(message, suppressed)) return null;
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead) return null;
       if (!isPublicAgentMessage(message)) return null;
@@ -1917,7 +1919,7 @@ function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
   const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
-      if (isSuppressedContact(message, suppressed)) return null;
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead || !isFreeDesignMessage(message)) return null;
       const meta = state.messages[message.messageId];
@@ -1932,6 +1934,7 @@ function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
 
 function pickReplyPreviewCandidates(messages, leadMap) {
   return messages
+    .filter((message) => !looksLikeBounce(message))
     .map((message) => {
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
@@ -1944,11 +1947,11 @@ function classifyInboxMessages(messages, leadMap) {
   const replyCandidates = pickReplyPreviewCandidates(messages, leadMap);
   const replyIds = new Set(replyCandidates.map(({ message }) => message.messageId));
   const freeDesignCandidates = messages
-    .filter((message) => !replyIds.has(message.messageId))
+    .filter((message) => !replyIds.has(message.messageId) && !looksLikeBounce(message))
     .filter((message) => isFreeDesignMessage(message));
   const freeDesignIds = new Set(freeDesignCandidates.map((message) => message.messageId));
   const publicAgentCandidates = messages
-    .filter((message) => !replyIds.has(message.messageId) && !freeDesignIds.has(message.messageId))
+    .filter((message) => !replyIds.has(message.messageId) && !freeDesignIds.has(message.messageId) && !looksLikeBounce(message))
     .filter((message) => isPublicAgentMessage(message));
   const publicAgentIds = new Set(publicAgentCandidates.map((message) => message.messageId));
   const bounceCandidates = messages
