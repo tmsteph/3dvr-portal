@@ -355,7 +355,7 @@ function summarizeMessage(message) {
   };
 }
 
-async function loadUnreadMessages(limit) {
+async function loadUnreadMessages(limit, { readOnly = false } = {}) {
   const authMode = normalizeText(process.env.THREEDVR_GMAIL_AUTH).toLowerCase();
   const configuredUser = DEFAULT_GMAIL_USER;
   const pass = normalizeText(process.env.GMAIL_APP_PASSWORD);
@@ -394,7 +394,7 @@ async function loadUnreadMessages(limit) {
 
   try {
     await client.connect();
-    await client.mailboxOpen(DEFAULT_MAILBOX);
+    await client.mailboxOpen(DEFAULT_MAILBOX, { readOnly });
 
     const sequence = await client.search({ seen: false });
     const unreadUids = sequence.slice(-limit).reverse();
@@ -1453,9 +1453,9 @@ async function buildReplyDraft(lead, message, state, options = {}) {
   if (isBusinessSitesProofReply(message, state) && ['pricing', 'interested'].includes(proofIntent)) {
     return buildBusinessSitesProofReplyDraft(lead, message, state);
   }
-  const allowTemplateFallback = !DEFAULT_REPLY_MODE.endsWith('-strict');
+  const allowTemplateFallback = options.templateOnly || !DEFAULT_REPLY_MODE.endsWith('-strict');
   const normalizedMode = DEFAULT_REPLY_MODE.replace(/-strict$/, '');
-  const attempts = normalizedMode === 'template'
+  const attempts = options.templateOnly || normalizedMode === 'template'
     ? []
     : normalizedMode === 'openai' || normalizedMode === 'llm'
       ? [['openai', buildLlmReplyDraft]]
@@ -2025,7 +2025,7 @@ function printInboxTriage(messages, leadMap) {
   return triage;
 }
 
-async function printReplyPreviews(messages, leadMap, state) {
+async function printReplyPreviews(messages, leadMap, state, options = {}) {
   const candidates = pickReplyPreviewCandidates(messages, leadMap);
   if (!candidates.length) {
     console.log('No contacted-lead replies to preview.');
@@ -2033,7 +2033,7 @@ async function printReplyPreviews(messages, leadMap, state) {
   }
 
   for (const { message, lead } of candidates) {
-    const draft = await buildReplyDraft(lead, message, state);
+    const draft = await buildReplyDraft(lead, message, state, options);
     console.log('\nReply preview:\n');
     console.log(`Lead: ${lead.name || message.from}`);
     console.log(`To: ${message.replyToEmail || message.fromEmail}`);
@@ -2052,10 +2052,10 @@ function pruneObjectEntries(value, limit = 300) {
   );
 }
 
-async function main() {
+async function main(argv = process.argv.slice(2), readers = {}) {
   let options;
   try {
-    options = parseArgs(process.argv.slice(2));
+    options = parseArgs(argv);
   } catch (error) {
     console.error(error.message || error);
     usage();
@@ -2064,6 +2064,20 @@ async function main() {
 
   if (options.help) {
     usage();
+    return;
+  }
+
+  // Preview is intentionally separate from the mutating poll path. Never
+  // publish state/heartbeats, send alerts, schedule replies or call paid models.
+  if (options.dryRun) {
+    const state = (readers.loadState || loadState)();
+    const unread = await (readers.loadUnreadMessages || loadUnreadMessages)(options.limit, { readOnly: true });
+    const leadMap = (readers.loadContactedLeadMap || loadContactedLeadMap)();
+    printInboxTriage(unread, leadMap);
+    const fresh = pickInboxAlertCandidates(unread, leadMap, state);
+    if (fresh.length) console.log(buildAlert(fresh).text);
+    if (options.replyPreview) await printReplyPreviews(unread, leadMap, state, { templateOnly: true });
+    console.log('Dry run: no inbox state, CRM, heartbeat, or delivery changes.');
     return;
   }
 
@@ -2252,6 +2266,7 @@ async function main() {
 }
 
 module.exports = {
+  main,
   saveState,
   buildReplyHeadline,
   buildBounceAlert,
