@@ -12,7 +12,12 @@ function inboxState(message = {}) {
   // The validated snapshot recipient list is explicit bounce evidence. Do not
   // infer a reply or opt-out from the quoted original message in a DSN.
   if (Array.isArray(message.bounceEmails) && message.bounceEmails.length) return 'bounced';
-  if (/unsubscribe|remove me|do not contact|don'?t contact|\bstop\b/.test(haystack)) return 'suppressed';
+  // Match the producer's standalone STOP rule: ordinary project language
+  // such as "stop by" or "stop the workflow" is not an unsubscribe.
+  const optOutText = `${message.subject || ''} ${message.preview || ''}`;
+  if (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b/i.test(optOutText)
+      || /^\s*stop[.!\s]*$/i.test(optOutText)
+      || /^\s*stop[.!\s]*$/i.test(message.preview || '')) return 'suppressed';
   if (/mailer-daemon|postmaster|delivery status notification|undeliver|delivery failure|\bbounce/.test(haystack)) return 'bounced';
   return 'replied';
 }

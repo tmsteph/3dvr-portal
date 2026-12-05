@@ -259,3 +259,78 @@ test('explicit human opt-out suppresses From and Reply-To ledger identities, not
     }
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('legacy opt-out fallback does not suppress ordinary STOP language or sender names', () => {
+  const { inboxState } = require('../thomas-agent/node/revenue-inbox-projection');
+  const cases = [
+  [
+    {
+      "subject": "Can you stop by tomorrow?"
+    },
+    "replied"
+  ],
+  [
+    {
+      "subject": "How to stop the n8n workflow"
+    },
+    "replied"
+  ],
+  [
+    {
+      "from": "Stop Motion Studio",
+      "subject": "Re: quote"
+    },
+    "replied"
+  ],
+  [
+    {
+      "subject": "STOP!"
+    },
+    "suppressed"
+  ],
+  [
+    {
+      "subject": "Re: quote",
+      "preview": "STOP."
+    },
+    "suppressed"
+  ],
+  [
+    {
+      "subject": "Please don’t contact me"
+    },
+    "suppressed"
+  ],
+  [
+    {
+      "subject": "Please unsubscribe"
+    },
+    "suppressed"
+  ],
+  [
+    {
+      "subject": "Re: quote",
+      "optOut": true
+    },
+    "suppressed"
+  ],
+  [
+    {
+      "subject": "STOP",
+      "deliveryNotice": true,
+      "bounceEmails": [
+        "x@example.invalid"
+      ]
+    },
+    "bounced"
+  ],
+  [
+    {
+      "subject": "Delivery failure"
+    },
+    "bounced"
+  ]
+];
+  for (const [message, expected] of cases) assert.equal(inboxState(message), expected, JSON.stringify(message));
+});
