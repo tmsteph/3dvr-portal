@@ -458,3 +458,72 @@ test('delivery notices never become legacy reply candidates or campaign replies'
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr+result.stdout);
 });
+
+
+test('only explicit permanent delivery failures can mark a lead failed', () => {
+  const { extractPermanentBounceEmails } = require('../thomas-agent/node/inbox-monitor');
+  const cases = [
+  [
+    {
+      "from": "Mail Delivery Subsystem <mailer-daemon@example.invalid>",
+      "subject": "Delivery Status Notification (Failure)",
+      "preview": "Delivery to the following recipient failed permanently: lead@example.invalid. Original sender other@example.invalid"
+    },
+    [
+      "lead@example.invalid"
+    ]
+  ],
+  [
+    {
+      "from": "mailer-daemon@example.invalid",
+      "subject": "Delivery Status Notification (Delay)",
+      "preview": "Recipient address rejected: lead@example.invalid"
+    },
+    []
+  ],
+  [
+    {
+      "from": "no-reply@example.invalid",
+      "subject": "Account notification",
+      "preview": "Recipient address rejected: lead@example.invalid"
+    },
+    []
+  ],
+  [
+    {
+      "from": "mailer-daemon@example.invalid",
+      "subject": "Delivery failed",
+      "preview": "Contact support@example.invalid for help"
+    },
+    []
+  ],
+  [
+    {
+      "from": "postmaster@example.invalid",
+      "subject": "Undeliverable",
+      "preview": "Recipient address rejected: lead@example.invalid; user unknown: second@example.invalid"
+    },
+    [
+      "lead@example.invalid",
+      "second@example.invalid"
+    ]
+  ],
+  [
+    {
+      "from": "postmaster@example.invalid",
+      "subject": "Undeliverable",
+      "preview": "Temporary failure: recipient address rejected: lead@example.invalid"
+    },
+    []
+  ],
+  [
+    {
+      "from": "person@example.invalid",
+      "subject": "Delivery failed",
+      "preview": "failed permanently: lead@example.invalid"
+    },
+    []
+  ]
+];
+  for (const [message, expected] of cases) assert.deepEqual(extractPermanentBounceEmails(message), expected);
+});

@@ -578,6 +578,23 @@ function extractBounceEmails(message) {
   return [...emails];
 }
 
+// Only explicit permanent-failure recipient evidence may change lead status.
+// Generic automated notices and ambiguous/truncated previews remain non-actionable.
+function extractPermanentBounceEmails(message) {
+  const from = normalizeText(message.from || message.fromEmail).toLowerCase();
+  const subject = normalizeText(message.subject).toLowerCase();
+  const preview = normalizeText(message.preview).toLowerCase();
+  if (!/mailer-daemon|postmaster|mail delivery subsystem/.test(from)) return [];
+  if (/\b(?:delay(?:ed)?|temporary|temporarily|retry|will try again|still trying|warning)\b/.test(subject + ' ' + preview)) return [];
+  const emails = new Set();
+  const pattern = /(?:failed permanently|recipient address rejected|address not found|user unknown|delivery to the following recipient failed)\s*:\s*<?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})>?/gi;
+  for (const match of preview.matchAll(pattern)) {
+    const email = normalizeEmail(match[1]);
+    if (email) emails.add(email);
+  }
+  return [...emails];
+}
+
 function computeDelayBounds() {
   const minMinutes = Math.max(0, DEFAULT_AUTO_REPLY_MIN_DELAY_MINUTES);
   const maxMinutes = Math.max(minMinutes, DEFAULT_AUTO_REPLY_MAX_DELAY_MINUTES);
@@ -1842,7 +1859,7 @@ async function handleBounceMessages(messages, state) {
   const failures = [];
 
   for (const message of bounceMessages) {
-    const matchedEmails = extractBounceEmails(message)
+    const matchedEmails = extractPermanentBounceEmails(message)
       .map((email) => email.toLowerCase())
       .filter((email) => leadMap.has(email));
     if (!matchedEmails.length) continue;
@@ -2338,6 +2355,7 @@ module.exports = {
   extractRequestedWebsite,
   extractRequestedConcept,
   extractBounceEmails,
+  extractPermanentBounceEmails,
   looksLikeBounce,
   pickPublicAgentAutoReplyCandidates,
   pickFreeDesignAutoReplyCandidates,
