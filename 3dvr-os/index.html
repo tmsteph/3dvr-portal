@@ -139,6 +139,9 @@
     .nav-orb-root.open .nav-orb-item:nth-child(1){transition-delay:105ms}
     .nav-orb{width:56px;height:56px;border-radius:50%;border:1px solid rgba(128,214,162,.45);background:radial-gradient(circle at 32% 28%,rgba(128,214,162,.22),rgba(13,62,68,.9) 64%);backdrop-filter:blur(10px);box-shadow:0 10px 30px rgba(0,0,0,.45),0 0 18px rgba(13,62,68,.5);display:flex;align-items:center;justify-content:center;color:#dff5e7;position:relative;flex-shrink:0}
     .nav-orb:hover,.nav-orb:focus-visible{border-color:rgba(128,214,162,.8);outline:none}
+    .nav-orb{touch-action:none;cursor:grab}
+    .nav-orb-root.dragging .nav-orb{cursor:grabbing}
+    .nav-orb-root.dragging .nav-orb-rose{transition:none}
     /* While the menu is open a dashed ring slowly orbits the button — the
        spinner Thomas asked for, kept quiet the rest of the time. */
     .nav-orb::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:1.5px dashed transparent;transition:border-color .2s}
