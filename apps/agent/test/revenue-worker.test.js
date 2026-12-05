@@ -560,13 +560,14 @@ test('inbox projection errors block delivery but preserve successful CRM mainten
     } finally { db.close(); }
     const good = { fromEmail: 'opt-out@example.invalid', subject: 'Re: inquiry', optOut: true };
     fs.writeFileSync(inbox, JSON.stringify({ messages: {
-      invalid: { fromEmail: 'not-sent@example.invalid', subject: 'Re: inquiry' },
+      'private-message@example.invalid': { fromEmail: 'not-sent@example.invalid', subject: 'Re: inquiry' },
       good,
     } }));
     const result = await run('projection-error', options);
     const summary = JSON.parse(result.summary_json);
     assert.equal(result.status, 'failed');
-    assert.equal(summary.inbox.errors.length, 1);
+    assert.deepEqual(summary.inbox.errors, ['inbox_projection_failed']);
+    assert.ok(!result.summary_json.includes('private-message@example.invalid'));
     assert.equal(summary.inbox.matched, 1);
     assert.equal(summary.sends, 0);
     assert.equal(summary.delivery.attempted, 0);

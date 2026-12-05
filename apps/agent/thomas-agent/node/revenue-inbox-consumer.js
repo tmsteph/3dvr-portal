@@ -59,8 +59,9 @@ function consumeInboxState(db, filePath) {
         const projected = projectInboxMessage(db, { ...message, messageId, prospectEmail: contact });
         if (projected.matched) result.matched += 1;
         else result.unmatched += 1;
-      } catch (error) {
-        result.errors.push(`${messageId}: ${error?.message || error}`);
+      } catch {
+        // Receipts are persisted; never include message IDs or exception text.
+        result.errors.push('inbox_projection_failed');
       }
     }
   }
