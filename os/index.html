@@ -70,10 +70,19 @@
   .mono.world { background: linear-gradient(150deg, #2e7d4f, #173d27); }
   .mono.encore { background: linear-gradient(150deg, #a8832a, #5f4a12); }
   .mono.desk { background: linear-gradient(150deg, #565d8a, #2c3050); }
+  .mono.money { background: linear-gradient(150deg, #2e7d4f, #14401f); }
   .mono.fallback { background: linear-gradient(150deg, #177a6c, #0c3a35); }
 
   .name { flex: 0 0 auto; font-weight: 750; font-size: 1rem; letter-spacing: .01em; line-height: 1.15; }
   .sub { flex: 0 0 auto; font-size: .72rem; color: #9fb4d8; line-height: 1.25; }
+
+  /* Phones get five short rows in a fixed-height grid. A monogram sized by
+     width alone is taller than the squeezed .art area and spills over the
+     app name below it, so on small widths it is sized by the art height
+     instead and always fits its box. Desktop widths are unchanged. */
+  @media (max-width: 699px) {
+    .mono { width: auto; height: 100%; max-width: 64%; font-size: clamp(1.6rem, 8vw, 2.4rem); }
+  }
 </style>
 </head>
 <body>
@@ -95,16 +104,22 @@
       <span class="sub">Talk to your agent</span>
     </a>
 
-    <a class="tile" href="https://portal.3dvr.tech/">
-      <span class="art"><span class="mono fallback">P</span><img src="/icons/icon-512.png" alt="" loading="lazy" onerror="this.remove()"></span>
-      <span class="name">Portal</span>
-      <span class="sub">The full 3DVR portal</span>
+    <a class="tile" href="https://portal.3dvr.tech/3dvr-os/">
+      <span class="art"><span class="mono fallback">D</span><img src="/icons/icon-512.png" alt="" loading="lazy" onerror="this.remove()"></span>
+      <span class="name">Desktop</span>
+      <span class="sub">Your windows, workspaces, and apps</span>
     </a>
 
     <a class="tile" href="https://portal.3dvr.tech/calendar/">
       <span class="art"><span class="mono fallback">C</span><img src="/calendar/icons/icon-512.png" alt="" loading="lazy" onerror="this.remove()"></span>
       <span class="name">Calendar</span>
       <span class="sub">Your days at a glance</span>
+    </a>
+
+    <a class="tile" href="https://portal.3dvr.tech/finance/dashboard.html">
+      <span class="art"><span class="mono money">$</span></span>
+      <span class="name">Money</span>
+      <span class="sub">Balances, cushion, and bills</span>
     </a>
 
     <a class="tile" href="https://portal.3dvr.tech/contacts/">
@@ -131,11 +146,6 @@
       <span class="sub">The System, laid out</span>
     </a>
 
-    <a class="tile" href="https://portal.3dvr.tech/3dvr-girl/">
-      <span class="art"><span class="mono fallback">G</span><img src="/icons/3dvr-girl-512.png" alt="" loading="lazy" onerror="this.remove()"></span>
-      <span class="name">3DVR Girl</span>
-      <span class="sub">Her world and stories</span>
-    </a>
   </main>
 
 <script>

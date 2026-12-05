@@ -190,17 +190,34 @@ async function restoreStoredPortalSea(user) {
     };
     const timer = setTimeout(() => finish(false), AUTH_WAIT_MS);
 
-    try {
-      user.auth(stored.alias, stored.password, ack => {
-        if (ack?.err) return finish(false);
-        const actualPub = normalizeText(user?.is?.pub || user?._?.sea?.pub, 500);
-        if (!actualPub) return finish(false);
-        if (stored.expectedPub && stored.expectedPub !== actualPub) return finish(false);
-        finish(true);
-      });
-    } catch {
-      finish(false);
-    }
+    // Resolve the account node directly by its stored public key when one
+    // is available. Alias auth depends on the relay's alias index, whose
+    // legacy entries can dangle (sign-in.html carries the same workaround
+    // for the original account): for those accounts an alias auth never
+    // answers, this wait expires, and a signed-in member looks signed out.
+    // The stored pub comes from this browser's own earlier sign-in, and
+    // the ack handler still requires the authenticated pub to match it.
+    // Alias auth remains as the fallback for sessions stored without a pub.
+    const targets = [];
+    if (stored.expectedPub) targets.push({ pub: stored.expectedPub });
+    if (stored.alias) targets.push(stored.alias);
+    const attempt = index => {
+      if (settled) return;
+      if (index >= targets.length) return finish(false);
+      try {
+        user.auth(targets[index], stored.password, ack => {
+          if (settled) return;
+          if (ack?.err) return attempt(index + 1);
+          const actualPub = normalizeText(user?.is?.pub || user?._?.sea?.pub, 500);
+          if (!actualPub) return finish(false);
+          if (stored.expectedPub && stored.expectedPub !== actualPub) return finish(false);
+          finish(true);
+        });
+      } catch {
+        attempt(index + 1);
+      }
+    };
+    attempt(0);
   });
 
   if (!authenticated) return null;

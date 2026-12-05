@@ -11,6 +11,7 @@ import githubPublishHandler from '../api/github-publish.js';
 import growthHomepageHeroCronHandler from '../api/growth/homepage-hero-cron.js';
 import moneyLoopHandler from '../api/money/loop.js';
 import sessionHandler from '../api/session.js';
+import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
 import stripeWebhookHandler from '../api/webhooks/stripe.js';
@@ -21,6 +22,7 @@ import { createOAuthProviderHandler } from '../src/oauth/provider-api.js';
 import { createOrganismBridgeHandler } from '../src/organism/bridge.js';
 import { createPresenceAudioHandler } from '../src/presence-audio/handler.js';
 import { createNamesHandler } from '../src/names/handler.js';
+import { createFinanceHandler } from '../src/finance/handler.js';
 import { createNameRegistry } from '../src/names/registry.js';
 import { decideNameHostRoute, renderNameAvailablePage, renderNameSpacePage } from '../src/names/routing.js';
 import { createSampleSitesHandler } from '../src/samples/handler.js';
@@ -62,6 +64,7 @@ const STANDBY_MODE = /^(1|true|yes|on)$/i.test(String(process.env.PORTAL_STANDBY
 const oauthProviderHandler = createOAuthProviderHandler();
 const nameRegistry = createNameRegistry();
 const namesHandler = createNamesHandler({ registry: nameRegistry });
+const financeHandler = createFinanceHandler();
 const sampleStore = createSampleStore();
 const sampleSitesHandler = createSampleSitesHandler({
   registry: nameRegistry,
@@ -516,6 +519,11 @@ const server = createServer(async (req, res) => {
     return runWorkboardGithub(req, res, url);
   }
 
+  if (url.pathname === '/api/hosted-operator') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'pilot_unavailable' });
+    return runJsonApiHandler(hostedOperatorHandler, req, res, url, { errorMessage: 'Hosted pilot request failed' });
+  }
+
   if (url.pathname === '/api/session') {
     return runJsonApiHandler(sessionHandler, req, res, url, { errorMessage: 'Session API request failed' });
   }
@@ -595,6 +603,10 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === '/api/names/mine') {
     return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'mine' }, errorMessage: 'Names list failed' });
+  }
+
+  if (url.pathname === '/api/finance/snapshot') {
+    return runJsonApiHandler(financeHandler, req, res, url, { errorMessage: 'Finance snapshot failed' });
   }
 
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) {

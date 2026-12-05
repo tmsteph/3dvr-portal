@@ -136,7 +136,9 @@
       button.className = 'account-btn';
       button.type = 'button';
       button.textContent = 'Sign in';
-      topbar.insertBefore(button, clock || null);
+      const rightCluster = topbar.querySelector('.topbar-right');
+      if (rightCluster) rightCluster.insertBefore(button, rightCluster.firstChild);
+      else topbar.insertBefore(button, clock || null);
       button.addEventListener('click', openLogin);
     }
 

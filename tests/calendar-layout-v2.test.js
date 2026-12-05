@@ -25,10 +25,11 @@ test('secondary calendar tools stay below the schedule and advanced settings are
   );
 });
 
-test('mobile 4-week view stays seven columns while 7-day view can pan naturally', () => {
+test('mobile 4-week view stays seven columns; 7-day view pans on desktop and stacks as an agenda on mobile', () => {
   assert.match(css, /@media \(max-width: 760px\)/);
   assert.match(css, /\.calendar-view__grid\s*\{[^}]*overflow:\s*hidden;/s);
   assert.match(css, /\.calendar-view__event-time-full\s*\{\s*display:\s*none;/s);
   assert.match(css, /\.calendar-view__event-time-compact\s*\{\s*display:\s*inline;/s);
   assert.match(css, /\.calendar-view__grid\[data-calendar-view="week"\][\s\S]*?overflow-x:\s*auto;/);
+  assert.match(css, /@media \(max-width: 760px\)\s*\{\s*\/\* 7-day view: agenda stack[\s\S]*?\.calendar-view__grid\[data-calendar-view="week"\] \.calendar-view__days\s*\{[^}]*flex-direction:\s*column;/s);
 });
