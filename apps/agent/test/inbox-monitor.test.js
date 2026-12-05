@@ -338,3 +338,36 @@ test('dry run previews lead replies and bounces without writing state or calling
   assert.match(logs, /Reply source: template/);
   assert.match(logs, /delivery failures: 1/);
 });
+
+
+test('inbox state reads preserve deduplication history and fail closed on corruption', async (t) => {
+  const fs = require('node:fs');
+  const { loadState, main } = require('../thomas-agent/node/inbox-monitor');
+  const dir = await mkdtemp(path.join(os.tmpdir(), '3dvr-inbox-state-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const missingDir = path.join(dir, 'absent');
+  assert.deepEqual(loadState(path.join(missingDir, 'state.json')), {
+    version: 2, seen: {}, messages: {}, lastAlertAt: '', lastAutoReplyAt: '',
+  });
+  assert.equal(fs.existsSync(missingDir), false);
+  const file = path.join(dir, 'state.json');
+  const original = { version: 2, seen: { fixture: true },
+    messages: { fixture: { autoRepliedAt: '2026-01-01T00:00:00Z' } },
+    lastAlertAt: '', lastAutoReplyAt: '2026-01-01T00:00:00Z' };
+  await writeFile(file, JSON.stringify(original));
+  assert.deepEqual(loadState(file), original);
+  let polls = 0;
+  for (const raw of ['{', 'null', '[]', '{}', '{"seen":null,"messages":{}}',
+    '{"seen":{},"messages":[]}', '{"seen":[],"messages":{}}']) {
+    await writeFile(file, raw);
+    assert.throws(() => loadState(file));
+    await assert.rejects(main(['--dry-run'], {
+      loadState: () => loadState(file),
+      loadUnreadMessages: async () => { polls++; return []; },
+      loadContactedLeadMap: () => new Map(),
+    }));
+    assert.equal(await readFile(file, 'utf8'), raw);
+  }
+  assert.equal(polls, 0);
+  assert.throws(() => loadState(dir), /EISDIR/);
+});
