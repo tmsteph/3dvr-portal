@@ -629,6 +629,24 @@ function chooseDelayMinutes(message, lead) {
   return adaptiveDelayMinutes(message, lead);
 }
 
+// Suppression is contact-wide, not just the message that carried the opt-out.
+function optedOutContacts(state) {
+  const contacts = new Set();
+  for (const meta of Object.values(state.messages || {})) {
+    if (meta?.optOut !== true) continue;
+    for (const value of [meta.fromEmail, meta.replyToEmail]) {
+      const email = normalizeEmail(value);
+      if (email) contacts.add(email);
+    }
+  }
+  return contacts;
+}
+
+function isSuppressedContact(message, contacts) {
+  return [message.fromEmail, message.replyToEmail]
+    .some(value => contacts.has(normalizeEmail(value)));
+}
+
 function upsertMessageState(state, message, lead, options = {}) {
   const existing = state.messages[message.messageId] || {};
   if (!existing.firstSeenAt) {
@@ -638,7 +656,8 @@ function upsertMessageState(state, message, lead, options = {}) {
   // if a subsequent poll no longer includes a readable preview.
   const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
   if (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || '')) existing.optOut = true;
-  const shouldScheduleReply = !existing.optOut && (lead
+  if (existing.optOut && normalizeEmail(message.replyToEmail)) existing.replyToEmail = normalizeEmail(message.replyToEmail);
+  const shouldScheduleReply = !existing.optOut && !isSuppressedContact(message, optedOutContacts(state)) && (lead
     ? DEFAULT_AUTO_REPLY
     : Boolean(
       (options.publicAgent && DEFAULT_PUBLIC_AUTO_REPLY)
@@ -666,8 +685,9 @@ function upsertMessageState(state, message, lead, options = {}) {
 function backfillPendingAutoReplies(state, leadMap) {
   if (!DEFAULT_AUTO_REPLY) return;
 
+  const suppressed = optedOutContacts(state);
   for (const meta of Object.values(state.messages || {})) {
-    if (!meta || meta.optOut || meta.autoRepliedAt || meta.dueAt) continue;
+    if (!meta || meta.optOut || meta.autoRepliedAt || meta.dueAt || isSuppressedContact(meta, suppressed)) continue;
     const fromEmail = normalizeEmail(meta.fromEmail);
     if (!fromEmail) continue;
     const lead = leadMap.get(fromEmail);
@@ -1852,8 +1872,10 @@ function canSendAutoReply(state) {
 function pickAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_AUTO_REPLY) return [];
 
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (isSuppressedContact(message, suppressed)) return null;
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
       const meta = state.messages[message.messageId];
@@ -1873,8 +1895,10 @@ function pickAutoReplyCandidates(messages, leadMap, state) {
 function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_PUBLIC_AUTO_REPLY) return [];
 
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead) return null;
       if (!isPublicAgentMessage(message)) return null;
@@ -1890,8 +1914,10 @@ function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
 
 function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_FREE_DESIGN_AUTO_REPLY) return [];
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead || !isFreeDesignMessage(message)) return null;
       const meta = state.messages[message.messageId];
@@ -2051,6 +2077,16 @@ function pruneObjectEntries(value, limit = 300) {
   );
 }
 
+// Never age explicit opt-outs out of the inbox history. Only ordinary
+// message metadata is subject to the rolling cap.
+function pruneMessageState(messages, limit = 500) {
+  const entries = Object.entries(messages || {});
+  return {
+    ...Object.fromEntries(entries.filter(([, meta]) => meta?.optOut === true)),
+    ...pruneObjectEntries(Object.fromEntries(entries.filter(([, meta]) => meta?.optOut !== true)), limit),
+  };
+}
+
 async function main(argv = process.argv.slice(2), readers = {}) {
   let options;
   try {
@@ -2113,7 +2149,7 @@ async function main(argv = process.argv.slice(2), readers = {}) {
 
   if (!unread.length) {
     console.log('No unread inbox messages.');
-    state.messages = pruneObjectEntries(state.messages, 500);
+    state.messages = pruneMessageState(state.messages, 500);
     saveState(state);
     return;
   }
@@ -2260,7 +2296,7 @@ async function main(argv = process.argv.slice(2), readers = {}) {
   }
 
   state.seen = pruneObjectEntries(state.seen, 500);
-  state.messages = pruneObjectEntries(state.messages, 500);
+  state.messages = pruneMessageState(state.messages, 500);
   saveState(state);
 }
 
@@ -2269,6 +2305,9 @@ module.exports = {
   loadState,
   saveState,
   upsertMessageState,
+  pruneMessageState,
+  backfillPendingAutoReplies,
+  pickAutoReplyCandidates,
   buildReplyHeadline,
   buildBounceAlert,
   buildReplySubject,
