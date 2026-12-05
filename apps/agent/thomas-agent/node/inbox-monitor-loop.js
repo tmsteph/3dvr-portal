@@ -20,11 +20,21 @@ const FREE_SITE_DISPATCH = !/^(0|false|no|off)$/i.test(String(process.env.THREED
 const FREE_SITE_WORKFLOW = String(process.env.THREEDVR_FREE_SITE_WORKFLOW || 'free-site-fast-lane.yml').trim();
 const FREE_SITE_REPO = String(process.env.THREEDVR_FREE_SITE_REPO || 'tmsteph/3dvr-portal').trim();
 
+// Unset preserves the deployed behavior. A rollout must assert observe-only
+// explicitly before starting a recovery canary; invalid explicit values fail closed.
+const STARTUP_MODE = process.env.THREEDVR_INBOX_STARTUP_MODE ?? 'live';
+if (STARTUP_MODE !== 'live' && STARTUP_MODE !== 'observe-only') {
+  throw new Error('Invalid THREEDVR_INBOX_STARTUP_MODE; expected live or observe-only');
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function runCommand(command, args, label) {
+  if (STARTUP_MODE === 'observe-only') {
+    return Promise.resolve({ ok: true, skipped: true });
+  }
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: ROOT,
@@ -115,6 +125,10 @@ function makeProcessor({
   const drain = async () => {
     // A debounce timer may fire after an in-flight drain already consumed it.
     if (running || !pending) return;
+    if (STARTUP_MODE === 'observe-only') {
+      pending = false;
+      return;
+    }
     running = true;
     try {
       do {
