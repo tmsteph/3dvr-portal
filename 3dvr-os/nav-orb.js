@@ -174,8 +174,9 @@
   // put it where I want to?" A press that barely moves is still a tap
   // and toggles the fan exactly as before; past DRAG_THRESHOLD_PX it
   // becomes a drag. Behaviour choice: starting a drag closes the fan
-  // first, so the thing under the finger is always just the orb, and
-  // the maths can use the closed root (whose box is the orb's box).
+  // first, so the thing under the finger is always just the orb. (The
+  // menu is absolutely positioned above the button, so the root's box
+  // is the orb's box whether the fan is open or closed.)
   // The drop spot persists as viewport fractions (see the model above)
   // and is restored on load; with nothing stored the CSS default
   // (bottom-centre above the dock) applies untouched.
