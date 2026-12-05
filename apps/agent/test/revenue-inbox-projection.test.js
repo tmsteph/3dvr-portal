@@ -59,7 +59,8 @@ test('multi-recipient delivery failure projects each prospect once, including hi
       type: 'inbox_bounced', idempotencyKey: 'inbox:fixture-dsn:bounced' });
     const file = path.join(tmp, 'inbox.json');
     fs.writeFileSync(file, JSON.stringify({ messages: {
-      'fixture-dsn': { bounceEmails: contacts, subject: 'Delivery failure', from: 'mailer-daemon' },
+      // Explicit recipients must work even with a neutral subject or quoted opt-out text.
+      'fixture-dsn': { bounceEmails: contacts, subject: 'Delivery report', preview: 'Original message: unsubscribe' },
     } }));
     for (let i = 0; i < 2; i++) {
       assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, errors: [] });
@@ -130,4 +131,17 @@ test('body-only opt-out survives inbox snapshot without retaining body and suppr
     fs.writeFileSync(file, JSON.stringify({ messages: { bad: { fromEmail: contact, optOut: 'false' } } }));
     assert.throws(() => consumeInboxState(db, file), /Invalid inbox message record/);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+
+test('explicit bounce recipients take precedence over quoted text but not an explicit opt-out', () => {
+  const { inboxState } = require('../thomas-agent/node/revenue-inbox-projection');
+  const bounce = { bounceEmails: ['recipient@example.invalid'], subject: 'Delivery report' };
+  assert.equal(inboxState(bounce), 'bounced');
+  assert.equal(inboxState({ ...bounce, preview: 'Original message: unsubscribe' }), 'bounced');
+  assert.equal(inboxState({ ...bounce, optOut: true }), 'suppressed');
+  assert.equal(inboxState({ bounceEmails: [], subject: 'Re: question' }), 'replied');
+  assert.equal(inboxState({ subject: 'Delivery failure' }), 'bounced');
+  assert.equal(inboxState({ preview: 'unsubscribe' }), 'suppressed');
+  assert.equal(inboxState({ subject: 'Re: question' }), 'replied');
 });
