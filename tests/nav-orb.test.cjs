@@ -122,4 +122,8 @@ test('the orb is draggable, persists its spot, and stays on screen', () => {
   // The fan menu floats above the button instead of sitting in flow, so
   // opening it never shoves a repositioned orb downwards.
   assert.match(page, /\.nav-orb-menu\{position:absolute;bottom:calc\(100% \+ 12px\)/);
+  // Parked near the top, the fan flips below the orb so its pills stay
+  // on screen (decided at open time from the orb's position).
+  assert.match(src, /fan-below/);
+  assert.match(page, /\.nav-orb-root\.fan-below \.nav-orb-menu\{bottom:auto;top:calc\(100% \+ 12px\)/);
 });
