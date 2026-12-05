@@ -70,3 +70,31 @@ test('multi-recipient delivery failure projects each prospect once, including hi
     }
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('malformed individual inbox records fail before any CRM transition', () => {
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-record-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const contact = 'reply@example.invalid';
+    const prospect = createProspect(db, { name: 'Synthetic reply', contact }).prospect;
+    for (const state of ['verified', 'eligible', 'sent']) {
+      transitionProspect(db, { prospectId: prospect.id, toState: state, idempotencyKey: 'record:' + state });
+    }
+    const file = path.join(tmp, 'inbox.json');
+    const good = { fromEmail: contact, subject: 'Re: question' };
+    for (const bad of [null, [], 'bad', {}, {fromEmail: true}, {fromEmail: 'not-email'},
+      {bounceEmails: contact, fromEmail: contact}, {bounceEmails: [contact, null]}, {fromEmail: ' '}]) {
+      fs.writeFileSync(file, JSON.stringify({messages: {first: good, bad}}));
+      assert.throws(() => consumeInboxState(db, file), /Invalid inbox message/);
+      assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect.id).state, 'sent');
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_replied'").get().n, 0);
+    }
+    fs.writeFileSync(file, JSON.stringify({messages: {'': good}}));
+    assert.throws(() => consumeInboxState(db, file), /Invalid inbox message/);
+    fs.writeFileSync(file, JSON.stringify({messages: {first: good}}));
+    assert.equal(consumeInboxState(db, file).matched, 1);
+    assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect.id).state, 'replied');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
