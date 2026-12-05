@@ -116,11 +116,19 @@
       // A dragged orb can sit too high for the fan to open upwards;
       // fan downwards instead so the pills always stay reachable.
       orbRoot.classList.toggle('fan-below', orbBtn.getBoundingClientRect().top < menu.offsetHeight + 24);
+      // Parked near a side edge, the centred fan would spill off the
+      // left or right; shift it just enough to stay on screen.
+      const menuRect = menu.getBoundingClientRect();
+      let shift = 0;
+      if (menuRect.left < 6) shift = 6 - menuRect.left;
+      else if (menuRect.right > root.innerWidth - 6) shift = root.innerWidth - 6 - menuRect.right;
+      orbRoot.style.setProperty('--fan-shift', shift + 'px');
       void menu.offsetWidth; // settle the closed pose so the fan animates open
       orbRoot.classList.add('open');
     } else {
       orbRoot.classList.remove('open');
       orbRoot.classList.remove('fan-below');
+      orbRoot.style.removeProperty('--fan-shift');
       menu.hidden = true;
       if (catcher) catcher.hidden = true;
     }

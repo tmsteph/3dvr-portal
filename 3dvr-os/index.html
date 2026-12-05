@@ -125,7 +125,7 @@
     .nav-orb-catcher{position:absolute;inset:0;z-index:184;background:transparent}
     .nav-orb-catcher[hidden]{display:none}
     .nav-orb-root{position:absolute;left:50%;bottom:88px;transform:translateX(-50%);z-index:185;display:flex;flex-direction:column;align-items:center}
-    .nav-orb-menu{position:absolute;bottom:calc(100% + 12px);left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
+    .nav-orb-menu{position:absolute;bottom:calc(100% + 12px);left:50%;transform:translateX(calc(-50% + var(--fan-shift,0px)));display:flex;flex-direction:column;align-items:center;gap:8px}
     .nav-orb-root.fan-below .nav-orb-menu{bottom:auto;top:calc(100% + 12px);flex-direction:column-reverse}
     .nav-orb-root.fan-below .nav-orb-item{transform:translateY(-16px) scale(.75)}
     .nav-orb-root.fan-below.open .nav-orb-item{transform:none}
