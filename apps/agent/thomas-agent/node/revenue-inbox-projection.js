@@ -5,7 +5,7 @@ function lower(value) { return text(value).toLowerCase(); }
 
 function inboxState(message = {}) {
   const haystack = `${message.from || ''} ${message.subject || ''} ${message.preview || ''}`.toLowerCase();
-  if (/unsubscribe|remove me|do not contact|don'?t contact|\bstop\b/.test(haystack)) return 'suppressed';
+  if (message.optOut === true || /unsubscribe|remove me|do not contact|don'?t contact|\bstop\b/.test(haystack)) return 'suppressed';
   if (/mailer-daemon|postmaster|delivery status notification|undeliver|delivery failure|\bbounce/.test(haystack)) return 'bounced';
   return 'replied';
 }
