@@ -423,6 +423,10 @@
   }
   function openOverlay() { renderCards(); overlay.classList.add('open'); }
   function closeOverlay() { overlay.classList.remove('open'); }
+  // The nav orb (nav-orb.js) opens this view through the model instead of
+  // synthesizing clicks on the Activities button.
+  model.openDesktopsView = openOverlay;
+  model.closeDesktopsView = closeOverlay;
   doc.getElementById('activities-btn')?.addEventListener('click', openOverlay);
   nameEl?.addEventListener('click', openOverlay);
   doc.getElementById('close-overlay')?.addEventListener('click', closeOverlay);
