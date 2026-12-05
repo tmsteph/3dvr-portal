@@ -12,12 +12,13 @@ function consumeInboxState(db, filePath) {
   const records = Object.entries(state.messages).map(([messageId, message]) => {
     if (!messageId.trim() || !message || typeof message !== 'object' || Array.isArray(message)
         || (message.optOut !== undefined && typeof message.optOut !== 'boolean')
+        || (message.deliveryNotice !== undefined && typeof message.deliveryNotice !== 'boolean')
         || (message.bounceEmails !== undefined && !Array.isArray(message.bounceEmails))) {
       throw new Error('Invalid inbox message record');
     }
     const contacts = message.bounceEmails?.length
       ? message.bounceEmails
-      : [message.prospectEmail || message.fromEmail];
+      : message.deliveryNotice === true ? [] : [message.prospectEmail || message.fromEmail];
     if (!contacts.every((contact) => typeof contact === 'string' && contact.trim()
         && /^(?:mailto:)?[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(contact.trim()))) {
       throw new Error('Invalid inbox message contact');

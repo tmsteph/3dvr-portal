@@ -145,3 +145,50 @@ test('explicit bounce recipients take precedence over quoted text but not an exp
   assert.equal(inboxState({ preview: 'unsubscribe' }), 'suppressed');
   assert.equal(inboxState({ subject: 'Re: question' }), 'replied');
 });
+
+
+test('producer delivery notices project only explicit permanent recipients, never the sender or quoted opt-out', () => {
+  const { upsertMessageState, saveState } = require('../thomas-agent/node/inbox-monitor');
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-delivery-notice-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const sender = 'mailer-daemon@example.invalid';
+    const failed = 'failed@example.invalid';
+    const unrelated = 'unrelated@example.invalid';
+    const prospects = [sender, failed, unrelated].map((contact, i) => {
+      const p = createProspect(db, { name: 'Synthetic notice ' + i, contact }).prospect;
+      for (const state of ['verified', 'eligible', 'sent']) {
+        transitionProspect(db, { prospectId: p.id, toState: state, idempotencyKey: 'notice:' + i + ':' + state });
+      }
+      return p;
+    });
+    const state = { seen: {}, messages: {} };
+    const notice = { fromEmail: sender, subject: 'Delivery failed' };
+    const meta = upsertMessageState(state, { ...notice, messageId: 'notice-1',
+      preview: 'Recipient address rejected: ' + failed + '; original message: unsubscribe; contact ' + unrelated }, null);
+    assert.equal(meta.deliveryNotice, true);
+    assert.deepEqual(meta.bounceEmails, [failed]);
+    assert.notEqual(meta.optOut, true);
+    upsertMessageState(state, { ...notice, messageId: 'notice-1', preview: '' }, null);
+    assert.deepEqual(meta.bounceEmails, [failed]);
+    // An old snapshot may have stored a false opt-out from the quoted original.
+    meta.optOut = true;
+    const delay = upsertMessageState(state, { ...notice, messageId: 'notice-2',
+      subject: 'Delivery status notification (Delay)', preview: 'Temporary failure: recipient address rejected: ' + unrelated }, null);
+    assert.equal(delay.deliveryNotice, true);
+    assert.equal(delay.bounceEmails, undefined);
+    const file = path.join(tmp, 'inbox.json');
+    saveState(state, file);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /original message/);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 1, matched: 1, unmatched: 0, errors: [] });
+      assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state),
+        ['sent', 'bounced', 'sent']);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    }
+    fs.writeFileSync(file, JSON.stringify({ messages: { malformed: { fromEmail: sender, deliveryNotice: 'true' } } }));
+    assert.throws(() => consumeInboxState(db, file), /Invalid inbox message record/);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

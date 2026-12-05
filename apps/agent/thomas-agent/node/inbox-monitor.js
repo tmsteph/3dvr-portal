@@ -552,7 +552,7 @@ function recordLeadReplyFeedback(message, lead, state, options = {}) {
 }
 
 function looksLikeBounce(message) {
-  const from = normalizeText(message.from).toLowerCase();
+  const from = normalizeText(message.from || message.fromEmail).toLowerCase();
   const subject = normalizeText(message.subject).toLowerCase();
   const preview = normalizeText(message.preview).toLowerCase();
   return (
@@ -672,10 +672,14 @@ function upsertMessageState(state, message, lead, options = {}) {
   }
   // Preserve an explicit opt-out without storing the message body. Keep it sticky
   // if a subsequent poll no longer includes a readable preview.
-  const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
-  if (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || '')) existing.optOut = true;
-  if (existing.optOut && normalizeEmail(message.replyToEmail)) existing.replyToEmail = normalizeEmail(message.replyToEmail);
   if (looksLikeBounce(message)) existing.deliveryNotice = true;
+  if (existing.deliveryNotice) {
+    const recipients = extractPermanentBounceEmails(message);
+    if (recipients.length) existing.bounceEmails = [...new Set([...(existing.bounceEmails || []), ...recipients])];
+  }
+  const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
+  if (!existing.deliveryNotice && (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || ''))) existing.optOut = true;
+  if (existing.optOut && normalizeEmail(message.replyToEmail)) existing.replyToEmail = normalizeEmail(message.replyToEmail);
   const shouldScheduleReply = !existing.deliveryNotice && !existing.optOut && !isSuppressedContact(message, optedOutContacts(state)) && (lead
     ? DEFAULT_AUTO_REPLY
     : Boolean(

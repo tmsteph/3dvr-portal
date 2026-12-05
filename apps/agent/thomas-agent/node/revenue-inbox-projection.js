@@ -5,6 +5,9 @@ function lower(value) { return text(value).toLowerCase(); }
 
 function inboxState(message = {}) {
   const haystack = `${message.from || ''} ${message.subject || ''} ${message.preview || ''}`.toLowerCase();
+  // A producer-classified delivery notice is not a reply from its sender.
+  // Do not interpret quoted opt-outs as belonging to a failed recipient.
+  if (message.deliveryNotice === true) return message.bounceEmails?.length ? 'bounced' : 'ignored';
   if (message.optOut === true) return 'suppressed';
   // The validated snapshot recipient list is explicit bounce evidence. Do not
   // infer a reply or opt-out from the quoted original message in a DSN.
@@ -15,6 +18,7 @@ function inboxState(message = {}) {
 }
 
 function projectInboxMessage(db, message = {}) {
+  if (inboxState(message) === 'ignored') return { matched: false, state: 'ignored' };
   const contact = lower(message.prospectEmail || message.recipient || message.originalRecipient || message.fromEmail);
   const messageId = text(message.messageId || message.uid);
   if (!contact || !messageId) throw new Error('Inbox projection requires contact and messageId');
