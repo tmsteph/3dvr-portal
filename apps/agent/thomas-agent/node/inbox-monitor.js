@@ -137,32 +137,12 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_PORTAL_EM
   }
 }
 
-function ensureStateDir() {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-}
-
-function loadState() {
-  ensureStateDir();
-  if (!fs.existsSync(STATE_FILE)) {
-    return {
-      version: 2,
-      seen: {},
-      messages: {},
-      lastAlertAt: '',
-      lastAutoReplyAt: '',
-    };
-  }
-
+function loadState(filePath = STATE_FILE) {
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    return {
-      version: 2,
-      seen: parsed && typeof parsed.seen === 'object' ? parsed.seen : {},
-      messages: parsed && typeof parsed.messages === 'object' ? parsed.messages : {},
-      lastAlertAt: normalizeText(parsed?.lastAlertAt),
-      lastAutoReplyAt: normalizeText(parsed?.lastAutoReplyAt),
-    };
-  } catch {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
     return {
       version: 2,
       seen: {},
@@ -171,6 +151,21 @@ function loadState() {
       lastAutoReplyAt: '',
     };
   }
+
+  // Fail closed before polling or replying: silently resetting an existing
+  // corrupt snapshot can erase deduplication history and resend replies.
+  const parsed = JSON.parse(raw);
+  const isMap = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!isMap(parsed) || !isMap(parsed.seen) || !isMap(parsed.messages)) {
+    throw new Error('Invalid inbox monitor state');
+  }
+  return {
+    version: 2,
+    seen: parsed.seen,
+    messages: parsed.messages,
+    lastAlertAt: normalizeText(parsed.lastAlertAt),
+    lastAutoReplyAt: normalizeText(parsed.lastAutoReplyAt),
+  };
 }
 
 function saveState(state, filePath = STATE_FILE) {
@@ -2267,6 +2262,7 @@ async function main(argv = process.argv.slice(2), readers = {}) {
 
 module.exports = {
   main,
+  loadState,
   saveState,
   buildReplyHeadline,
   buildBounceAlert,
