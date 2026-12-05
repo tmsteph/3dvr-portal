@@ -310,7 +310,7 @@ test('signed private queue round-trips a bounded model proposal without external
           const failedSummary = JSON.parse(failed.summary_json);
           assert.equal(failedSummary.sends, 0);
           assert.equal(failedSummary.crm.failed, 1);
-          assert.match(failedSummary.crm.errors[0], /acknowledge both/);
+          assert.deepEqual(failedSummary.crm.errors, ['crm_projection_unacknowledged']);
           const retained = ledger.pendingProjections(db);
           assert.equal(retained.length, 1);
           assert.equal(retained[0].id, pending[0].id);
