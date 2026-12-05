@@ -11,6 +11,7 @@ function consumeInboxState(db, filePath) {
   // Validate the whole snapshot before applying any CRM transitions.
   const records = Object.entries(state.messages).map(([messageId, message]) => {
     if (!messageId.trim() || !message || typeof message !== 'object' || Array.isArray(message)
+        || (message.optOut !== undefined && typeof message.optOut !== 'boolean')
         || (message.bounceEmails !== undefined && !Array.isArray(message.bounceEmails))) {
       throw new Error('Invalid inbox message record');
     }
