@@ -634,12 +634,16 @@ function upsertMessageState(state, message, lead, options = {}) {
   if (!existing.firstSeenAt) {
     existing.firstSeenAt = new Date().toISOString();
   }
-  const shouldScheduleReply = lead
+  // Preserve an explicit opt-out without storing the message body. Keep it sticky
+  // if a subsequent poll no longer includes a readable preview.
+  const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
+  if (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || '')) existing.optOut = true;
+  const shouldScheduleReply = !existing.optOut && (lead
     ? DEFAULT_AUTO_REPLY
     : Boolean(
       (options.publicAgent && DEFAULT_PUBLIC_AUTO_REPLY)
       || (options.freeDesign && DEFAULT_FREE_DESIGN_AUTO_REPLY)
-    );
+    ));
   if (!existing.dueAt && shouldScheduleReply) {
     const delayMinutes = chooseDelayMinutes(message, lead);
     const dueAt = new Date(Date.now() + delayMinutes * 60 * 1000);
@@ -663,7 +667,7 @@ function backfillPendingAutoReplies(state, leadMap) {
   if (!DEFAULT_AUTO_REPLY) return;
 
   for (const meta of Object.values(state.messages || {})) {
-    if (!meta || meta.autoRepliedAt || meta.dueAt) continue;
+    if (!meta || meta.optOut || meta.autoRepliedAt || meta.dueAt) continue;
     const fromEmail = normalizeEmail(meta.fromEmail);
     if (!fromEmail) continue;
     const lead = leadMap.get(fromEmail);
@@ -1853,7 +1857,7 @@ function pickAutoReplyCandidates(messages, leadMap, state) {
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       if (DEFAULT_AUTO_REPLY_CAMPAIGN_ID) {
         const campaignId = normalizeText(meta.feedbackCampaignId || meta.feedbackExperiment);
         if (campaignId !== DEFAULT_AUTO_REPLY_CAMPAIGN_ID) return null;
@@ -1875,7 +1879,7 @@ function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
       if (existingLead) return null;
       if (!isPublicAgentMessage(message)) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       const dueAt = new Date(meta.dueAt).getTime();
       if (!Number.isFinite(dueAt) || dueAt > Date.now()) return null;
       return { message, meta };
@@ -1891,7 +1895,7 @@ function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead || !isFreeDesignMessage(message)) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       const dueAt = new Date(meta.dueAt).getTime();
       if (!Number.isFinite(dueAt) || dueAt > Date.now()) return null;
       return { message, meta };
@@ -2264,6 +2268,7 @@ module.exports = {
   main,
   loadState,
   saveState,
+  upsertMessageState,
   buildReplyHeadline,
   buildBounceAlert,
   buildReplySubject,
