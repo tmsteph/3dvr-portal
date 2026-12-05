@@ -15,6 +15,7 @@ test('OS launcher is only apps and navigation: every tile is a real app surface'
     'https://helm.3dvr.tech/',
     'https://portal.3dvr.tech/',
     'https://portal.3dvr.tech/calendar/',
+    'https://portal.3dvr.tech/finance/dashboard.html',
     'https://portal.3dvr.tech/contacts/',
     'https://portal.3dvr.tech/3dvr-world/',
     'https://portal.3dvr.tech/encore/',
@@ -23,11 +24,11 @@ test('OS launcher is only apps and navigation: every tile is a real app surface'
   for (const href of expectedHrefs) {
     assert.match(page, new RegExp(`href="${href.replaceAll('/', '\\/')}"`), `missing tile for ${href}`);
   }
-  // Eight tiles, no more: nothing fake and nothing competing with the tiles.
+  // Nine tiles, no more: nothing fake and nothing competing with the tiles.
   // The 3DVR Girl tile was removed 2026-12-04 at Thomas's direction (her
   // surface is private for now); her pages are untouched, only the
   // launcher entry is gone.
-  assert.equal((page.match(/class="tile"/g) || []).length, 8);
+  assert.equal((page.match(/class="tile"/g) || []).length, 9);
   assert.doesNotMatch(page, /3DVR Girl/);
 });
 

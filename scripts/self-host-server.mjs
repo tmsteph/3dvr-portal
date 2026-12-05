@@ -22,6 +22,7 @@ import { createOAuthProviderHandler } from '../src/oauth/provider-api.js';
 import { createOrganismBridgeHandler } from '../src/organism/bridge.js';
 import { createPresenceAudioHandler } from '../src/presence-audio/handler.js';
 import { createNamesHandler } from '../src/names/handler.js';
+import { createFinanceHandler } from '../src/finance/handler.js';
 import { createNameRegistry } from '../src/names/registry.js';
 import { decideNameHostRoute, renderNameAvailablePage, renderNameSpacePage } from '../src/names/routing.js';
 import { createSampleSitesHandler } from '../src/samples/handler.js';
@@ -63,6 +64,7 @@ const STANDBY_MODE = /^(1|true|yes|on)$/i.test(String(process.env.PORTAL_STANDBY
 const oauthProviderHandler = createOAuthProviderHandler();
 const nameRegistry = createNameRegistry();
 const namesHandler = createNamesHandler({ registry: nameRegistry });
+const financeHandler = createFinanceHandler();
 const sampleStore = createSampleStore();
 const sampleSitesHandler = createSampleSitesHandler({
   registry: nameRegistry,
@@ -601,6 +603,10 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === '/api/names/mine') {
     return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'mine' }, errorMessage: 'Names list failed' });
+  }
+
+  if (url.pathname === '/api/finance/snapshot') {
+    return runJsonApiHandler(financeHandler, req, res, url, { errorMessage: 'Finance snapshot failed' });
   }
 
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) {
