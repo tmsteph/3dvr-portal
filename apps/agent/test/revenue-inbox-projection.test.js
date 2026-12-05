@@ -63,7 +63,7 @@ test('multi-recipient delivery failure projects each prospect once, including hi
       'fixture-dsn': { bounceEmails: contacts, subject: 'Delivery report', preview: 'Original message: unsubscribe' },
     } }));
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, errors: [] });
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, ignoredNotices: 0, ambiguousLegacyNotices: 0, errors: [] });
       for (const p of prospects) assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state, 'bounced');
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 3);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM projection_outbox').get().n, 12);
@@ -182,7 +182,7 @@ test('producer delivery notices project only explicit permanent recipients, neve
     saveState(state, file);
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /original message/);
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(consumeInboxState(db, file), { scanned: 1, matched: 1, unmatched: 0, errors: [] });
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 1, matched: 1, unmatched: 0, ignoredNotices: 1, ambiguousLegacyNotices: 0, errors: [] });
       assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state),
         ['sent', 'bounced', 'sent']);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 1);
@@ -218,7 +218,7 @@ test('historical snapshots never attribute inferred bounces or quoted opt-outs t
       reply: { fromEmail: contacts[5], subject: 'Re: project' },
     } }));
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, errors: [] });
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 3, matched: 3, unmatched: 0, ignoredNotices: 0, ambiguousLegacyNotices: 3, errors: [] });
       assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state),
         ['sent', 'sent', 'sent', 'suppressed', 'bounced', 'replied']);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_bounced'").get().n, 1);
@@ -252,7 +252,7 @@ test('explicit human opt-out suppresses From and Reply-To ledger identities, not
       notice: { fromEmail: contacts[3], replyToEmail: contacts[3], optOut: true, deliveryNotice: true },
     } }));
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(consumeInboxState(db, file), { scanned: 4, matched: 4, unmatched: 0, errors: [] });
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 4, matched: 4, unmatched: 0, ignoredNotices: 1, ambiguousLegacyNotices: 0, errors: [] });
       assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state), ['suppressed', 'suppressed', 'replied', 'sent']);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_suppressed'").get().n, 2);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
@@ -333,4 +333,11 @@ test('legacy opt-out fallback does not suppress ordinary STOP language or sender
   ]
 ];
   for (const [message, expected] of cases) assert.equal(inboxState(message), expected, JSON.stringify(message));
+});
+
+
+test('inbox diagnostics count skipped notices without an inbox file or contact identifiers', () => {
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  assert.deepEqual(consumeInboxState(null, ''), { scanned: 0, matched: 0, unmatched: 0,
+    ignoredNotices: 0, ambiguousLegacyNotices: 0, errors: [] });
 });

@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const { inboxState, projectInboxMessage } = require('./revenue-inbox-projection');
 
 function consumeInboxState(db, filePath) {
-  if (!filePath) return { scanned: 0, matched: 0, unmatched: 0, errors: [] };
+  if (!filePath) return { scanned: 0, matched: 0, unmatched: 0, ignoredNotices: 0, ambiguousLegacyNotices: 0, errors: [] };
   const state = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   if (!state || typeof state !== 'object' || Array.isArray(state)
       || !state.messages || typeof state.messages !== 'object' || Array.isArray(state.messages)) {
@@ -44,10 +44,15 @@ function consumeInboxState(db, filePath) {
       const identity = value => value.trim().replace(/^mailto:/i, '').toLowerCase();
       if (!contacts.some(contact => identity(contact) === identity(alias))) contacts.push(alias);
     }
-    return { messageId, message, contacts: ignored ? [] : contacts };
+    return { messageId, message, contacts: ignored ? [] : contacts,
+      ignoredReason: contacts.length && !ignored ? null
+        : message.deliveryNotice === true ? 'classified' : 'ambiguousLegacy' };
   });
-  const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };
-  for (const { messageId, message, contacts } of records) {
+  const result = { scanned: 0, matched: 0, unmatched: 0, ignoredNotices: 0, ambiguousLegacyNotices: 0, errors: [] };
+  for (const { messageId, message, contacts, ignoredReason } of records) {
+    // Count skipped records, not recipients, without retaining identifiers.
+    if (ignoredReason === 'classified') result.ignoredNotices += 1;
+    if (ignoredReason === 'ambiguousLegacy') result.ambiguousLegacyNotices += 1;
     for (const contact of contacts) {
       result.scanned += 1;
       try {
