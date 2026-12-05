@@ -299,3 +299,42 @@ test('inbox snapshot publication replaces only complete files and preserves prev
     assert.equal(fs.renameSync, rename);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('dry run uses read-only inbox and preserves state for an empty inbox', async (t) => {
+  const { main } = require('../thomas-agent/node/inbox-monitor');
+  const state = { messages: {}, seen: {}, lastAlertAt: '' };
+  const before = JSON.stringify(state);
+  const calls = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('network not allowed'); });
+  await main(['--dry-run', '--limit', '3'], {
+    loadState: () => state,
+    loadUnreadMessages: async (...args) => { calls.push(args); return []; },
+    loadContactedLeadMap: () => new Map(),
+  });
+  assert.deepEqual(calls, [[3, { readOnly: true }]]);
+  assert.equal(JSON.stringify(state), before);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('dry run previews lead replies and bounces without writing state or calling models', async (t) => {
+  const { main } = require('../thomas-agent/node/inbox-monitor');
+  const state = { messages: {}, seen: {}, lastAlertAt: '' };
+  const before = JSON.stringify(state);
+  const lead = { name: 'Synthetic Lead', link: 'https://example.com', contact: 'mailto:lead@example.com' };
+  const messages = [
+    { messageId: 'reply-1', from: 'Synthetic Lead', fromEmail: 'lead@example.com', subject: 'Re: Website', preview: 'Tell me more', replyToEmail: '' },
+    { messageId: 'bounce-1', from: 'Mailer Daemon', fromEmail: 'mailer-daemon@example.com', subject: 'Undeliverable: Website', preview: 'Recipient address rejected: lead@example.com', replyToEmail: '' },
+  ];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('network not allowed'); });
+  const logMock = t.mock.method(console, 'log', () => {});
+  await main(['--dry-run', '--reply-preview'], {
+    loadState: () => state,
+    loadUnreadMessages: async (limit, options) => { assert.equal(options.readOnly, true); return messages; },
+    loadContactedLeadMap: () => new Map([['lead@example.com', lead]]),
+  });
+  assert.equal(JSON.stringify(state), before);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  const logs = logMock.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(logs, /Reply source: template/);
+  assert.match(logs, /delivery failures: 1/);
+});
