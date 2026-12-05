@@ -8,12 +8,24 @@ function consumeInboxState(db, filePath) {
       || !state.messages || typeof state.messages !== 'object' || Array.isArray(state.messages)) {
     throw new Error('Invalid inbox snapshot');
   }
-  const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };
-  for (const [messageId, message] of Object.entries(state.messages || {})) {
-    const contacts = Array.isArray(message.bounceEmails) && message.bounceEmails.length
+  // Validate the whole snapshot before applying any CRM transitions.
+  const records = Object.entries(state.messages).map(([messageId, message]) => {
+    if (!messageId.trim() || !message || typeof message !== 'object' || Array.isArray(message)
+        || (message.bounceEmails !== undefined && !Array.isArray(message.bounceEmails))) {
+      throw new Error('Invalid inbox message record');
+    }
+    const contacts = message.bounceEmails?.length
       ? message.bounceEmails
       : [message.prospectEmail || message.fromEmail];
-    for (const contact of contacts.filter(Boolean)) {
+    if (!contacts.every((contact) => typeof contact === 'string' && contact.trim()
+        && /^(?:mailto:)?[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(contact.trim()))) {
+      throw new Error('Invalid inbox message contact');
+    }
+    return { messageId, message, contacts };
+  });
+  const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };
+  for (const { messageId, message, contacts } of records) {
+    for (const contact of contacts) {
       result.scanned += 1;
       try {
         const projected = projectInboxMessage(db, { ...message, messageId, prospectEmail: contact });
