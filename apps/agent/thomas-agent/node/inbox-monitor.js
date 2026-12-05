@@ -173,9 +173,36 @@ function loadState() {
   }
 }
 
-function saveState(state) {
-  ensureStateDir();
-  fs.writeFileSync(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+function saveState(state, filePath = STATE_FILE) {
+  const payload = `${JSON.stringify(state, null, 2)}\n`;
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  let mode = 0o600;
+  try {
+    const existing = fs.lstatSync(filePath);
+    if (!existing.isFile()) throw new Error('Inbox snapshot target must be a regular file');
+    mode = existing.mode & 0o777;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const temporary = path.join(dir, `.${path.basename(filePath)}.${crypto.randomUUID()}.tmp`);
+  let fd;
+  let created = false;
+  try {
+    fd = fs.openSync(temporary, 'wx', mode);
+    created = true;
+    fs.fchmodSync(fd, mode);
+    fs.writeFileSync(fd, payload, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    // Same-directory rename publishes a complete snapshot to readers.
+    fs.renameSync(temporary, filePath);
+    created = false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (created) fs.unlinkSync(temporary);
+  }
 }
 
 function usage() {
@@ -2225,6 +2252,7 @@ async function main() {
 }
 
 module.exports = {
+  saveState,
   buildReplyHeadline,
   buildBounceAlert,
   buildReplySubject,
