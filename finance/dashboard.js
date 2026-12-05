@@ -140,7 +140,8 @@ function render(snapshot) {
   const fixedItems = $('fixed-items');
   fixedItems.replaceChildren();
   for (const item of fixed.items || []) {
-    fixedItems.append(line(item.label, `${money(item.amount)}/mo`));
+    const cadenceValue = item.cadence === 'twice a month' ? `${money(item.amount)} ×2/mo` : `${money(item.amount)}/mo`;
+    fixedItems.append(line(item.label, cadenceValue));
   }
   const upcoming = $('upcoming');
   upcoming.replaceChildren();
