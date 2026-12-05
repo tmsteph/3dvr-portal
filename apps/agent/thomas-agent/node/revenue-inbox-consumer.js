@@ -32,6 +32,18 @@ function consumeInboxState(db, filePath) {
       && inboxState(message) === 'bounced';
     const ignored = !message.bounceEmails?.length
       && (legacyDeliverySender || inferredBounceWithoutRecipient);
+    // The inbox producer retains Reply-To only for explicit opt-outs. Mirror
+    // its contact-wide suppression in the canonical ledger, never for replies
+    // or delivery notices. Validate aliases before any CRM transition.
+    if (!ignored && !message.deliveryNotice && !message.bounceEmails?.length
+        && message.optOut === true && message.replyToEmail !== undefined) {
+      const alias = message.replyToEmail;
+      if (typeof alias !== 'string' || !/^(?:mailto:)?[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(alias.trim())) {
+        throw new Error('Invalid inbox opt-out reply contact');
+      }
+      const identity = value => value.trim().replace(/^mailto:/i, '').toLowerCase();
+      if (!contacts.some(contact => identity(contact) === identity(alias))) contacts.push(alias);
+    }
     return { messageId, message, contacts: ignored ? [] : contacts };
   });
   const result = { scanned: 0, matched: 0, unmatched: 0, errors: [] };

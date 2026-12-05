@@ -227,3 +227,35 @@ test('historical snapshots never attribute inferred bounces or quoted opt-outs t
     }
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('explicit human opt-out suppresses From and Reply-To ledger identities, not ordinary replies', () => {
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-optout-alias-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const contacts = ['sender@example.invalid', 'alias@example.invalid', 'ordinary@example.invalid', 'other@example.invalid'];
+    const prospects = contacts.map((contact, i) => {
+      const p = createProspect(db, { name: 'Synthetic ' + i, contact }).prospect;
+      for (const state of ['verified', 'eligible', 'sent']) {
+        transitionProspect(db, { prospectId: p.id, toState: state, idempotencyKey: 'alias:' + i + ':' + state });
+      }
+      return p;
+    });
+    const file = path.join(tmp, 'inbox.json');
+    const optout = { fromEmail: contacts[0], replyToEmail: contacts[1], optOut: true };
+    const ordinary = { fromEmail: contacts[2], replyToEmail: contacts[3], subject: 'Re: project' };
+    fs.writeFileSync(file, JSON.stringify({ messages: { first: ordinary, invalid: { ...optout, replyToEmail: 123 } } }));
+    assert.throws(() => consumeInboxState(db, file), /Invalid inbox opt-out reply contact/);
+    assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state), ['sent', 'sent', 'sent', 'sent']);
+    fs.writeFileSync(file, JSON.stringify({ messages: { optout, ordinary,
+      duplicate: { ...optout, replyToEmail: 'MAILTO:' + contacts[0].toUpperCase() },
+      notice: { fromEmail: contacts[3], replyToEmail: contacts[3], optOut: true, deliveryNotice: true },
+    } }));
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(consumeInboxState(db, file), { scanned: 4, matched: 4, unmatched: 0, errors: [] });
+      assert.deepEqual(prospects.map(p => db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state), ['suppressed', 'suppressed', 'replied', 'sent']);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_suppressed'").get().n, 2);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    }
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
