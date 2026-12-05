@@ -98,3 +98,36 @@ test('malformed individual inbox records fail before any CRM transition', () => 
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('body-only opt-out survives inbox snapshot without retaining body and suppresses CRM', () => {
+  const { upsertMessageState, saveState } = require('../thomas-agent/node/inbox-monitor');
+  const { consumeInboxState } = require('../thomas-agent/node/revenue-inbox-consumer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-inbox-optout-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const contact = 'optout@example.invalid';
+    const prospect = createProspect(db, { name: 'Synthetic optout', contact }).prospect;
+    for (const state of ['verified', 'eligible', 'sent']) {
+      transitionProspect(db, { prospectId: prospect.id, toState: state, idempotencyKey: 'optout:' + state });
+    }
+    const state = { seen: {}, messages: {} };
+    const message = { messageId: 'optout-1', fromEmail: contact, subject: 'Re: question', preview: 'Please remove me from your list.' };
+    const meta = upsertMessageState(state, message, { name: 'Synthetic optout' });
+    assert.equal(meta.optOut, true);
+    assert.equal(meta.dueAt, undefined);
+    upsertMessageState(state, { ...message, preview: '' }, null);
+    assert.equal(meta.optOut, true);
+    const file = path.join(tmp, 'inbox.json');
+    saveState(state, file);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /Please remove me/);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(consumeInboxState(db, file).matched, 1);
+      assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect.id).state, 'suppressed');
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'inbox_suppressed'").get().n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+    fs.writeFileSync(file, JSON.stringify({ messages: { bad: { fromEmail: contact, optOut: 'false' } } }));
+    assert.throws(() => consumeInboxState(db, file), /Invalid inbox message record/);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
