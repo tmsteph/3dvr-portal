@@ -414,7 +414,7 @@ test('contact opt-outs survive pruning and block all legacy auto-reply candidate
     encoding:'utf8', timeout:10000,
     env:{PATH:process.env.PATH || '', NODE_ENV:'test',
       THREEDVR_INBOX_AUTO_REPLY:'1', THREEDVR_INBOX_PUBLIC_AUTO_REPLY:'1',
-      THREEDVR_INBOX_FREE_DESIGN_AUTO_REPLY:'1'},
+      THREEDVR_INBOX_FREE_DESIGN_AUTO_REPLY:'1', THREEDVR_INBOX_PUBLIC_AUTO_REPLY_LIMIT:'2'},
   });
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr+result.stdout);
