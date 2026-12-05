@@ -28,7 +28,7 @@ function openLedger(options = {}) {
   const filePath = resolveLedgerPath(options.filePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const db = new DatabaseSync(filePath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS prospects (
       id TEXT PRIMARY KEY,
@@ -92,17 +92,38 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
   const key = normalize(attemptId);
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
-  const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
-  if (existing) return { attempt: existing, replayed: true };
-  const now = new Date().toISOString();
-  const attempt = {
-    id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
-    message_id: '', transport: '', error: '', created_at: now, updated_at: now,
-  };
-  db.prepare(`INSERT INTO delivery_attempts
-    (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
-  return { attempt, replayed: false };
+  // A new attempt key must not bypass a reservation left by a dead worker.
+  // Serialize the check and insert across SQLite connections.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
+    if (existing && existing.prospect_id !== prospect) throw new Error('Delivery attempt belongs to another prospect');
+    if (existing) {
+      db.exec('COMMIT');
+      return { attempt: existing, replayed: true };
+    }
+    // Recheck authoritative state while holding the same writer reservation.
+    // A candidate may have been suppressed or sent since it was prepared.
+    const current = getProspect(db, prospect);
+    if (!current || current.state !== 'eligible') throw new Error('Prospect is not eligible for a new delivery attempt');
+    // Never reserve a new send against an unresolved historical email alias.
+    if (current.contact) findProspectByContact(db, current.contact);
+    const ambiguous = db.prepare("SELECT 1 FROM delivery_attempts WHERE prospect_id = ? AND status = 'in_flight' LIMIT 1").get(prospect);
+    if (ambiguous) throw new Error('Previous delivery attempt is ambiguous; reconciliation required');
+    const now = new Date().toISOString();
+    const attempt = {
+      id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
+      message_id: '', transport: '', error: '', created_at: now, updated_at: now,
+    };
+    db.prepare(`INSERT INTO delivery_attempts
+      (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
+    db.exec('COMMIT');
+    return { attempt, replayed: false };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function finishDeliveryAttempt(db, { attemptId, status, messageId = '', transport = '', error = '' } = {}) {
@@ -133,22 +154,45 @@ function contactKey({ contact, sourceUrl, name } = {}) {
   return `source:${normalize(sourceUrl).toLowerCase()}|name:${normalize(name).toLowerCase()}`;
 }
 
+// Only bare email addresses and simple mailto aliases share an identity.
+// Keep historical keys readable without rewriting their events or receipts.
+function emailContactKeys(contact) {
+  const value = normalize(contact).toLowerCase().replace(/^mailto:/i, '');
+  if (!/^[^\s@?#:]+@[^\s@?#:]+\.[^\s@?#:]+$/.test(value)) return null;
+  return [contactKey({ contact: value }), contactKey({ contact: 'mailto:' + value })];
+}
+
+function lookupContactKeys(db, keys) {
+  const rows = db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 2`).all(...keys);
+  if (rows.length > 1) throw new Error('Ambiguous prospect contact; reconciliation required');
+  return rows[0] || null;
+}
+
 function getProspect(db, id) {
   return db.prepare('SELECT * FROM prospects WHERE id = ?').get(id) || null;
 }
 
 function createProspect(db, input = {}) {
   const now = new Date().toISOString();
-  const key = contactKey(input);
-  const existing = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+  const keys = emailContactKeys(input.contact) || [contactKey(input)];
+  const key = keys[0];
+  const existing = lookupContactKeys(db, keys);
   if (existing) return { prospect: existing, created: false };
   const prospect = {
     id: normalize(input.id) || randomUUID(), contact_key: key, name: normalize(input.name) || 'Unknown',
     source_url: normalize(input.sourceUrl), contact: normalize(input.contact), state: 'prospect',
     campaign_id: normalize(input.campaignId), created_at: now, updated_at: now,
   };
-  db.prepare(`INSERT INTO prospects (id, contact_key, name, source_url, contact, state, campaign_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(prospect));
+  // Concurrent discovery/import can insert the same contact after our read.
+  // Resolve only the contact-key conflict; never overwrite the winning row or
+  // swallow an unrelated ID collision or other integrity failure.
+  const inserted = db.prepare(`INSERT INTO prospects (id, contact_key, name, source_url, contact, state, campaign_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(contact_key) DO NOTHING`).run(...Object.values(prospect));
+  if (!inserted.changes) {
+    const winner = lookupContactKeys(db, keys);
+    if (!winner) throw new Error('Concurrent prospect no longer available');
+    return { prospect: winner, created: false };
+  }
   return { prospect, created: true };
 }
 
@@ -157,34 +201,57 @@ function transitionProspect(db, input = {}) {
   const toState = normalize(input.toState);
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
-  const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) return { event: replay, replayed: true, prospect: getProspect(db, id) };
-  const prospect = getProspect(db, id);
-  if (!prospect) throw new Error(`Unknown prospect: ${id}`);
-  if (!TRANSITIONS[prospect.state].has(toState)) throw new Error(`Invalid transition: ${prospect.state} -> ${toState}`);
-  const now = new Date().toISOString();
-  const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: normalize(input.type) || 'state_transition', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
+  const type = normalize(input.type) || 'state_transition';
+  const payloadJson = JSON.stringify(input.payload || {});
+  const guarded = input.expectedFromState !== undefined;
+  if (guarded && !STATES.has(input.expectedFromState)) throw new Error('Invalid expected source state');
+  // Serialize replay validation, source-state validation and the outbox write.
+  // Reading before BEGIN IMMEDIATE could let a stale draft overwrite a newer state.
   db.exec('BEGIN IMMEDIATE');
   try {
+    const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
+    const prospect = getProspect(db, id);
+    if (!prospect) throw new Error(`Unknown prospect: ${id}`);
+    if (input.expectedSourceUrl !== undefined && prospect.source_url !== input.expectedSourceUrl) {
+      throw new Error('Verified prospect binding required');
+    }
+    if (replay) {
+      if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== type
+          || (guarded && (replay.from_state !== input.expectedFromState || replay.payload_json !== payloadJson))) {
+        throw new Error('Revenue event idempotency conflict');
+      }
+      db.exec('COMMIT');
+      return { event: replay, replayed: true, prospect };
+    }
+    if (guarded && prospect.state !== input.expectedFromState) throw new Error('Prospect expected state changed');
+    if (!TRANSITIONS[prospect.state].has(toState)) throw new Error(`Invalid transition: ${prospect.state} -> ${toState}`);
+    const now = new Date().toISOString();
+    const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type, from_state: prospect.state, to_state: toState, payload_json: payloadJson, created_at: now };
     db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'crm', ?, 'pending', 0, '', ?, ?)`)
       .run(randomUUID(), `crm:${idempotencyKey}`, id, event.id, JSON.stringify({ prospectId: id, state: toState, eventId: event.id }), now, now);
+    const updated = getProspect(db, id);
     db.exec('COMMIT');
+    return { event, replayed: false, prospect: updated };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
-  return { event, replayed: false, prospect: getProspect(db, id) };
 }
 
 function startRun(db, { triggerId, releaseSha } = {}) {
   const trigger = normalize(triggerId);
   if (!trigger) throw new Error('triggerId is required');
-  const replay = db.prepare('SELECT * FROM revenue_runs WHERE trigger_id = ?').get(trigger);
-  if (replay) return { run: replay, replayed: true };
   const run = { id: randomUUID(), trigger_id: trigger, release_sha: normalize(releaseSha) || 'unknown', status: 'running', started_at: new Date().toISOString(), finished_at: '', summary_json: '{}' };
-  db.prepare('INSERT INTO revenue_runs (id, trigger_id, release_sha, status, started_at, finished_at, summary_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...Object.values(run));
-  return { run, replayed: false };
+  // Claim the trigger atomically across processes. A competing or restarted
+  // worker gets the existing receipt, never permission to execute it again.
+  const result = db.prepare(`INSERT INTO revenue_runs
+    (id, trigger_id, release_sha, status, started_at, finished_at, summary_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(trigger_id) DO NOTHING`).run(...Object.values(run));
+  if (result.changes) return { run, replayed: false };
+  const replay = db.prepare('SELECT * FROM revenue_runs WHERE trigger_id = ?').get(trigger);
+  if (!replay) throw new Error('Existing run receipt unavailable');
+  return { run: replay, replayed: true };
 }
 
 function finishRun(db, { runId, status, summary } = {}) {
@@ -197,10 +264,8 @@ function finishRun(db, { runId, status, summary } = {}) {
 
 function findProspectByContact(db, contact) {
   const value = normalize(contact);
-  const keys = [contactKey({ contact: value })];
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) keys.push(contactKey({ contact: `mailto:${value}` }));
-  if (/^mailto:/i.test(value)) keys.push(contactKey({ contact: value.replace(/^mailto:/i, '') }));
-  return db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 1`).get(...new Set(keys)) || null;
+  if (!value) return null;
+  return lookupContactKeys(db, emailContactKeys(value) || [contactKey({ contact: value })]);
 }
 
 function pendingProjections(db, limit = 100) {
@@ -224,25 +289,37 @@ function importProspectState(db, input = {}) {
   const toState = normalize(input.toState);
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
-  const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) return { event: replay, replayed: true, prospect: getProspect(db, id) };
-  const prospect = getProspect(db, id);
-  if (!prospect) throw new Error(`Unknown prospect: ${id}`);
-  if (prospect.state !== 'prospect' && prospect.state !== toState) throw new Error(`Cannot import ${toState} over existing ${prospect.state} state`);
-  if (prospect.state === toState) return { event: null, replayed: true, prospect };
-  const now = new Date().toISOString();
-  const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: 'legacy_import', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
+  // The legacy backfill must not overwrite a newer authoritative state.
+  // Acquire the writer reservation before reading either replay or prospect.
   db.exec('BEGIN IMMEDIATE');
   try {
+    const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
+    const prospect = getProspect(db, id);
+    if (!prospect) throw new Error(`Unknown prospect: ${id}`);
+    if (replay) {
+      if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== 'legacy_import') {
+        throw new Error('Revenue event idempotency conflict');
+      }
+      db.exec('COMMIT');
+      return { event: replay, replayed: true, prospect };
+    }
+    if (prospect.state !== 'prospect' && prospect.state !== toState) throw new Error(`Cannot import ${toState} over existing ${prospect.state} state`);
+    if (prospect.state === toState) {
+      db.exec('COMMIT');
+      return { event: null, replayed: true, prospect };
+    }
+    const now = new Date().toISOString();
+    const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: 'legacy_import', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
     db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'crm', ?, 'pending', 0, '', ?, ?)`)
       .run(randomUUID(), `crm:${idempotencyKey}`, id, event.id, JSON.stringify({ prospectId: id, state: toState, eventId: event.id, source: 'legacy_import' }), now, now);
+    const updated = getProspect(db, id);
     db.exec('COMMIT');
+    return { event, replayed: false, prospect: updated };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
-  return { event, replayed: false, prospect: getProspect(db, id) };
 }
 
 module.exports = { STATES, TRANSITIONS, acknowledgedDeliveryCount, contactKey, createProspect, findProspectByContact, finishDeliveryAttempt, finishProjection, finishRun, getProspect, importProspectState, openLedger, pendingProjections, reserveDeliveryAttempt, resolveLedgerPath, startRun, transitionProspect };

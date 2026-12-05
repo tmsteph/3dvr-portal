@@ -137,32 +137,12 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_PORTAL_EM
   }
 }
 
-function ensureStateDir() {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-}
-
-function loadState() {
-  ensureStateDir();
-  if (!fs.existsSync(STATE_FILE)) {
-    return {
-      version: 2,
-      seen: {},
-      messages: {},
-      lastAlertAt: '',
-      lastAutoReplyAt: '',
-    };
-  }
-
+function loadState(filePath = STATE_FILE) {
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    return {
-      version: 2,
-      seen: parsed && typeof parsed.seen === 'object' ? parsed.seen : {},
-      messages: parsed && typeof parsed.messages === 'object' ? parsed.messages : {},
-      lastAlertAt: normalizeText(parsed?.lastAlertAt),
-      lastAutoReplyAt: normalizeText(parsed?.lastAutoReplyAt),
-    };
-  } catch {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
     return {
       version: 2,
       seen: {},
@@ -171,11 +151,53 @@ function loadState() {
       lastAutoReplyAt: '',
     };
   }
+
+  // Fail closed before polling or replying: silently resetting an existing
+  // corrupt snapshot can erase deduplication history and resend replies.
+  const parsed = JSON.parse(raw);
+  const isMap = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!isMap(parsed) || !isMap(parsed.seen) || !isMap(parsed.messages)) {
+    throw new Error('Invalid inbox monitor state');
+  }
+  return {
+    version: 2,
+    seen: parsed.seen,
+    messages: parsed.messages,
+    lastAlertAt: normalizeText(parsed.lastAlertAt),
+    lastAutoReplyAt: normalizeText(parsed.lastAutoReplyAt),
+  };
 }
 
-function saveState(state) {
-  ensureStateDir();
-  fs.writeFileSync(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+function saveState(state, filePath = STATE_FILE) {
+  const payload = `${JSON.stringify(state, null, 2)}\n`;
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  let mode = 0o600;
+  try {
+    const existing = fs.lstatSync(filePath);
+    if (!existing.isFile()) throw new Error('Inbox snapshot target must be a regular file');
+    mode = existing.mode & 0o777;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const temporary = path.join(dir, `.${path.basename(filePath)}.${crypto.randomUUID()}.tmp`);
+  let fd;
+  let created = false;
+  try {
+    fd = fs.openSync(temporary, 'wx', mode);
+    created = true;
+    fs.fchmodSync(fd, mode);
+    fs.writeFileSync(fd, payload, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    // Same-directory rename publishes a complete snapshot to readers.
+    fs.renameSync(temporary, filePath);
+    created = false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (created) fs.unlinkSync(temporary);
+  }
 }
 
 function usage() {
@@ -328,7 +350,7 @@ function summarizeMessage(message) {
   };
 }
 
-async function loadUnreadMessages(limit) {
+async function loadUnreadMessages(limit, { readOnly = false } = {}) {
   const authMode = normalizeText(process.env.THREEDVR_GMAIL_AUTH).toLowerCase();
   const configuredUser = DEFAULT_GMAIL_USER;
   const pass = normalizeText(process.env.GMAIL_APP_PASSWORD);
@@ -367,7 +389,7 @@ async function loadUnreadMessages(limit) {
 
   try {
     await client.connect();
-    await client.mailboxOpen(DEFAULT_MAILBOX);
+    await client.mailboxOpen(DEFAULT_MAILBOX, { readOnly });
 
     const sequence = await client.search({ seen: false });
     const unreadUids = sequence.slice(-limit).reverse();
@@ -495,6 +517,7 @@ function latestOutboundForLead(entries, lead, email) {
 
 function recordLeadReplyFeedback(message, lead, state, options = {}) {
   if (!(message && lead && state)) return { recorded: false, reason: 'missing reply context' };
+  if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice) return { recorded: false, reason: 'delivery notice is not a reply' };
   const messageId = normalizeText(message.messageId);
   if (!messageId) return { recorded: false, reason: 'message id missing' };
   const meta = state.messages[messageId] || {};
@@ -529,7 +552,7 @@ function recordLeadReplyFeedback(message, lead, state, options = {}) {
 }
 
 function looksLikeBounce(message) {
-  const from = normalizeText(message.from).toLowerCase();
+  const from = normalizeText(message.from || message.fromEmail).toLowerCase();
   const subject = normalizeText(message.subject).toLowerCase();
   const preview = normalizeText(message.preview).toLowerCase();
   return (
@@ -552,6 +575,23 @@ function extractBounceEmails(message) {
     if (email) emails.add(email);
   }
 
+  return [...emails];
+}
+
+// Only explicit permanent-failure recipient evidence may change lead status.
+// Generic automated notices and ambiguous/truncated previews remain non-actionable.
+function extractPermanentBounceEmails(message) {
+  const from = normalizeText(message.from || message.fromEmail).toLowerCase();
+  const subject = normalizeText(message.subject).toLowerCase();
+  const preview = normalizeText(message.preview).toLowerCase();
+  if (!/mailer-daemon|postmaster|mail delivery subsystem/.test(from)) return [];
+  if (/\b(?:delay(?:ed)?|temporary|temporarily|retry|will try again|still trying|warning)\b/.test(subject + ' ' + preview)) return [];
+  const emails = new Set();
+  const pattern = /(?:failed permanently|recipient address rejected|address not found|user unknown|delivery to the following recipient failed)\s*:\s*<?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})>?/gi;
+  for (const match of preview.matchAll(pattern)) {
+    const email = normalizeEmail(match[1]);
+    if (email) emails.add(email);
+  }
   return [...emails];
 }
 
@@ -607,17 +647,45 @@ function chooseDelayMinutes(message, lead) {
   return adaptiveDelayMinutes(message, lead);
 }
 
+// Suppression is contact-wide, not just the message that carried the opt-out.
+function optedOutContacts(state) {
+  const contacts = new Set();
+  for (const meta of Object.values(state.messages || {})) {
+    if (meta?.optOut !== true) continue;
+    for (const value of [meta.fromEmail, meta.replyToEmail]) {
+      const email = normalizeEmail(value);
+      if (email) contacts.add(email);
+    }
+  }
+  return contacts;
+}
+
+function isSuppressedContact(message, contacts) {
+  return [message.fromEmail, message.replyToEmail]
+    .some(value => contacts.has(normalizeEmail(value)));
+}
+
 function upsertMessageState(state, message, lead, options = {}) {
   const existing = state.messages[message.messageId] || {};
   if (!existing.firstSeenAt) {
     existing.firstSeenAt = new Date().toISOString();
   }
-  const shouldScheduleReply = lead
+  // Preserve an explicit opt-out without storing the message body. Keep it sticky
+  // if a subsequent poll no longer includes a readable preview.
+  if (looksLikeBounce(message)) existing.deliveryNotice = true;
+  if (existing.deliveryNotice) {
+    const recipients = extractPermanentBounceEmails(message);
+    if (recipients.length) existing.bounceEmails = [...new Set([...(existing.bounceEmails || []), ...recipients])];
+  }
+  const optOutText = `${message.subject || ''} ${message.preview || ''}`.toLowerCase();
+  if (!existing.deliveryNotice && (/\bunsubscribe\b|\bremove me\b|\bdo not contact\b|\bdon['’]?t contact\b|^\s*stop[.!\s]*$/i.test(optOutText) || /^\s*stop[.!\s]*$/i.test(message.preview || ''))) existing.optOut = true;
+  if (existing.optOut && normalizeEmail(message.replyToEmail)) existing.replyToEmail = normalizeEmail(message.replyToEmail);
+  const shouldScheduleReply = !existing.deliveryNotice && !existing.optOut && !isSuppressedContact(message, optedOutContacts(state)) && (lead
     ? DEFAULT_AUTO_REPLY
     : Boolean(
       (options.publicAgent && DEFAULT_PUBLIC_AUTO_REPLY)
       || (options.freeDesign && DEFAULT_FREE_DESIGN_AUTO_REPLY)
-    );
+    ));
   if (!existing.dueAt && shouldScheduleReply) {
     const delayMinutes = chooseDelayMinutes(message, lead);
     const dueAt = new Date(Date.now() + delayMinutes * 60 * 1000);
@@ -640,8 +708,9 @@ function upsertMessageState(state, message, lead, options = {}) {
 function backfillPendingAutoReplies(state, leadMap) {
   if (!DEFAULT_AUTO_REPLY) return;
 
+  const suppressed = optedOutContacts(state);
   for (const meta of Object.values(state.messages || {})) {
-    if (!meta || meta.autoRepliedAt || meta.dueAt) continue;
+    if (!meta || meta.deliveryNotice || looksLikeBounce(meta) || meta.optOut || meta.autoRepliedAt || meta.dueAt || isSuppressedContact(meta, suppressed)) continue;
     const fromEmail = normalizeEmail(meta.fromEmail);
     if (!fromEmail) continue;
     const lead = leadMap.get(fromEmail);
@@ -1426,9 +1495,9 @@ async function buildReplyDraft(lead, message, state, options = {}) {
   if (isBusinessSitesProofReply(message, state) && ['pricing', 'interested'].includes(proofIntent)) {
     return buildBusinessSitesProofReplyDraft(lead, message, state);
   }
-  const allowTemplateFallback = !DEFAULT_REPLY_MODE.endsWith('-strict');
+  const allowTemplateFallback = options.templateOnly || !DEFAULT_REPLY_MODE.endsWith('-strict');
   const normalizedMode = DEFAULT_REPLY_MODE.replace(/-strict$/, '');
-  const attempts = normalizedMode === 'template'
+  const attempts = options.templateOnly || normalizedMode === 'template'
     ? []
     : normalizedMode === 'openai' || normalizedMode === 'llm'
       ? [['openai', buildLlmReplyDraft]]
@@ -1794,7 +1863,7 @@ async function handleBounceMessages(messages, state) {
   const failures = [];
 
   for (const message of bounceMessages) {
-    const matchedEmails = extractBounceEmails(message)
+    const matchedEmails = extractPermanentBounceEmails(message)
       .map((email) => email.toLowerCase())
       .filter((email) => leadMap.has(email));
     if (!matchedEmails.length) continue;
@@ -1826,12 +1895,14 @@ function canSendAutoReply(state) {
 function pickAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_AUTO_REPLY) return [];
 
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       if (DEFAULT_AUTO_REPLY_CAMPAIGN_ID) {
         const campaignId = normalizeText(meta.feedbackCampaignId || meta.feedbackExperiment);
         if (campaignId !== DEFAULT_AUTO_REPLY_CAMPAIGN_ID) return null;
@@ -1847,13 +1918,15 @@ function pickAutoReplyCandidates(messages, leadMap, state) {
 function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_PUBLIC_AUTO_REPLY) return [];
 
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead) return null;
       if (!isPublicAgentMessage(message)) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       const dueAt = new Date(meta.dueAt).getTime();
       if (!Number.isFinite(dueAt) || dueAt > Date.now()) return null;
       return { message, meta };
@@ -1864,12 +1937,14 @@ function pickPublicAgentAutoReplyCandidates(messages, leadMap, state) {
 
 function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
   if (!DEFAULT_FREE_DESIGN_AUTO_REPLY) return [];
+  const suppressed = optedOutContacts(state);
   return messages
     .map((message) => {
+      if (looksLikeBounce(message) || state.messages[message.messageId]?.deliveryNotice || isSuppressedContact(message, suppressed)) return null;
       const existingLead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (existingLead || !isFreeDesignMessage(message)) return null;
       const meta = state.messages[message.messageId];
-      if (!meta || !meta.dueAt || meta.autoRepliedAt) return null;
+      if (!meta || meta.optOut || !meta.dueAt || meta.autoRepliedAt) return null;
       const dueAt = new Date(meta.dueAt).getTime();
       if (!Number.isFinite(dueAt) || dueAt > Date.now()) return null;
       return { message, meta };
@@ -1880,6 +1955,7 @@ function pickFreeDesignAutoReplyCandidates(messages, leadMap, state) {
 
 function pickReplyPreviewCandidates(messages, leadMap) {
   return messages
+    .filter((message) => !looksLikeBounce(message))
     .map((message) => {
       const lead = leadMap.get(message.replyToEmail) || leadMap.get(message.fromEmail);
       if (!lead) return null;
@@ -1892,11 +1968,11 @@ function classifyInboxMessages(messages, leadMap) {
   const replyCandidates = pickReplyPreviewCandidates(messages, leadMap);
   const replyIds = new Set(replyCandidates.map(({ message }) => message.messageId));
   const freeDesignCandidates = messages
-    .filter((message) => !replyIds.has(message.messageId))
+    .filter((message) => !replyIds.has(message.messageId) && !looksLikeBounce(message))
     .filter((message) => isFreeDesignMessage(message));
   const freeDesignIds = new Set(freeDesignCandidates.map((message) => message.messageId));
   const publicAgentCandidates = messages
-    .filter((message) => !replyIds.has(message.messageId) && !freeDesignIds.has(message.messageId))
+    .filter((message) => !replyIds.has(message.messageId) && !freeDesignIds.has(message.messageId) && !looksLikeBounce(message))
     .filter((message) => isPublicAgentMessage(message));
   const publicAgentIds = new Set(publicAgentCandidates.map((message) => message.messageId));
   const bounceCandidates = messages
@@ -1998,7 +2074,7 @@ function printInboxTriage(messages, leadMap) {
   return triage;
 }
 
-async function printReplyPreviews(messages, leadMap, state) {
+async function printReplyPreviews(messages, leadMap, state, options = {}) {
   const candidates = pickReplyPreviewCandidates(messages, leadMap);
   if (!candidates.length) {
     console.log('No contacted-lead replies to preview.');
@@ -2006,7 +2082,7 @@ async function printReplyPreviews(messages, leadMap, state) {
   }
 
   for (const { message, lead } of candidates) {
-    const draft = await buildReplyDraft(lead, message, state);
+    const draft = await buildReplyDraft(lead, message, state, options);
     console.log('\nReply preview:\n');
     console.log(`Lead: ${lead.name || message.from}`);
     console.log(`To: ${message.replyToEmail || message.fromEmail}`);
@@ -2025,10 +2101,20 @@ function pruneObjectEntries(value, limit = 300) {
   );
 }
 
-async function main() {
+// Never age explicit opt-outs out of the inbox history. Only ordinary
+// message metadata is subject to the rolling cap.
+function pruneMessageState(messages, limit = 500) {
+  const entries = Object.entries(messages || {});
+  return {
+    ...Object.fromEntries(entries.filter(([, meta]) => meta?.optOut === true)),
+    ...pruneObjectEntries(Object.fromEntries(entries.filter(([, meta]) => meta?.optOut !== true)), limit),
+  };
+}
+
+async function main(argv = process.argv.slice(2), readers = {}) {
   let options;
   try {
-    options = parseArgs(process.argv.slice(2));
+    options = parseArgs(argv);
   } catch (error) {
     console.error(error.message || error);
     usage();
@@ -2037,6 +2123,20 @@ async function main() {
 
   if (options.help) {
     usage();
+    return;
+  }
+
+  // Preview is intentionally separate from the mutating poll path. Never
+  // publish state/heartbeats, send alerts, schedule replies or call paid models.
+  if (options.dryRun) {
+    const state = (readers.loadState || loadState)();
+    const unread = await (readers.loadUnreadMessages || loadUnreadMessages)(options.limit, { readOnly: true });
+    const leadMap = (readers.loadContactedLeadMap || loadContactedLeadMap)();
+    printInboxTriage(unread, leadMap);
+    const fresh = pickInboxAlertCandidates(unread, leadMap, state);
+    if (fresh.length) console.log(buildAlert(fresh).text);
+    if (options.replyPreview) await printReplyPreviews(unread, leadMap, state, { templateOnly: true });
+    console.log('Dry run: no inbox state, CRM, heartbeat, or delivery changes.');
     return;
   }
 
@@ -2073,7 +2173,7 @@ async function main() {
 
   if (!unread.length) {
     console.log('No unread inbox messages.');
-    state.messages = pruneObjectEntries(state.messages, 500);
+    state.messages = pruneMessageState(state.messages, 500);
     saveState(state);
     return;
   }
@@ -2220,11 +2320,18 @@ async function main() {
   }
 
   state.seen = pruneObjectEntries(state.seen, 500);
-  state.messages = pruneObjectEntries(state.messages, 500);
+  state.messages = pruneMessageState(state.messages, 500);
   saveState(state);
 }
 
 module.exports = {
+  main,
+  loadState,
+  saveState,
+  upsertMessageState,
+  pruneMessageState,
+  backfillPendingAutoReplies,
+  pickAutoReplyCandidates,
   buildReplyHeadline,
   buildBounceAlert,
   buildReplySubject,
@@ -2252,6 +2359,7 @@ module.exports = {
   extractRequestedWebsite,
   extractRequestedConcept,
   extractBounceEmails,
+  extractPermanentBounceEmails,
   looksLikeBounce,
   pickPublicAgentAutoReplyCandidates,
   pickFreeDesignAutoReplyCandidates,

@@ -38,6 +38,17 @@ jobs:
           node --test tests/operator-dispatch.test.js tests/operator-delegate-task.test.js tests/operator-public-modules.test.js tests/self-host-sea-runtime.test.js tests/self-host-shutdown.test.js tests/operator-action-receipt.test.js
           python3 tests/helm-native-python.py
 
+      - name: Run Operator core model policy tests
+        working-directory: operator-core/operator-core
+        timeout-minutes: 3
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run test:model
+
+      - name: Verify signed local planner queue fixture
+        timeout-minutes: 2
+        run: node --test tests/operator-local-plan-queue.test.js
+
       - name: Run Operator self-edit integration test
         run: node --test tests/operator-self-edit-integration.test.js
 
