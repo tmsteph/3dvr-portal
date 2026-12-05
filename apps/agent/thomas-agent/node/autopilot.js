@@ -214,7 +214,6 @@ function ensureStateDir() {
 }
 
 function loadState() {
-  ensureStateDir();
   if (!fs.existsSync(STATE_FILE)) {
     return {
       version: 1,
@@ -1046,7 +1045,7 @@ async function main() {
   const commands = [];
 
   let crawlResult = null;
-  if (combo) {
+  if (combo && !options.dryRun) {
     const crawlArgs = [
       '--location', combo.location,
       '--category', combo.category,
@@ -1071,7 +1070,7 @@ async function main() {
 
   const enrichNeeded = countUnenriched(afterCrawlRows);
   let enrichResult = null;
-  if (enrichNeeded > 0 && DEFAULT_ENRICH_LIMIT > 0) {
+  if (!options.dryRun && enrichNeeded > 0 && DEFAULT_ENRICH_LIMIT > 0) {
     const enrichArgs = ['--limit', String(DEFAULT_ENRICH_LIMIT)];
     if (options.dryRun) enrichArgs.push('--dry-run');
     enrichResult = await runScript('ask-enrich', enrichArgs);
@@ -1223,13 +1222,15 @@ async function main() {
     retiredNames: followupPolicies.filter((entry) => entry.retired).map((entry) => entry.lead.name),
   };
 
-  const codex = await readCodexSummary(options.statusProbe);
-  let openAiCosts = { available: false, reason: 'cost checks disabled' };
-  try {
-    openAiCosts = await readOpenAiCosts();
-  } catch (error) {
-    openAiCosts = { available: false, reason: error.message || 'cost request failed' };
-    errors.push(`openai cost check failed: ${openAiCosts.reason}`);
+  const codex = await readCodexSummary(options.dryRun ? 'off' : options.statusProbe);
+  let openAiCosts = { available: false, reason: options.dryRun ? 'dry run: cost probe skipped' : 'cost checks disabled' };
+  if (!options.dryRun) {
+    try {
+      openAiCosts = await readOpenAiCosts();
+    } catch (error) {
+      openAiCosts = { available: false, reason: error.message || 'cost request failed' };
+      errors.push(`openai cost check failed: ${openAiCosts.reason}`);
+    }
   }
 
   if (counts.replied > 0) {
@@ -1323,7 +1324,7 @@ async function main() {
   }
   summary.email = emailResult;
 
-  saveState(state);
+  if (!options.dryRun) saveState(state);
 
   let gunResult = null;
   if (options.dryRun) {
