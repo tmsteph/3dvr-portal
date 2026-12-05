@@ -119,4 +119,7 @@ test('the orb is draggable, persists its spot, and stays on screen', () => {
   // The button must not let the browser turn a touch drag into a scroll.
   const page = fs.readFileSync(new URL('../3dvr-os/index.html', `file://${__filename}`), 'utf8');
   assert.match(page, /\.nav-orb\{touch-action:none;cursor:grab\}/);
+  // The fan menu floats above the button instead of sitting in flow, so
+  // opening it never shoves a repositioned orb downwards.
+  assert.match(page, /\.nav-orb-menu\{position:absolute;bottom:calc\(100% \+ 12px\)/);
 });
