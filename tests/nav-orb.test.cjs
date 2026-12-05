@@ -126,4 +126,7 @@ test('the orb is draggable, persists its spot, and stays on screen', () => {
   // on screen (decided at open time from the orb's position).
   assert.match(src, /fan-below/);
   assert.match(page, /\.nav-orb-root\.fan-below \.nav-orb-menu\{bottom:auto;top:calc\(100% \+ 12px\)/);
+  // Parked near a side edge, the fan shifts sideways to stay on screen.
+  assert.match(src, /--fan-shift/);
+  assert.match(page, /var\(--fan-shift,0px\)/);
 });
