@@ -49,7 +49,52 @@
   function toggleOpen(state) {
     return setOpen(state, !state.open);
   }
-  const model = { OPERATOR_URL, HOME_URL, ITEMS, itemById, resolveAction, createNavState, setOpen, toggleOpen };
+  /* ------- orb position: pure model (drag / persist / clamp) ------- */
+  const POSITION_KEY = 'daedalos.navOrb.v1';
+  const DRAG_THRESHOLD_PX = 6;
+  // Has the pointer travelled far enough from where it went down to
+  // count as a drag rather than a tap?
+  function isDragDistance(dx, dy, threshold = DRAG_THRESHOLD_PX) {
+    return Math.hypot(dx, dy) > threshold;
+  }
+  // Clamp an orb centre so the whole orb (w x h) stays inside the
+  // viewport; a viewport smaller than the orb just centres it.
+  function clampCenter(cx, cy, vw, vh, w, h) {
+    const axis = (c, size, span) => {
+      if (!(span > size)) return span / 2;
+      return Math.min(Math.max(c, size / 2), span - size / 2);
+    };
+    return { x: axis(cx, w, vw), y: axis(cy, h, vh) };
+  }
+  // Positions persist as fractions of the viewport, so a spot picked on
+  // one screen lands in the same relative place on any other screen,
+  // and a resize can re-derive (and re-clamp) the pixel position.
+  function centerToFractions(cx, cy, vw, vh) {
+    if (!(vw > 0) || !(vh > 0)) return null;
+    const unit = n => Math.min(1, Math.max(0, n));
+    return { x: unit(cx / vw), y: unit(cy / vh) };
+  }
+  function parsePosition(raw) {
+    if (!raw) return null;
+    let data = raw;
+    if (typeof raw === 'string') {
+      try { data = JSON.parse(raw); } catch { return null; }
+    }
+    if (!data || typeof data !== 'object') return null;
+    const { x, y } = data;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return { x, y };
+  }
+  function serializePosition(frac) {
+    return JSON.stringify({ x: frac.x, y: frac.y });
+  }
+  function fractionsToCenter(frac, vw, vh, w, h) {
+    const parsed = parsePosition(frac);
+    if (!parsed) return null;
+    return clampCenter(parsed.x * vw, parsed.y * vh, vw, vh, w, h);
+  }
+  const model = { OPERATOR_URL, HOME_URL, ITEMS, itemById, resolveAction, createNavState, setOpen, toggleOpen, POSITION_KEY, DRAG_THRESHOLD_PX, isDragDistance, clampCenter, centerToFractions, parsePosition, serializePosition, fractionsToCenter };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosNavOrb = model;
   if (!root.document) return;
@@ -99,7 +144,9 @@
       root.location.assign(action.href);
     }
   }
+  let suppressClick = false;
   orbBtn.addEventListener('click', () => {
+    if (suppressClick) { suppressClick = false; return; }
     if (state.open) closeOrb();
     else openOrb();
   });
@@ -122,5 +169,106 @@
     el.addEventListener('touchend', event => event.stopPropagation(), { passive: true });
     el.addEventListener('contextmenu', event => event.stopPropagation());
   }
+  /* ---------------- drag to reposition ---------------- */
+  // Thomas (2026-12-04): "Can you make the button draggable? So I can
+  // put it where I want to?" A press that barely moves is still a tap
+  // and toggles the fan exactly as before; past DRAG_THRESHOLD_PX it
+  // becomes a drag. Behaviour choice: starting a drag closes the fan
+  // first, so the thing under the finger is always just the orb, and
+  // the maths can use the closed root (whose box is the orb's box).
+  // The drop spot persists as viewport fractions (see the model above)
+  // and is restored on load; with nothing stored the CSS default
+  // (bottom-centre above the dock) applies untouched.
+  let savedFractions = null;
+  try { savedFractions = parsePosition(root.localStorage.getItem(POSITION_KEY)); } catch { savedFractions = null; }
+
+  function parentOrigin() {
+    const parent = orbRoot.offsetParent;
+    if (!parent) return { left: 0, top: 0 };
+    const r = parent.getBoundingClientRect();
+    return { left: r.left, top: r.top };
+  }
+  // Switch the root from its CSS default (centred, bottom-anchored) to
+  // an explicit left/top whose orb centre lands on (cx, cy) in viewport
+  // coordinates, clamped fully inside the viewport.
+  function placeAtCenter(cx, cy) {
+    const rect = orbRoot.getBoundingClientRect();
+    const origin = parentOrigin();
+    const center = clampCenter(cx, cy, root.innerWidth, root.innerHeight, rect.width, rect.height);
+    orbRoot.style.transform = 'none';
+    orbRoot.style.bottom = 'auto';
+    orbRoot.style.left = (center.x - rect.width / 2 - origin.left) + 'px';
+    orbRoot.style.top = (center.y - rect.height / 2 - origin.top) + 'px';
+    return center;
+  }
+  function restorePosition() {
+    if (!savedFractions) return;
+    const rect = orbRoot.getBoundingClientRect();
+    const center = fractionsToCenter(savedFractions, root.innerWidth, root.innerHeight, rect.width, rect.height);
+    if (center) placeAtCenter(center.x, center.y);
+  }
+  function persistPosition() {
+    const rect = orbRoot.getBoundingClientRect();
+    const frac = centerToFractions(rect.left + rect.width / 2, rect.top + rect.height / 2, root.innerWidth, root.innerHeight);
+    if (!frac) return;
+    savedFractions = frac;
+    try { root.localStorage.setItem(POSITION_KEY, serializePosition(frac)); } catch { /* storage unavailable: session-only spot */ }
+  }
+
+  let drag = null;
+  orbBtn.addEventListener('pointerdown', event => {
+    if (event.button !== undefined && event.button !== 0) return;
+    drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false, left: 0, top: 0, width: 0, height: 0, originLeft: 0, originTop: 0 };
+    try { orbBtn.setPointerCapture(event.pointerId); } catch { /* capture is a nicety, not a requirement */ }
+  });
+  orbBtn.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved) {
+      if (!isDragDistance(dx, dy)) return;
+      // The press becomes a drag: close the fan, then pin the root at
+      // the orb's current visual spot so deltas apply 1:1.
+      closeOrb();
+      const rect = orbRoot.getBoundingClientRect();
+      const origin = parentOrigin();
+      drag.left = rect.left - origin.left;
+      drag.top = rect.top - origin.top;
+      drag.width = rect.width;
+      drag.height = rect.height;
+      drag.originLeft = origin.left;
+      drag.originTop = origin.top;
+      orbRoot.style.transform = 'none';
+      orbRoot.style.bottom = 'auto';
+      orbRoot.style.left = drag.left + 'px';
+      orbRoot.style.top = drag.top + 'px';
+      drag.moved = true;
+      orbRoot.classList.add('dragging');
+    }
+    event.preventDefault();
+    const center = clampCenter(
+      drag.left + drag.originLeft + drag.width / 2 + dx,
+      drag.top + drag.originTop + drag.height / 2 + dy,
+      root.innerWidth, root.innerHeight, drag.width, drag.height);
+    orbRoot.style.left = (center.x - drag.width / 2 - drag.originLeft) + 'px';
+    orbRoot.style.top = (center.y - drag.height / 2 - drag.originTop) + 'px';
+  });
+  function endDrag(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    const wasDrag = drag.moved;
+    drag = null;
+    orbRoot.classList.remove('dragging');
+    if (wasDrag) {
+      suppressClick = true; // the click that follows a drag is not a tap
+      persistPosition();
+    }
+  }
+  orbBtn.addEventListener('pointerup', endDrag);
+  orbBtn.addEventListener('pointercancel', endDrag);
+  // A stored spot from a bigger screen must never strand the orb
+  // off-screen: re-derive it from the fractions (clamped) on resize and
+  // orientation change.
+  root.addEventListener('resize', restorePosition);
+  restorePosition();
   render();
 })(globalThis);
