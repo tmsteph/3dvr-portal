@@ -5,7 +5,11 @@ function lower(value) { return text(value).toLowerCase(); }
 
 function inboxState(message = {}) {
   const haystack = `${message.from || ''} ${message.subject || ''} ${message.preview || ''}`.toLowerCase();
-  if (message.optOut === true || /unsubscribe|remove me|do not contact|don'?t contact|\bstop\b/.test(haystack)) return 'suppressed';
+  if (message.optOut === true) return 'suppressed';
+  // The validated snapshot recipient list is explicit bounce evidence. Do not
+  // infer a reply or opt-out from the quoted original message in a DSN.
+  if (Array.isArray(message.bounceEmails) && message.bounceEmails.length) return 'bounced';
+  if (/unsubscribe|remove me|do not contact|don'?t contact|\bstop\b/.test(haystack)) return 'suppressed';
   if (/mailer-daemon|postmaster|delivery status notification|undeliver|delivery failure|\bbounce/.test(haystack)) return 'bounced';
   return 'replied';
 }
