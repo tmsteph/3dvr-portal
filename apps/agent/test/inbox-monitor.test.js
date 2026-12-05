@@ -371,3 +371,51 @@ test('inbox state reads preserve deduplication history and fail closed on corrup
   assert.equal(polls, 0);
   assert.throws(() => loadState(dir), /EISDIR/);
 });
+
+
+test('contact opt-outs survive pruning and block all legacy auto-reply candidate paths', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../thomas-agent/node/inbox-monitor');
+  const fixture = [
+    "const assert = require('node:assert/strict');",
+    "const m = require(process.argv[1]);",
+    "const state = {messages:{}, seen:{}};",
+    "const lead = {name:'Synthetic lead', contact:'owner@example.invalid'};",
+    "const opt = {messageId:'opt', fromEmail:'owner@example.invalid', replyToEmail:'ALIAS@example.invalid', subject:'Re: inquiry', preview:'Please remove me'};",
+    "const dueAt = '2000-01-01T00:00:00Z';",
+    "const ordinary = {messageId:'ordinary', fromEmail:'owner@example.invalid', subject:'Re: inquiry'};",
+    "const publicRequest = {messageId:'public', fromEmail:'alias@example.invalid', subject:'Need help from 3dvr-agent'};",
+    "const design = {messageId:'design', fromEmail:'other@example.invalid', replyToEmail:'alias@example.invalid', subject:'Free web design'};",
+    "const unrelated = {messageId:'unrelated', fromEmail:'fresh@example.invalid', subject:'Need help from 3dvr-agent'};",
+    "const leads = new Map([[ordinary.fromEmail,lead]]);",
+    "for (const msg of [ordinary,publicRequest,design,unrelated]) state.messages[msg.messageId] = {fromEmail:msg.fromEmail,dueAt};",
+    "assert.equal(m.pickAutoReplyCandidates([ordinary],leads,state).length,1);",
+    "assert.equal(m.pickPublicAgentAutoReplyCandidates([publicRequest,unrelated],leads,state).length,2);",
+    "assert.equal(m.pickFreeDesignAutoReplyCandidates([design],leads,state).length,1);",
+    "const optMeta=m.upsertMessageState(state,opt,lead);",
+    "assert.equal(optMeta.optOut,true); assert.equal(optMeta.replyToEmail,'alias@example.invalid');",
+    "assert.equal(m.pickAutoReplyCandidates([ordinary],leads,state).length,0);",
+    "assert.deepEqual(m.pickPublicAgentAutoReplyCandidates([publicRequest,unrelated],leads,state).map(x=>x.message.messageId),['unrelated']);",
+    "assert.equal(m.pickFreeDesignAutoReplyCandidates([design],leads,state).length,0);",
+    "const another={...ordinary,messageId:'later',preview:'Hello'};",
+    "assert.equal(m.upsertMessageState(state,another,lead).dueAt,undefined);",
+    "m.backfillPendingAutoReplies(state,leads); assert.equal(state.messages.later.dueAt,undefined);",
+    "optMeta.firstSeenAt='2000-01-01T00:00:00Z';",
+    "for(let i=0;i<501;i++) state.messages['recent-'+i]={firstSeenAt:'2026-01-01T00:00:00Z'};",
+    "state.messages=m.pruneMessageState(state.messages,500);",
+    "assert.equal(Object.keys(state.messages).length,501);",
+    "assert.equal(state.messages.opt.optOut,true);",
+    "state.messages.public={dueAt}; state.messages.design={dueAt}; state.messages.ordinary={dueAt};",
+    "assert.equal(m.pickAutoReplyCandidates([ordinary],leads,state).length,0);",
+    "assert.equal(m.pickPublicAgentAutoReplyCandidates([publicRequest],leads,state).length,0);",
+    "assert.equal(m.pickFreeDesignAutoReplyCandidates([design],leads,state).length,0);",
+  ].join('\n');
+  const result = spawnSync(process.execPath, ['-e',fixture,script], {
+    encoding:'utf8', timeout:10000,
+    env:{PATH:process.env.PATH || '', NODE_ENV:'test',
+      THREEDVR_INBOX_AUTO_REPLY:'1', THREEDVR_INBOX_PUBLIC_AUTO_REPLY:'1',
+      THREEDVR_INBOX_FREE_DESIGN_AUTO_REPLY:'1'},
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr+result.stdout);
+});
