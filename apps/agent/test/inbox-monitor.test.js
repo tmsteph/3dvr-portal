@@ -260,3 +260,42 @@ test('triages subject-gated public 3dvr-agent requests separately', () => {
     console.log = originalLog;
   }
 });
+
+
+test('inbox snapshot publication replaces only complete files and preserves previous state on failure', async (t) => {
+  const fs = require('node:fs');
+  const { saveState } = require('../thomas-agent/node/inbox-monitor');
+  const dir = await mkdtemp(path.join(os.tmpdir(), '3dvr-inbox-atomic-'));
+  try {
+    const file = path.join(dir, 'snapshot.json');
+    const original = { messages: { first: { fromEmail: 'first@example.invalid' } } };
+    const next = { messages: { second: { fromEmail: 'second@example.invalid' } } };
+    saveState(original, file);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    fs.chmodSync(file, 0o640);
+    const rename = fs.renameSync;
+    let inspected = 0;
+    const mock = t.mock.method(fs, 'renameSync', (src, dst) => {
+      inspected++;
+      assert.equal(dst, file);
+      assert.equal(path.dirname(src), dir);
+      assert.deepEqual(JSON.parse(fs.readFileSync(dst, 'utf8')), original);
+      assert.deepEqual(JSON.parse(fs.readFileSync(src, 'utf8')), next);
+      throw new Error('synthetic publish failure');
+    });
+    assert.throws(() => saveState(next, file), /synthetic publish failure/);
+    mock.mock.restore();
+    assert.equal(inspected, 1);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), original);
+    assert.deepEqual(fs.readdirSync(dir), ['snapshot.json']);
+    saveState(next, file);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), next);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+    assert.deepEqual(fs.readdirSync(dir), ['snapshot.json']);
+    const circular = {}; circular.self = circular;
+    assert.throws(() => saveState(circular, file), /circular/i);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), next);
+    assert.deepEqual(fs.readdirSync(dir), ['snapshot.json']);
+    assert.equal(fs.renameSync, rename);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
