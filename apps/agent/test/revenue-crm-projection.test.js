@@ -51,3 +51,23 @@ test('remote projection roots do not initialize a local radata store', () => {
   assert.match(source, /radisk:\s*false/);
   assert.match(source, /stats:\s*false/);
 });
+
+test('CRM projection cannot interpret a proposal, reply, free order or malformed amount as collected revenue', () => {
+  const prospect = { name: 'Fixture', contact: 'mailto:fixture@example.test', state: 'replied' };
+  const fixtures = [
+    ['proposal_drafted', { amount_cents: 30000 }],
+    ['reply_received', { payment: { amount_cents: 30000 } }],
+    ['payment_succeeded', { amount_cents: 0, subscription_id: 'sub_test' }],
+    ['payment_succeeded', { plan: 'starter' }],
+    ['payment_succeeded', { amount_cents: 2.5 }],
+    ['payment_succeeded', { amount_cents: true }],
+    ['payment_succeeded', { amount_cents: -1, plan: 'starter' }],
+  ];
+  for (const [type, payload] of fixtures) {
+    const record = recordFor(prospect, { type, payload_json: JSON.stringify(payload) }, '2026-12-06T00:00:00Z');
+    assert.equal(record.status, 'Warm - Discovery', JSON.stringify({ type, payload }));
+    assert.equal(Object.hasOwn(record, 'lastPaymentAmountCents'), false);
+  }
+  const legacy = recordFor(prospect, { type: 'payment_succeeded', payload_json: JSON.stringify({ amount_paid: '30000' }) }, '2026-12-06T00:00:00Z');
+  assert.equal(legacy.lastPaymentAmountCents, 30000);
+});
