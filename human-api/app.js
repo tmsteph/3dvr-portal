@@ -1,0 +1,159 @@
+// Human API job request form.
+// Stores requests in the same Gun CRM the free page, Crew Availability, and
+// Shop Sites use ('3dvr-crm' records plus the 'crm-touch-log' touch log).
+// If Gun is unreachable, falls back to a prepared email so the request is
+// never lost.
+const form = document.querySelector('#humanApiRequest');
+const status = document.querySelector('#request-status');
+const mailtoLink = document.querySelector('#mailtoLink');
+
+const CONTACT_EMAIL = '3dvr.tech@gmail.com';
+const CRM_NODE = '3dvr-crm';
+const TOUCH_LOG_NODE = 'crm-touch-log';
+
+const gun = typeof Gun === 'function'
+  ? Gun(window.__GUN_PEERS__ || [])
+  : null;
+const crmRoot = gun?.get(CRM_NODE) || null;
+const touchLogRoot = gun?.get('3dvr-portal')?.get(TOUCH_LOG_NODE) || null;
+
+function valueFor(formData, key, fallback = '') {
+  const value = String(formData.get(key) || '').trim();
+  return value || fallback;
+}
+
+function slug(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'job';
+}
+
+function putGun(node, payload) {
+  return new Promise(resolve => {
+    if (!node || typeof node.put !== 'function') {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(false), 2500);
+    node.put(payload, ack => {
+      window.clearTimeout(timer);
+      finish(!ack?.err);
+    });
+  });
+}
+
+async function saveRequest(formData) {
+  const name = valueFor(formData, 'name', 'Human API requester');
+  const contact = valueFor(formData, 'contact');
+  const task = valueFor(formData, 'task');
+  const where = valueFor(formData, 'where');
+  const when = valueFor(formData, 'when');
+  const email = contact.includes('@') ? contact : '';
+  const now = new Date().toISOString();
+  const id = `lead-human-api-${slug(contact || name)}`;
+  const record = {
+    id,
+    recordType: 'person',
+    name,
+    email,
+    company: name,
+    role: 'Human API job request',
+    // The CRM stores tags as one comma-separated string (see crm/app.js);
+    // Gun rejects raw arrays in a put, so never pass an array here.
+    tags: 'human-api, job-request',
+    status: 'new',
+    warmth: 'warm',
+    source: 'human-api',
+    offerAmount: 'Per-job negotiated rate; no pricing set',
+    nextBestAction: 'Reply with a per-job quote for the requested task.',
+    nextFollowUp: now.slice(0, 10),
+    activityCount: 1,
+    created: now,
+    updated: now,
+    notes: [
+      'Inbound Human API job request',
+      `Contact: ${contact}`,
+      `Task: ${task}`,
+      `Where: ${where}`,
+      `When: ${when}`
+    ].join('\n')
+  };
+  const touch = {
+    id: `touch-human-api-${slug(contact || name)}-${Date.now()}`,
+    recordId: id,
+    contactName: name,
+    contactEmail: email,
+    type: 'inbound',
+    channel: 'human-api',
+    source: 'human-api',
+    summary: 'Sent a Human API job request.',
+    outcome: 'Job request captured; quote owed.',
+    message: JSON.stringify({ name, contact, task, where, when }),
+    created: now,
+    updated: now
+  };
+  const [recordSaved, touchSaved] = await Promise.all([
+    putGun(crmRoot?.get(id), record),
+    putGun(touchLogRoot?.get(touch.id), touch)
+  ]);
+  return recordSaved && touchSaved;
+}
+
+function buildMailto(formData) {
+  const name = valueFor(formData, 'name', 'A Human API requester');
+  const contact = valueFor(formData, 'contact');
+  const task = valueFor(formData, 'task');
+  const where = valueFor(formData, 'where');
+  const when = valueFor(formData, 'when');
+  const subject = `Human API job request — ${name}`;
+  const body = [
+    'I want to send a Human API job request.',
+    '',
+    `Name: ${name}`,
+    `Contact: ${contact}`,
+    `Task: ${task}`,
+    `Where: ${where}`,
+    `When: ${when}`,
+    '',
+    'Please send me a per-job quote.'
+  ].join('\n');
+  return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+if (form && status) {
+  form.addEventListener('input', () => {
+    if (mailtoLink) mailtoLink.href = buildMailto(new FormData(form));
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const formData = new FormData(form);
+    if (valueFor(formData, 'website')) return; // honeypot: silently drop bots
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    status.textContent = 'Sending your job…';
+
+    const saved = await saveRequest(formData).catch(() => false);
+    if (saved) {
+      status.textContent = 'Job received. You will get a per-job quote back at the contact you left.';
+      if (submitButton) submitButton.textContent = 'Job sent';
+      form.reset();
+      return;
+    }
+
+    const href = buildMailto(formData);
+    if (mailtoLink) mailtoLink.href = href;
+    status.textContent = 'The request line is unreachable right now. Send the prepared email instead and the job will be quoted by hand.';
+    if (submitButton) submitButton.disabled = false;
+    window.location.href = href;
+  });
+}

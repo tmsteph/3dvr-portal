@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Human API | Hire a human like you’d call an API | 3DVR</title>
+  <meta name="description" content="Some jobs need a person in the room. Send a job, get a per-job quote, and a real human in San Diego shows up, does it, and sends proof back. Human #0: Thomas Stephens.">
+  <link rel="canonical" href="https://portal.3dvr.tech/human-api/">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+  <script src="../gun-init.js"></script>
+</head>
+<body>
+  <main>
+    <a href="../">3DVR</a>
+    <p class="meta">Human API · Human #0 is online</p>
+    <h1>Hire a human like you’d call an API.</h1>
+    <p>
+      Software can do a lot. It cannot stand in a room, carry a speaker, look
+      at a thing with real eyes, or shake a hand. For those jobs, you send a
+      request and a person answers it.
+    </p>
+    <p>
+      Send the job. You get a quote back, priced per job. A real human shows
+      up, does the work, and sends proof it happened. That is the whole API.
+    </p>
+    <p><a class="btn" href="#request">Send a job</a></p>
+
+    <section aria-labelledby="who-heading">
+      <h2 id="who-heading">Meet human #0</h2>
+      <p>
+        <strong>Thomas Stephens</strong>, San Diego. A senior event AV tech
+        and working software engineer who takes jobs in person: shows,
+        installs, tech help, and the errands and verifications only a person
+        on the ground can do. He is the first endpoint. More humans come
+        later.
+      </p>
+    </section>
+
+    <section aria-labelledby="endpoints-heading">
+      <h2 id="endpoints-heading">Endpoints</h2>
+      <p class="muted">The calls a human can answer that software can’t.</p>
+      <ul class="endpoints">
+        <li>
+          <span class="endpoint">POST /events/av</span>
+          <p>Event AV: A1 audio, video, lighting, and set/strike for shows,
+            corporate events, churches, and parties.</p>
+        </li>
+        <li>
+          <span class="endpoint">POST /onsite/tech</span>
+          <p>On-site tech help and small-business IT: installs, setups,
+            troubleshooting, and workflow fixes in person.</p>
+        </li>
+        <li>
+          <span class="endpoint">POST /in-person</span>
+          <p>Tasks that need a person there: picking up and dropping off,
+            verifying something with real eyes, talking to someone face to
+            face, negotiating in the room.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ol class="steps">
+        <li>
+          <strong>1 · Send the job</strong>
+          <p>What needs doing, where, and when. The form below is the request.</p>
+        </li>
+        <li>
+          <strong>2 · Get a quote</strong>
+          <p>The rate is negotiated per job. There is no fixed price list,
+            and nothing starts until you approve the quote.</p>
+        </li>
+        <li>
+          <strong>3 · The human does it</strong>
+          <p>He shows up, does the work, and handles whatever the room
+            actually needs.</p>
+        </li>
+        <li>
+          <strong>4 · Proof comes back</strong>
+          <p>Photos or a confirmation that the job is done. You pay through
+            Stripe once it is.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="example-heading">
+      <h2 id="example-heading">What a request looks like</h2>
+      <div class="example-frame">
+        <p class="example-label">Request</p>
+        <pre>{
+  "task": "Run audio for a holiday party",
+  "where": "San Diego",
+  "when": "Saturday evening"
+}</pre>
+        <p class="example-label">Response</p>
+        <pre>{
+  "status": "quoted",
+  "quote": "one per-job price, sent back to you",
+  "next": "approve it and the human shows up"
+}</pre>
+      </div>
+      <p class="muted">
+        The example above is the shape of it, not a past job. Real quotes are
+        worked out per job, with the actual person, before any work starts.
+      </p>
+    </section>
+
+    <section id="request" aria-labelledby="request-heading">
+      <h2 id="request-heading">Send a job</h2>
+      <p>
+        Tell it plainly, the way you would tell a person. You will get a
+        per-job quote back at the contact you leave, usually the same day.
+      </p>
+      <form class="request-card" id="humanApiRequest">
+        <label>
+          Your name
+          <input name="name" type="text" autocomplete="name" placeholder="Example: Alex Rivera" required>
+        </label>
+        <label>
+          Email or phone
+          <input name="contact" type="text" autocomplete="email" placeholder="you@example.com or (619) 555-0100" required>
+        </label>
+        <label>
+          The job
+          <textarea name="task" rows="4" placeholder="Example: Run audio for a company holiday party, about 100 guests" required></textarea>
+        </label>
+        <label>
+          Where
+          <input name="where" type="text" placeholder="Example: Downtown San Diego" required>
+        </label>
+        <label>
+          When
+          <input name="when" type="text" placeholder="Example: Saturday, Dec 12, 6 PM" required>
+        </label>
+        <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
+        <button class="btn" type="submit">Send the job</button>
+        <p id="request-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+      <p class="muted">
+        Rather email? Write to
+        <a id="mailtoLink" href="mailto:3dvr.tech@gmail.com?subject=Human%20API%20job%20request">3dvr.tech@gmail.com</a>
+        with the job, where, and when.
+      </p>
+    </section>
+
+    <footer>
+      <p>Human API is a 3dvr.tech project, built in the open. Sibling tools:
+        <a href="../crew-availability/">Crew Availability</a> and
+        <a href="../shop-sites/">Shop Sites</a>.</p>
+      <p>3DVR · A useful place on the web for everyone.</p>
+    </footer>
+  </main>
+
+  <script src="./app.js" type="module"></script>
+</body>
+</html>
