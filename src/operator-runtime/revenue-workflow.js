@@ -33,6 +33,11 @@ const TRANSITIONS = Object.freeze({
   lost: Object.freeze({})
 });
 
+// These transitions report external facts, not an agent's intent or draft.
+const OBSERVED_EVENTS = new Set([
+  'outreach_sent', 'follow_up_sent', 'reply_received', 'proposal_sent', 'payment_received'
+]);
+
 function normalizeRelationship(value) {
   return ['fresh', 'known', 'unknown'].includes(value) ? value : 'unknown';
 }
@@ -108,6 +113,20 @@ export function advanceRevenueLead(item, event, options = {}) {
 
   const transition = TRANSITIONS[stage]?.[event];
   if (!transition) throw new TypeError(`event ${event} is not valid from revenue stage ${stage}`);
+
+  // The trusted runtime must reconcile the receipt with the work item, event
+  // and result before advancing. A model-provided ID or amount alone is not
+  // verification. This callback must be synchronous and supplied by the
+  // receipt authority, never by an untrusted task payload.
+  if (OBSERVED_EVENTS.has(event)) {
+    const receipt = options.evidence;
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)
+      || typeof receipt.id !== 'string' || !receipt.id.trim()
+      || typeof options.verifyEvidence !== 'function'
+      || options.verifyEvidence({ item, event, evidence: receipt, result: options.result }) !== true) {
+      throw new TypeError(`verified evidence required for ${event}`);
+    }
+  }
 
   const [nextStage, nextState] = transition;
   const evidence = [...(item.evidence || [])];
