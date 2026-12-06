@@ -482,7 +482,10 @@ test('inbox daemon reloads its selected campaign config inside tmux', async () =
   );
 
   assert.match(daemonSource, /unset THREEDVR_ENV_LOADED/);
-  assert.match(daemonSource, /export THREEDVR_CONFIG_FILE=\$config_file_q/);
+  assert.match(daemonSource, /readonly config_file="\$1"/);
+  assert.match(daemonSource, /export THREEDVR_CONFIG_FILE="\$config_file"/);
+  assert.match(daemonSource, /\. "\$config_file"/);
+  assert.match(daemonSource, /' bash "\$CONFIG_FILE" "\$ROOT" "\$LOG_FILE" "\$effective_mode" "\$effective_owner"/);
 });
 
 test('sales loop propagates dry-run to CRM sync and skips publishing', async () => {
