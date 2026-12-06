@@ -96,14 +96,22 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com' } =
         } };
       },
     };
-    if (name === 'imapflow') return {};
+    if (name === 'imapflow') return { ImapFlow: class {
+      on() {}
+      async connect() { calls.push({ command: 'fixture-connect' }); }
+      async getMailboxLock(...args) {
+        calls.push({ command: 'fixture-lock', args });
+        return { release() { calls.push({ command: 'fixture-release' }); } };
+      }
+      get usable() { return false; }
+    } };
     if (name === './oauth-connection') return { async getOAuthAccessToken() {
       calls.push({ command: 'fixture-oauth' });
       return { email: oauthEmail, accessToken: 'fixture-only' };
     } };
     throw new Error('Unexpected fixture dependency: ' + name);
   };
-  vm.runInNewContext(source + '\nmodule.exports.fixtureRunCommand = runCommand; module.exports.fixtureResolveImapAuth = resolveImapAuth;', {
+  vm.runInNewContext(source + '\nmodule.exports.fixtureRunCommand = runCommand; module.exports.fixtureResolveImapAuth = resolveImapAuth; module.exports.fixtureWatch = watchConnection;', {
     module, require: mockRequire,
     process: { env: { ...env, ...(mode === undefined ? {} : { THREEDVR_INBOX_STARTUP_MODE: mode }) }, execPath: 'fixture-node' },
     __dirname: '/fixture/node',
@@ -176,4 +184,21 @@ test('observe-only requires the actual OAuth identity rather than a fallback', a
   assert.deepEqual(password.calls, []);
   const live = startupFixture('live', { oauthEmail: 'other@example.invalid' });
   assert.equal((await live.fixtureResolveImapAuth()).user, 'other@example.invalid');
+});
+
+
+test('observe-only opens INBOX read-only and rejects other folders before OAuth', async () => {
+  const env = { THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com' };
+  const recovery = startupFixture('observe-only', { env });
+  await recovery.fixtureWatch(() => {});
+  const lock = recovery.calls.find(call => call.command === 'fixture-lock');
+  assert.equal(lock.args[0], 'INBOX');
+  assert.equal(lock.args[1].readOnly, true);
+  assert.equal(recovery.calls.at(-1).command, 'fixture-release');
+  const other = startupFixture('observe-only', { env: { ...env, THREEDVR_INBOX_MAILBOX: 'Other' } });
+  await assert.rejects(other.fixtureWatch(() => {}), /Observe-only requires the INBOX mailbox/);
+  assert.deepEqual(other.calls, []);
+  const live = startupFixture('live', { env: { THREEDVR_INBOX_MAILBOX: 'Other' } });
+  await live.fixtureWatch(() => {});
+  assert.deepEqual(live.calls.find(call => call.command === 'fixture-lock').args, ['Other']);
 });
