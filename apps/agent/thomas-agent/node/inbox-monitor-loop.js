@@ -104,7 +104,7 @@ async function resolveImapAuth() {
     if (STARTUP_MODE === 'observe-only' && reportedEmail !== RECOVERY_OWNER) {
       throw new Error('Observe-only OAuth identity does not match the asserted portal inbox owner.');
     }
-    const user = reportedEmail || DEFAULT_GMAIL_USER;
+    const user = String(connection.email || DEFAULT_GMAIL_USER).trim().toLowerCase();
     if (!(user && connection.accessToken)) {
       throw new Error('Google OAuth connection is missing an email or access token.');
     }
