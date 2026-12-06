@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Manual execution bypasses the event-loop fence. Reject non-live modes
+# both before and after config loading (which can overwrite the caller's mode).
+require_live_manual_run() {
+  if [ "${1:-}" = run-now ] && [ "${THREEDVR_INBOX_STARTUP_MODE-live}" != live ]; then
+    echo 'Inbox run-now requires live startup mode; manual processing refused.' >&2
+    exit 1
+  fi
+}
+require_live_manual_run "${1:-}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ -f "$SCRIPT_DIR/lib/platform.sh" ]; then
@@ -14,6 +24,8 @@ if [ -f "$CONFIG_FILE" ]; then
   . "$CONFIG_FILE"
   set +a
 fi
+
+require_live_manual_run "${1:-}"
 
 STATE_DIR="${THREEDVR_AUTOPILOT_STATE_DIR:-$ROOT/state}"
 PID_FILE="$STATE_DIR/inbox-daemon.pid"
