@@ -4,9 +4,11 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { buildOperatorDelegatedTask } from '../operator/delegate-task.js';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import SEA from 'gun/sea.js';
@@ -80,7 +82,8 @@ test('signed private queue round-trips a bounded model proposal without external
     dispatchServer.close(resolve);
     dispatchServer.closeAllConnections();
   }));
-  const endpoint = 'http://127.0.0.1:' + dispatchServer.address().port + '/api/operator-task';
+  const fixtureEndpoint = 'http://127.0.0.1:' + dispatchServer.address().port + '/api/operator-task';
+  let endpoint = fixtureEndpoint;
   async function post(raw, requestOrigin = origin) {
     const response = await fetch(endpoint, {
       method: 'POST', headers: { origin: requestOrigin, 'Content-Type': 'application/json' },
@@ -142,6 +145,73 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal((await request(enqueue)).statusCode, 403);
   assert.equal(queueCalls, 0);
   config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [taskId]: grant });
+  // Run the genuine self-host router for the successful end-to-end path.
+  // Only SSH is substituted: the shim accepts the exact production command
+  // and script, then runs the same scratch SQLite transport as above.
+  // No ambient environment, SSH keys, executable search path or real host.
+  const transportLog = join(dir, 'transport.log');
+  await writeFile(transportLog, '');
+  const shim = `#!${process.execPath}
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+assert.deepEqual(args.slice(0,-1), ['-o','BatchMode=yes','-o','ConnectTimeout=8','fixture.invalid','bash','-s','--']);
+assert.equal(fs.readFileSync(0,'utf8'), ${JSON.stringify(REMOTE_QUEUE_SCRIPT)});
+fs.appendFileSync(${JSON.stringify(transportLog)}, 'call\\n');
+const result = spawnSync('/bin/bash', ['-s','--',args.at(-1)], {
+  input: ${JSON.stringify(script)}, encoding: 'utf8', env: { ...process.env, PATH:'/usr/bin:/bin' }
+});
+process.stdout.write(result.stdout || '');
+process.stderr.write(result.stderr || '');
+process.exit(result.status ?? 1);
+`;
+  await writeFile(join(dir, 'ssh'), shim, { mode: 0o700 });
+  const reservation = createServer();
+  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+  const nativeOrigin = 'http://127.0.0.1:' + port;
+  const serverUrl = new URL('../scripts/self-host-server.mjs', import.meta.url).href;
+  // Force the non-root command selection only inside this fixture child so
+  // even a root-run test cannot invoke the absolute runuser binary.
+  const child = spawn(process.execPath, ['--input-type=module', '-e',
+    'process.getuid = () => 1000; await import(' + JSON.stringify(serverUrl) + ');'], {
+    cwd: dir, stdio: ['ignore','pipe','pipe'], env: {
+      PATH: dir, HOME: dir, TMPDIR: dir, PORTAL_ROOT: dir,
+      PORT: String(port), HOST: '127.0.0.1', PORTAL_RATE_LIMIT_DB: ':memory:',
+      NAMES_REGISTRY_PATH: join(dir,'names.json'), SAMPLE_SITES_PATH: join(dir,'samples.json'),
+      AUTOMATION_FUNNEL_DB: join(dir,'funnel.sqlite'), LEAD_LEAK_AUDIT_DB: join(dir,'audit.sqlite'),
+      THREEDVR_AGENT_QUEUE_STORE: 'sqlite', THREEDVR_AGENT_OWNER_ALIAS: '3dvr-managed',
+      THREEDVR_AGENT_WORKER_CAPABILITIES: 'codex,local-plan', THREEDVR_AGENT_QUEUE_DB: queueDb,
+      THREEDVR_OPERATOR_TASK_SSH_HOST: 'fixture.invalid', ...config,
+    }
+  });
+  const exited = once(child, 'exit');
+  let output = '';
+  child.stdout.on('data', value => { output += value; });
+  child.stderr.on('data', value => { output += value; });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await exited;
+  });
+  for (let i = 0; i < 200 && !output.includes('listening on ' + nativeOrigin); i++) {
+    assert.equal(child.exitCode, null, output);
+    assert.equal(child.signalCode, null, output);
+    await delay(50);
+  }
+  assert.ok(output.includes('listening on ' + nativeOrigin), output);
+  const health = await fetch(nativeOrigin + '/__3dvr-health', { signal: AbortSignal.timeout(5000) });
+  assert.equal((await health.json()).operatorApi, 'native');
+  endpoint = nativeOrigin + '/api/operator-task';
+  const malformed = await post('{');
+  assert.equal(malformed.statusCode, 400);
+  assert.equal(malformed.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await post(JSON.stringify(enqueue), 'https://example.invalid')).statusCode, 403);
+  assert.equal((await post(JSON.stringify(enqueue))).statusCode, 401);
+  assert.equal((await request(enqueue, outsider)).statusCode, 403);
+  assert.equal(await readFile(transportLog, 'utf8'), '');
+  assert.equal(sqlite.listTasks(opts).length, 0);
   const first = await request(enqueue);
   assert.equal(first.data.record.id, taskId);
   const grantDb = new DatabaseSync(queueDb, {readOnly:true});
@@ -528,6 +598,10 @@ test('signed private queue round-trips a bounded model proposal without external
   assert.equal(modelCalls, 2);
   // A grant cannot be retroactively attached to an existing ordinary task.
   const badId = badEnqueue.data.record.id;
+  // Remaining mutation tests need mutable grant configuration; the genuine
+  // router above already exercised enqueue, worker receipt, replay and CRM.
+  assert.ok((await readFile(transportLog, 'utf8')).includes('call\n'));
+  endpoint = fixtureEndpoint;
   config.THREEDVR_OPERATOR_DRAFT_GRANTS = JSON.stringify({ [badId]: grant });
   assert.equal((await request(bad)).statusCode, 503);
   // A historic exact receipt is a replay, not an attempt to regress a
