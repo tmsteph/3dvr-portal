@@ -81,7 +81,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
-function startupFixture(mode) {
+function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com' } = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../thomas-agent/node/inbox-monitor-loop.js'), 'utf8');
   const calls = [];
   const module = { exports: {} };
@@ -96,12 +96,16 @@ function startupFixture(mode) {
         } };
       },
     };
-    if (name === 'imapflow' || name === './oauth-connection') return {};
+    if (name === 'imapflow') return {};
+    if (name === './oauth-connection') return { async getOAuthAccessToken() {
+      calls.push({ command: 'fixture-oauth' });
+      return { email: oauthEmail, accessToken: 'fixture-only' };
+    } };
     throw new Error('Unexpected fixture dependency: ' + name);
   };
-  vm.runInNewContext(source + '\nmodule.exports.fixtureRunCommand = runCommand;', {
+  vm.runInNewContext(source + '\nmodule.exports.fixtureRunCommand = runCommand; module.exports.fixtureResolveImapAuth = resolveImapAuth;', {
     module, require: mockRequire,
-    process: { env: mode === undefined ? {} : { THREEDVR_INBOX_STARTUP_MODE: mode }, execPath: 'fixture-node' },
+    process: { env: { ...env, ...(mode === undefined ? {} : { THREEDVR_INBOX_STARTUP_MODE: mode }) }, execPath: 'fixture-node' },
     __dirname: '/fixture/node',
     console: { log() {}, error() {} },
     setTimeout, clearTimeout,
@@ -139,4 +143,37 @@ test('unset and explicit live modes preserve existing command order in the isola
     assert.deepEqual(fixture.calls.map(call => path.basename(call.command)),
       ['fixture-node', 'gh', 'ask-inbox']);
   }
+});
+
+test('observe-only refuses unasserted owners and nonstandard endpoints before OAuth', async () => {
+  const owner = '3dvr.tech@gmail.com';
+  for (const env of [
+    {},
+    { THREEDVR_INBOX_OBSERVE_OWNER: 'other@example.invalid' },
+    { THREEDVR_INBOX_OBSERVE_OWNER: owner, GMAIL_USER: 'other@example.invalid' },
+    { THREEDVR_INBOX_OBSERVE_OWNER: owner, THREEDVR_INBOX_IMAP_HOST: 'other.example.invalid' },
+    { THREEDVR_INBOX_OBSERVE_OWNER: owner, THREEDVR_INBOX_IMAP_PORT: '143' },
+    { THREEDVR_INBOX_OBSERVE_OWNER: owner, THREEDVR_INBOX_IMAP_TLS: 'false' },
+  ]) {
+    const fixture = startupFixture('observe-only', { env });
+    await assert.rejects(fixture.fixtureResolveImapAuth(), /Observe-only requires/);
+    assert.deepEqual(fixture.calls, []);
+  }
+});
+
+test('observe-only requires the actual OAuth identity rather than a fallback', async () => {
+  const owner = '3dvr.tech@gmail.com';
+  const env = { THREEDVR_INBOX_OBSERVE_OWNER: owner };
+  for (const oauthEmail of ['', 'other@example.invalid']) {
+    const fixture = startupFixture('observe-only', { env, oauthEmail });
+    await assert.rejects(fixture.fixtureResolveImapAuth(), /OAuth identity does not match/);
+    assert.deepEqual(fixture.calls.map(call => call.command), ['fixture-oauth']);
+  }
+  const matching = startupFixture('observe-only', { env, oauthEmail: owner });
+  assert.equal((await matching.fixtureResolveImapAuth()).user, owner);
+  const password = startupFixture('observe-only', { env: { ...env, GMAIL_APP_PASSWORD: 'fixture-only' } });
+  assert.equal((await password.fixtureResolveImapAuth()).user, owner);
+  assert.deepEqual(password.calls, []);
+  const live = startupFixture('live', { oauthEmail: 'other@example.invalid' });
+  assert.equal((await live.fixtureResolveImapAuth()).user, 'other@example.invalid');
 });
