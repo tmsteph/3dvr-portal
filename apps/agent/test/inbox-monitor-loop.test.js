@@ -231,3 +231,46 @@ test('logout failure still closes the connection without hiding the original err
   await assert.rejects(fixture.fixtureWatch(() => { throw new Error('fixture callback failed'); }), /fixture callback failed/);
   assert.deepEqual(fixture.calls.slice(-3).map(call => call.command), ['fixture-release', 'fixture-logout', 'fixture-close']);
 });
+
+
+test('manual inbox runner rejects recovery and invalid modes before and after config', () => {
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-manual-guard-'));
+  try {
+    const scripts = path.join(dir, 'scripts');
+    fs.mkdirSync(scripts);
+    fs.mkdirSync(path.join(scripts, 'lib'));
+    for (const file of ['ask-inbox-daemon', 'lib/platform.sh']) {
+      fs.copyFileSync(path.join(__dirname, '../thomas-agent/scripts', file), path.join(scripts, file));
+    }
+    fs.writeFileSync(path.join(scripts, 'ask-inbox'), '#!/bin/sh\nprintf "FIXTURE_RUNNER_INVOKED\\n"\n', { mode: 0o700 });
+    const config = path.join(dir, 'env');
+    const invoke = (caller, configured) => {
+      if (configured === undefined) {
+        fs.rmSync(config, { force: true });
+      } else {
+        fs.writeFileSync(config, 'THREEDVR_INBOX_STARTUP_MODE=' + configured + '\n');
+      }
+      const env = { PATH: process.env.PATH, HOME: dir, THREEDVR_CONFIG_FILE: config };
+      if (caller !== undefined) env.THREEDVR_INBOX_STARTUP_MODE = caller;
+      return spawnSync('bash', [path.join(scripts, 'ask-inbox-daemon'), 'run-now'], { env, encoding: 'utf8', timeout: 5000 });
+    };
+    for (const [caller, configured] of [
+      ['observe-only', 'live'], ['invalid', 'live'], ['', 'live'],
+      [undefined, 'observe-only'], ['live', 'observe-only'], [undefined, 'invalid'],
+    ]) {
+      const result = invoke(caller, configured);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /manual processing refused/);
+      assert.doesNotMatch(result.stdout, /FIXTURE_RUNNER_INVOKED/);
+    }
+    for (const [caller, configured] of [[undefined, undefined], [undefined, 'live'], ['live', undefined]]) {
+      const result = invoke(caller, configured);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /FIXTURE_RUNNER_INVOKED/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
