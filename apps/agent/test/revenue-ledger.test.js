@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect, importProspectState, reserveDeliveryAttempt, finishDeliveryAttempt } = require('../thomas-agent/node/revenue-ledger');
 
 function withLedger(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-ledger-'));
@@ -39,4 +39,26 @@ test('ledger prevents invalid send transitions and records one run per trigger',
   const run = startRun(db, { triggerId: 'cron:123', releaseSha: 'abc123' });
   assert.equal(startRun(db, { triggerId: 'cron:123', releaseSha: 'abc123' }).replayed, true);
   assert.equal(finishRun(db, { runId: run.run.id, status: 'succeeded', summary: { sends: 0 } }).status, 'succeeded');
+}));
+
+test('revenue and delivery replay keys cannot cross prospect boundaries', () => withLedger((db) => {
+  const a = createProspect(db, { name: 'A', contact: 'a@example.test' }).prospect;
+  const b = createProspect(db, { name: 'B', contact: 'b@example.test' }).prospect;
+  const transition = { prospectId: a.id, toState: 'verified', idempotencyKey: 'verify:shared' };
+  transitionProspect(db, transition);
+  assert.equal(transitionProspect(db, transition).replayed, true);
+  assert.throws(() => transitionProspect(db, { ...transition, prospectId: b.id }), /belongs to another prospect/);
+  const imported = { prospectId: a.id, toState: 'verified', idempotencyKey: 'verify:shared' };
+  assert.throws(() => importProspectState(db, { ...imported, prospectId: b.id }), /belongs to another prospect/);
+  const third = createProspect(db, { name: 'C', contact: 'c@example.test' }).prospect;
+  const legacy = { prospectId: third.id, toState: 'verified', idempotencyKey: 'legacy:shared' };
+  importProspectState(db, legacy);
+  assert.equal(importProspectState(db, legacy).replayed, true);
+  assert.throws(() => importProspectState(db, { ...legacy, prospectId: b.id }), /belongs to another prospect/);
+  reserveDeliveryAttempt(db, { prospectId: a.id, attemptId: 'delivery:shared' });
+  finishDeliveryAttempt(db, { attemptId: 'delivery:shared', status: 'acknowledged', messageId: 'fixture-message' });
+  assert.equal(reserveDeliveryAttempt(db, { prospectId: a.id, attemptId: 'delivery:shared' }).replayed, true);
+  assert.throws(() => reserveDeliveryAttempt(db, { prospectId: b.id, attemptId: 'delivery:shared' }), /belongs to another prospect/);
+  assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(b.id).state, 'prospect');
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
 }));
