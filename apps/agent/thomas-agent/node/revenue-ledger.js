@@ -102,9 +102,22 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
     id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
     message_id: '', transport: '', error: '', created_at: now, updated_at: now,
   };
-  db.prepare(`INSERT INTO delivery_attempts
+  // Initial outreach has one reservation per prospect. A new attempt key must
+  // not bypass an in-flight or ambiguous prior send; reconcile before retrying.
+  // The predicate and insert are one SQLite write, including across workers.
+  const inserted = db.prepare(`INSERT INTO delivery_attempts
     (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM delivery_attempts WHERE prospect_id = ? OR attempt_key = ?)`)
+    .run(...Object.values(attempt), prospect, key);
+  if (!inserted.changes) {
+    const concurrent = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
+    if (concurrent) {
+      if (concurrent.prospect_id !== prospect) throw new Error('Delivery attempt key belongs to another prospect');
+      return { attempt: concurrent, replayed: true };
+    }
+    throw new Error('Prior delivery attempt exists for prospect; reconciliation required before retry');
+  }
   return { attempt, replayed: false };
 }
 

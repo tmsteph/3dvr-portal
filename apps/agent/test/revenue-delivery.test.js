@@ -12,7 +12,7 @@ function fixture() {
   const prospect = createProspect(db, { name: 'Acme', contact: 'info@acme.test' }).prospect;
   transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'v' });
   transitionProspect(db, { prospectId: prospect.id, toState: 'eligible', idempotencyKey: 'e' });
-  return { db, prospect, close: () => { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); } };
+  return { db, prospect, filePath: path.join(tmp, 'ledger.sqlite'), close: () => { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); } };
 }
 
 test('sender acknowledgement is required before sent state', async () => {
@@ -74,5 +74,44 @@ test('delivery rechecks eligibility after reserving and never calls sender for s
     const replay = await deliverProspect(db, input, send);
     assert.equal(replay.replayed, true);
     assert.equal(calls, 0);
+  } finally { value.close(); }
+});
+
+
+test('distinct attempt keys cannot bypass an in-flight reservation across connections', async () => {
+  const value = fixture();
+  const second = openLedger({ filePath: value.filePath });
+  let resolveSend;
+  const pending = new Promise(resolve => { resolveSend = resolve; });
+  let calls = 0;
+  try {
+    const first = deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'first' }, async () => {
+      calls++;
+      return pending;
+    });
+    try {
+      await assert.rejects(deliverProspect(second, { prospectId: value.prospect.id, attemptId: 'second' }, async () => {
+        calls++;
+        return { acknowledged: true, messageId: 'duplicate', transport: 'test' };
+      }), /reconciliation required/);
+      assert.equal(calls, 1);
+    } finally {
+      resolveSend({ acknowledged: true, messageId: 'first-message', transport: 'test' });
+      await first;
+    }
+    assert.equal(second.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+    assert.equal(second.prepare('SELECT status FROM delivery_attempts').get().status, 'acknowledged');
+  } finally { second.close(); value.close(); }
+});
+
+test('new key after a failed ambiguous send requires reconciliation even after requalification', async () => {
+  const value = fixture();
+  try {
+    let calls = 0;
+    const send = async () => { calls++; throw new Error('timeout'); };
+    await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'ambiguous' }, send);
+    transitionProspect(value.db, { prospectId: value.prospect.id, toState: 'eligible', idempotencyKey: 'requalified' });
+    await assert.rejects(deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'fresh-key' }, send), /reconciliation required/);
+    assert.equal(calls, 1);
   } finally { value.close(); }
 });
