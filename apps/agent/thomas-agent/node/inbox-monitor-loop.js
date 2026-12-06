@@ -6,7 +6,8 @@ const { getOAuthAccessToken } = require('./oauth-connection');
 const ROOT = path.join(__dirname, '..');
 const RUNNER = path.join(ROOT, 'scripts', 'ask-inbox');
 const FREE_SITE_WORKER = path.join(__dirname, 'free-site-worker.js');
-const DEFAULT_GMAIL_USER = String(process.env.GMAIL_USER || '3dvr.tech@gmail.com').trim().toLowerCase();
+const RECOVERY_OWNER = '3dvr.tech@gmail.com';
+const DEFAULT_GMAIL_USER = String(process.env.GMAIL_USER || RECOVERY_OWNER).trim().toLowerCase();
 const DEFAULT_IMAP_HOST = String(process.env.THREEDVR_INBOX_IMAP_HOST || 'imap.gmail.com').trim();
 const DEFAULT_IMAP_PORT = Number.parseInt(process.env.THREEDVR_INBOX_IMAP_PORT || '993', 10);
 const DEFAULT_IMAP_TLS = !/^(0|false|no|off)$/i.test(String(process.env.THREEDVR_INBOX_IMAP_TLS || 'true').trim());
@@ -83,12 +84,27 @@ async function dispatchFreeSiteFastLane(reason) {
 }
 
 async function resolveImapAuth() {
+  // Recovery canary is restricted to the known portal mailbox, with an explicit
+  // operator assertion. Never use a customer mailbox or custom IMAP endpoint.
+  if (STARTUP_MODE === 'observe-only') {
+    const assertedOwner = String(process.env.THREEDVR_INBOX_OBSERVE_OWNER || '').trim().toLowerCase();
+    if (assertedOwner !== RECOVERY_OWNER || DEFAULT_GMAIL_USER !== RECOVERY_OWNER) {
+      throw new Error('Observe-only requires the explicitly asserted portal inbox owner.');
+    }
+    if (DEFAULT_IMAP_HOST !== 'imap.gmail.com' || DEFAULT_IMAP_PORT !== 993 || !DEFAULT_IMAP_TLS) {
+      throw new Error('Observe-only requires the standard TLS Gmail endpoint.');
+    }
+  }
   const authMode = String(process.env.THREEDVR_GMAIL_AUTH || '').trim().toLowerCase();
   const pass = String(process.env.GMAIL_APP_PASSWORD || '').trim();
 
   if (authMode === 'oauth' || !pass) {
     const connection = await getOAuthAccessToken('google');
-    const user = String(connection.email || DEFAULT_GMAIL_USER).trim().toLowerCase();
+    const reportedEmail = String(connection.email || '').trim().toLowerCase();
+    if (STARTUP_MODE === 'observe-only' && reportedEmail !== RECOVERY_OWNER) {
+      throw new Error('Observe-only OAuth identity does not match the asserted portal inbox owner.');
+    }
+    const user = reportedEmail || DEFAULT_GMAIL_USER;
     if (!(user && connection.accessToken)) {
       throw new Error('Google OAuth connection is missing an email or access token.');
     }
