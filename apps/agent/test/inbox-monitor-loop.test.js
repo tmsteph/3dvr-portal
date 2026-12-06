@@ -274,3 +274,96 @@ test('manual inbox runner rejects recovery and invalid modes before and after co
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('startup launch preserves observe-only intent across parent and tmux child config loads', () => {
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-startup-guard-'));
+  const owner = '3dvr.tech@gmail.com';
+  try {
+    const scripts = path.join(dir, 'scripts');
+    const state = path.join(dir, 'state');
+    const bin = path.join(dir, 'bin');
+    const fallback = path.join(dir, 'fallback');
+    for (const folder of [path.join(scripts, 'lib'), state, bin, fallback]) {
+      fs.mkdirSync(folder, { recursive: true });
+    }
+    for (const file of ['ask-inbox-daemon', 'lib/platform.sh']) {
+      fs.copyFileSync(path.join(__dirname, '../thomas-agent/scripts', file), path.join(scripts, file));
+    }
+    const stub = (folder, name, source) => fs.writeFileSync(path.join(folder, name), source, { mode: 0o700 });
+    stub(bin, 'node', '#!/bin/bash\nprintf "NODE_MODE=%s OWNER=%s\\n" "$THREEDVR_INBOX_STARTUP_MODE" "$THREEDVR_INBOX_OBSERVE_OWNER"\n');
+    stub(bin, 'tmux', [
+      '#!/bin/bash',
+      'set -eu',
+      'case "$1" in',
+      '  has-session) exit 1;;',
+      '  new-session)',
+      '    if [[ "$TEST_CHILD_CONFIG" == live ]]; then',
+      '      printf "THREEDVR_INBOX_STARTUP_MODE=live\\n" > "$THREEDVR_CONFIG_FILE"',
+      '    elif [[ "$TEST_CHILD_CONFIG" == owner ]]; then',
+      '      printf "THREEDVR_INBOX_STARTUP_MODE=observe-only\\nTHREEDVR_INBOX_OBSERVE_OWNER=wrong@example.invalid\\n" > "$THREEDVR_CONFIG_FILE"',
+      '    fi',
+      '    exec /bin/bash -c "$5";;',
+      '  *) exit 90;;',
+      'esac',
+      '',
+    ].join('\n'));
+    stub(fallback, 'setsid', '#!/bin/bash\nexec "$@"\n');
+    for (const util of ['bash', 'dirname', 'mkdir']) {
+      const found = spawnSync('bash', ['-c', 'command -v "$1"', 'bash', util], { encoding: 'utf8' });
+      assert.equal(found.status, 0, found.stderr);
+      fs.symlinkSync(found.stdout.trim(), path.join(fallback, util));
+    }
+    fs.symlinkSync(path.join(bin, 'node'), path.join(fallback, 'node'));
+    const configFile = path.join(dir, 'env');
+    const log = path.join(state, 'inbox-daemon.log');
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    const runCase = (lane, caller, assertedOwner, configMode, configOwner, childConfig, expected) => {
+      const config = [];
+      if (configMode !== undefined) config.push('THREEDVR_INBOX_STARTUP_MODE=' + configMode);
+      if (configOwner !== undefined) config.push('THREEDVR_INBOX_OBSERVE_OWNER=' + configOwner);
+      fs.writeFileSync(configFile, config.join('\n') + '\n');
+      fs.writeFileSync(log, '');
+      fs.rmSync(path.join(state, 'inbox-daemon.pid'), { force: true });
+      const env = {
+        PATH: lane === 'fallback' ? fallback : bin + ':/usr/bin:/bin',
+        HOME: dir,
+        THREEDVR_CONFIG_FILE: configFile,
+        THREEDVR_AUTOPILOT_STATE_DIR: state,
+        TEST_CHILD_CONFIG: childConfig,
+      };
+      if (caller !== undefined) env.THREEDVR_INBOX_STARTUP_MODE = caller;
+      if (assertedOwner !== undefined) env.THREEDVR_INBOX_OBSERVE_OWNER = assertedOwner;
+      const result = spawnSync('/bin/bash', [path.join(scripts, 'ask-inbox-daemon'), 'start'], { env, encoding: 'utf8', timeout: 5000 });
+      const context = JSON.stringify({ lane, caller, assertedOwner, configMode, configOwner, childConfig, expected });
+      assert.ifError(result.error);
+      if (expected === 'deny') {
+        assert.equal(result.status, 1, context + ': ' + result.stderr);
+        assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /NODE_MODE=/, context);
+      } else {
+        assert.equal(result.status, 0, context + ': ' + result.stderr);
+        // The setsid fallback starts asynchronously; wait only for the synthetic marker.
+        for (let attempt = 0; attempt < 20 && !fs.readFileSync(log, 'utf8').includes('NODE_MODE='); attempt++) {
+          Atomics.wait(pause, 0, 0, 25);
+        }
+        const expectedOwner = expected === 'observe-only' ? owner : '';
+        assert.equal(fs.readFileSync(log, 'utf8').trim(), 'NODE_MODE=' + expected + ' OWNER=' + expectedOwner, context);
+      }
+    };
+    for (const lane of ['tmux', 'fallback']) {
+      runCase(lane, 'observe-only', owner, 'live', owner, 'none', 'deny');
+      runCase(lane, 'observe-only', owner, 'observe-only', owner, 'none', 'observe-only');
+      runCase(lane, 'observe-only', owner, undefined, undefined, 'none', 'observe-only');
+      runCase(lane, 'observe-only', undefined, 'observe-only', owner, 'none', 'deny');
+      runCase(lane, 'observe-only', owner, 'observe-only', 'wrong@example.invalid', 'none', 'deny');
+      runCase(lane, 'invalid', owner, 'live', owner, 'none', 'deny');
+      runCase(lane, undefined, undefined, undefined, undefined, 'none', 'live');
+      runCase(lane, undefined, undefined, 'observe-only', owner, 'none', 'observe-only');
+    }
+    runCase('tmux', 'observe-only', owner, 'observe-only', owner, 'live', 'deny');
+    runCase('tmux', 'observe-only', owner, 'observe-only', owner, 'owner', 'deny');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
