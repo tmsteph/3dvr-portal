@@ -45,12 +45,55 @@ test('signed private queue round-trips a bounded model proposal without external
       return JSON.parse(proc.stdout);
     },
   });
+  // Bind the real signed handler to a scratch loopback HTTP listener.
+  // This fixture adapter mirrors JSON parsing, not the production router.
+  const dispatchServer = createServer(async (req, res) => {
+    try {
+      if (req.url !== '/api/operator-task') {
+        res.writeHead(404).end();
+        return;
+      }
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) {
+          res.writeHead(413).end();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      try {
+        req.body = bytes ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false }));
+        return;
+      }
+      await handler(req, res);
+    } catch {
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    }
+  });
+  await new Promise(resolve => dispatchServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => {
+    dispatchServer.close(resolve);
+    dispatchServer.closeAllConnections();
+  }));
+  const endpoint = 'http://127.0.0.1:' + dispatchServer.address().port + '/api/operator-task';
+  async function post(raw, requestOrigin = origin) {
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { origin: requestOrigin, 'Content-Type': 'application/json' },
+      body: raw, redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    return { statusCode: response.status, data: await response.json(), headers: response.headers };
+  }
   async function request(data, signer = pair) {
     const body = { ...data, authPub: signer.pub,
       authProof: await SEA.sign({ ...data, scope: 'operator-runtime-task', pub: signer.pub, origin, iat: Date.now() }, signer) };
-    const res = { setHeader() {}, end(raw) { this.data = JSON.parse(raw); } };
-    await handler({ method: 'POST', headers: { origin }, body }, res);
-    return res;
+    const result = await post(JSON.stringify(body));
+    assert.equal(result.headers.get('cache-control'), 'private, no-store');
+    return result;
   }
   const valid = [{ device_id: 'business-draft', capability: 'business.draft', args: { text: 'Synthetic proposal only' } }];
   let fixturePlan = valid;
@@ -84,9 +127,11 @@ test('signed private queue round-trips a bounded model proposal without external
   const enqueue = { action: 'enqueue_local_plan', requestId: 'fixture-plan-success', title: 'Draft a read-only plan',
     text: 'Propose a read-only action for the synthetic fixture. Do not execute.' };
   // Prove both denials occur before touching the actual queue transport.
-  const unsigned = { setHeader() {}, end(raw) { this.data = JSON.parse(raw); } };
-  await handler({ method: 'POST', headers: { origin }, body: enqueue }, unsigned);
+  assert.equal((await post('{')).statusCode, 400);
+  assert.equal((await post(JSON.stringify(enqueue), 'https://example.invalid')).statusCode, 403);
+  const unsigned = await post(JSON.stringify(enqueue));
   assert.equal(unsigned.statusCode, 401);
+  assert.equal(unsigned.headers.get('cache-control'), 'private, no-store');
   assert.equal((await request(enqueue, outsider)).statusCode, 403);
   assert.equal(queueCalls, 0);
   assert.equal(sqlite.listTasks(opts).length, 0);
