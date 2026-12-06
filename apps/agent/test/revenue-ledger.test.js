@@ -62,3 +62,27 @@ test('revenue and delivery replay keys cannot cross prospect boundaries', () => 
   assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(b.id).state, 'prospect');
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
 }));
+
+test('stale state reads cannot overwrite suppression or enqueue a stale CRM event', () => {
+  for (const apply of [transitionProspect, importProspectState]) {
+    withLedger((db) => {
+      const p = createProspect(db, { name: 'Acme', contact: 'a@example.test' }).prospect;
+      // Deterministically interleave a committed competing write between the
+      // stale read and BEGIN IMMEDIATE, without relying on thread timing.
+      const interleaved = {
+        prepare: db.prepare.bind(db),
+        exec(sql) {
+          if (sql === 'BEGIN IMMEDIATE') {
+            transitionProspect(db, { prospectId: p.id, toState: 'suppressed', idempotencyKey: 'suppress' });
+          }
+          return db.exec(sql);
+        }
+      };
+      assert.throws(() => apply(interleaved, { prospectId: p.id, toState: 'verified', idempotencyKey: 'stale' }), /Prospect state changed/);
+      assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state, 'suppressed');
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 1);
+      assert.equal(pendingProjections(db).length, 1);
+      assert.equal(JSON.parse(pendingProjections(db)[0].payload_json).state, 'suppressed');
+    });
+  }
+});

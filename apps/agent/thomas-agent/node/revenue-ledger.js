@@ -172,7 +172,9 @@ function transitionProspect(db, input = {}) {
   const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: normalize(input.type) || 'state_transition', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
+    // A competing worker may have changed the state before BEGIN IMMEDIATE.
+    const updated = db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ? AND state = ?').run(toState, now, id, prospect.state);
+    if (!updated.changes) throw new Error('Prospect state changed before transition; reload and retry');
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
@@ -243,7 +245,9 @@ function importProspectState(db, input = {}) {
   const event = { id: randomUUID(), idempotency_key: idempotencyKey, prospect_id: id, type: 'legacy_import', from_state: prospect.state, to_state: toState, payload_json: JSON.stringify(input.payload || {}), created_at: now };
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ?').run(toState, now, id);
+    // A competing worker may have changed the state before BEGIN IMMEDIATE.
+    const updated = db.prepare('UPDATE prospects SET state = ?, updated_at = ? WHERE id = ? AND state = ?').run(toState, now, id, prospect.state);
+    if (!updated.changes) throw new Error('Prospect state changed before transition; reload and retry');
     db.prepare(`INSERT INTO revenue_events (id, idempotency_key, prospect_id, type, from_state, to_state, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(event));
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
