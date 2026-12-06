@@ -91,6 +91,9 @@ async function resolveImapAuth() {
     if (assertedOwner !== RECOVERY_OWNER || DEFAULT_GMAIL_USER !== RECOVERY_OWNER) {
       throw new Error('Observe-only requires the explicitly asserted portal inbox owner.');
     }
+    if (DEFAULT_MAILBOX.toUpperCase() !== 'INBOX') {
+      throw new Error('Observe-only requires the INBOX mailbox.');
+    }
     if (DEFAULT_IMAP_HOST !== 'imap.gmail.com' || DEFAULT_IMAP_PORT !== 993 || !DEFAULT_IMAP_TLS) {
       throw new Error('Observe-only requires the standard TLS Gmail endpoint.');
     }
@@ -206,7 +209,9 @@ async function watchConnection(processInbox) {
   });
 
   await client.connect();
-  const lock = await client.getMailboxLock(DEFAULT_MAILBOX);
+  const lock = STARTUP_MODE === 'observe-only'
+    ? await client.getMailboxLock(DEFAULT_MAILBOX, { readOnly: true })
+    : await client.getMailboxLock(DEFAULT_MAILBOX);
   try {
     lastCount = Number(client.mailbox?.exists || 0);
     console.log(`[inbox-monitor-loop] watching ${user} ${DEFAULT_MAILBOX} with IMAP IDLE; messages=${lastCount}`);
