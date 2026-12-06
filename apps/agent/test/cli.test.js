@@ -497,3 +497,44 @@ test('sales loop propagates dry-run to CRM sync and skips publishing', async () 
   assert.match(source, /ask-crm-sync" --dry-run/);
   assert.match(source, /\[ "\$dry_run" = "yes" \]/);
 });
+
+test('inbox daemon refuses to attest an existing session in observe-only mode', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-inbox-existing-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    const calls = path.join(tmp, 'calls');
+    await mkdir(bin);
+    const tmux = path.join(bin, 'tmux');
+    await writeFile(tmux, '#!/bin/bash\nprintf "%s\\n" "$1" >> "$CALLS"\ncase "$1" in has-session) exit 0;; *) exit 91;; esac\n');
+    await chmod(tmux, 0o700);
+    const daemon = path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-inbox-daemon');
+    for (const mode of ['observe-only', 'live']) {
+      await writeFile(calls, '');
+      const result = await new Promise(resolve => {
+        execFile('/bin/bash', [daemon, 'start'], {
+          env: {
+            PATH: bin + path.delimiter + '/usr/bin:/bin',
+            HOME: tmp,
+            CALLS: calls,
+            THREEDVR_CONFIG_FILE: path.join(tmp, 'absent-config'),
+            THREEDVR_AUTOPILOT_STATE_DIR: path.join(tmp, 'state'),
+            THREEDVR_INBOX_STARTUP_MODE: mode,
+            THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com',
+          },
+          timeout: 5000,
+        }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+      });
+      if (mode === 'observe-only') {
+        assert.equal(result.error?.code, 1);
+        assert.match(result.stderr, /observe-only launch refused/);
+        assert.doesNotMatch(result.stdout, /already running/);
+      } else {
+        assert.equal(result.error, null);
+        assert.match(result.stdout, /already running/);
+      }
+      assert.equal(await readFile(calls, 'utf8'), 'has-session\n');
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
