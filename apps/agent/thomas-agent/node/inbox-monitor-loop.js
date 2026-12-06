@@ -214,6 +214,9 @@ async function watchConnection(processInbox) {
     lock = STARTUP_MODE === 'observe-only'
       ? await client.getMailboxLock(DEFAULT_MAILBOX, { readOnly: true })
       : await client.getMailboxLock(DEFAULT_MAILBOX);
+    if (STARTUP_MODE === 'observe-only' && (closed || !client.usable)) {
+      throw new Error('Inbox connection not ready after mailbox lock');
+    }
     lastCount = Number(client.mailbox?.exists || 0);
     console.log(`[inbox-monitor-loop] watching ${user} ${DEFAULT_MAILBOX} with IMAP IDLE; messages=${lastCount}`);
 
