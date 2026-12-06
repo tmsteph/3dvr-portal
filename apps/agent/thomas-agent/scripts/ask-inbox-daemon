@@ -80,6 +80,10 @@ is_running() {
 case "${1:-}" in
   start)
     if is_running; then
+      if [[ "$effective_mode" == observe-only ]]; then
+        echo 'Existing inbox daemon mode unverified; observe-only launch refused.' >&2
+        exit 1
+      fi
       if command -v tmux >/dev/null 2>&1; then
         echo "Inbox daemon already running in tmux session $TMUX_SESSION."
       else
