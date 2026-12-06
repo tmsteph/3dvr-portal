@@ -46,3 +46,33 @@ test('restart with an in-flight attempt quarantines ambiguity without resending'
     assert.match(result.error, /ambiguous/);
   } finally { value.close(); }
 });
+
+test('delivery rechecks eligibility after reserving and never calls sender for suppressed prospect', async () => {
+  const value = fixture();
+  try {
+    const { db, prospect } = value;
+    // Simulate a competing suppression after reservation INSERT.
+    const interleaved = {
+      prepare(sql) {
+        const statement = db.prepare(sql);
+        if (!sql.includes('INSERT INTO delivery_attempts')) return statement;
+        return { run(...args) {
+          const result = statement.run(...args);
+          transitionProspect(db, { prospectId: prospect.id, toState: 'suppressed', idempotencyKey: 'suppress' });
+          return result;
+        } };
+      }
+    };
+    let calls = 0;
+    const send = async () => { calls++; return { acknowledged: true, messageId: 'never' }; };
+    const input = { prospectId: prospect.id, attemptId: 'suppression-race' };
+    const result = await deliverProspect(interleaved, input, send);
+    assert.equal(calls, 0);
+    assert.equal(result.prospect.state, 'suppressed');
+    assert.equal(result.attempt.status, 'failed');
+    assert.match(result.error, /not eligible/);
+    const replay = await deliverProspect(db, input, send);
+    assert.equal(replay.replayed, true);
+    assert.equal(calls, 0);
+  } finally { value.close(); }
+});

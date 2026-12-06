@@ -16,6 +16,14 @@ async function deliverProspect(db, input = {}, send) {
       attempt: reserved.attempt,
     };
   }
+  // Re-read eligibility after reserving: a competing suppression may have
+  // committed since the worker selected this prospect.
+  const current = getProspect(db, input.prospectId);
+  if (!current || current.state !== 'eligible') {
+    const error = 'Delivery blocked: prospect is not eligible';
+    const attempt = finishDeliveryAttempt(db, { attemptId, status: 'failed', error });
+    return { prospect: current, replayed: false, error, attempt };
+  }
   let receipt;
   try {
     receipt = await send();
