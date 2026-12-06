@@ -85,6 +85,7 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com', fa
   const source = fs.readFileSync(path.join(__dirname, '../thomas-agent/node/inbox-monitor-loop.js'), 'utf8');
   const calls = [];
   const module = { exports: {} };
+  let finishConnection = () => {};
   const mockRequire = name => {
     if (name === 'path') return path;
     if (name === 'child_process') return {
@@ -97,7 +98,14 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com', fa
       },
     };
     if (name === 'imapflow') return { ImapFlow: class {
-      on() {}
+      constructor() {
+        this.closed = false;
+        finishConnection = () => {
+          this.closed = true;
+          this.closeHandler?.();
+        };
+      }
+      on(event, handler) { if (event === 'close') this.closeHandler = handler; }
       async connect() {
         calls.push({ command: 'fixture-connect' });
         if (failure === 'connect') throw new Error('fixture connect failed');
@@ -105,9 +113,10 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com', fa
       async getMailboxLock(...args) {
         calls.push({ command: 'fixture-lock', args });
         if (failure === 'lock') throw new Error('fixture lock failed');
+        if (failure === 'closed') finishConnection();
         return { release() { calls.push({ command: 'fixture-release' }); } };
       }
-      get usable() { return failure === 'logout'; }
+      get usable() { return failure !== 'unusable' && !this.closed; }
       async logout() {
         calls.push({ command: 'fixture-logout' });
         throw new Error('fixture logout failed');
@@ -127,7 +136,10 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com', fa
     console: { log() {}, error() {} },
     setTimeout, clearTimeout,
   });
-  return { ...module.exports, calls };
+  return { ...module.exports, calls, fixtureWatch: callback => module.exports.fixtureWatch(reason => {
+    callback(reason);
+    finishConnection();
+  }) };
 }
 
 test('observe-only fences startup, new mail, reconnect and direct subprocess calls', async () => {
@@ -222,6 +234,19 @@ test('connection and mailbox-lock failures close the client before reconnect', a
       ? ['fixture-oauth', 'fixture-connect', 'fixture-close']
       : ['fixture-oauth', 'fixture-connect', 'fixture-lock', 'fixture-close']);
   }
+});
+
+test('observe-only rejects closed or unusable mailbox locks before startup', async () => {
+  const env = { THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com' };
+  for (const failure of ['closed', 'unusable']) {
+    const fixture = startupFixture('observe-only', { env, failure });
+    await assert.rejects(fixture.fixtureWatch(() => assert.fail('unexpected startup')), /Inbox connection not ready/);
+    assert.deepEqual(fixture.calls.map(call => call.command), ['fixture-oauth', 'fixture-connect', 'fixture-lock', 'fixture-release', 'fixture-close']);
+  }
+  const healthy = startupFixture('observe-only', { env });
+  const reasons = [];
+  await healthy.fixtureWatch(reason => reasons.push(reason));
+  assert.deepEqual(reasons, ['startup']);
 });
 
 test('logout failure still closes the connection without hiding the original error', async () => {
