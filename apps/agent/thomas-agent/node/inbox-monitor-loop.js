@@ -208,11 +208,12 @@ async function watchConnection(processInbox) {
     }
   });
 
-  await client.connect();
-  const lock = STARTUP_MODE === 'observe-only'
-    ? await client.getMailboxLock(DEFAULT_MAILBOX, { readOnly: true })
-    : await client.getMailboxLock(DEFAULT_MAILBOX);
+  let lock;
   try {
+    await client.connect();
+    lock = STARTUP_MODE === 'observe-only'
+      ? await client.getMailboxLock(DEFAULT_MAILBOX, { readOnly: true })
+      : await client.getMailboxLock(DEFAULT_MAILBOX);
     lastCount = Number(client.mailbox?.exists || 0);
     console.log(`[inbox-monitor-loop] watching ${user} ${DEFAULT_MAILBOX} with IMAP IDLE; messages=${lastCount}`);
 
@@ -226,9 +227,13 @@ async function watchConnection(processInbox) {
       await sleep(1000);
     }
   } finally {
-    lock.release();
-    if (client.usable) {
-      await client.logout().catch(() => {});
+    try {
+      if (lock) lock.release();
+      if (lock && client.usable) {
+        await client.logout().catch(() => {});
+      }
+    } finally {
+      client.close();
     }
   }
 }
