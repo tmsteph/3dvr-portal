@@ -86,3 +86,23 @@ test('stale state reads cannot overwrite suppression or enqueue a stale CRM even
     });
   }
 });
+
+
+test('email contact forms deduplicate without reviving a suppressed historical prospect', () => withLedger((db) => {
+  const bare = createProspect(db, { name: 'Fixture', contact: 'Owner@Example.test' }).prospect;
+  assert.equal(createProspect(db, { name: 'Duplicate', contact: 'MAILTO:owner@example.test' }).prospect.id, bare.id);
+  transitionProspect(db, { prospectId: bare.id, toState: 'suppressed', idempotencyKey: 'suppress:fixture' });
+  // Simulate a legacy row whose key predates normalization.
+  db.prepare('UPDATE prospects SET contact_key = ? WHERE id = ?').run('contact:mailto:owner@example.test', bare.id);
+  const replay = createProspect(db, { name: 'New discovery', contact: 'owner@example.test' });
+  assert.equal(replay.created, false);
+  assert.equal(replay.prospect.id, bare.id);
+  assert.equal(replay.prospect.state, 'suppressed');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 1);
+  const other = createProspect(db, { name: 'Other', contact: 'other@example.test' }).prospect;
+  // A pre-existing ambiguous pair must never be silently merged or selected.
+  db.prepare('UPDATE prospects SET contact_key = ? WHERE id = ?').run('contact:owner@example.test', other.id);
+  assert.throws(() => createProspect(db, { name: 'Ambiguous', contact: 'mailto:owner@example.test' }), /reconciliation required/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 1);
+}));
