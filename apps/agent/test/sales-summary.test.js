@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const {
   buildSalesSummary,
@@ -10,6 +11,7 @@ const {
   countLeadStatuses,
   summarizeInbox,
   summarizeOutreach,
+  writeSalesSummary,
 } = require('../thomas-agent/node/sales-summary');
 
 test('sales summary counts lead state, routes, outreach, and inbox state', async () => {
@@ -96,4 +98,24 @@ test('sales summary helpers handle empty input', () => {
   });
   assert.equal(summarizeOutreach([], { today: '2026-05-14' }).contactedToday, 0);
   assert.equal(summarizeInbox({}).pendingAutoReplies, 0);
+});
+
+test('legacy sales publisher rejects before reading claims or loading Gun', async () => {
+  await assert.rejects(writeSalesSummary({ outreach: { sent: 999 } }), /publishing is disabled/);
+  const script = path.join(__dirname, '..', 'thomas-agent', 'node', 'sales-summary.js');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-sales-publish-'));
+  try {
+    // A directory is not a valid CSV file. If the CLI reads it before
+    // rejecting publication, this test fails with EISDIR instead.
+    const result = spawnSync(process.execPath, [script, 'publish'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      env: { ...process.env, THREEDVR_LEADS_FILE: tmp },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /publishing is disabled/);
+    assert.equal(result.stdout, '');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

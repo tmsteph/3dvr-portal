@@ -1702,12 +1702,12 @@
     },
     runSalesLoop: {
       label: 'Run review loop',
-      command: 'cd /opt/3dvr-agent/thomas-agent && THREEDVR_AUTOPILOT_AUTO_SEND=0 /opt/3dvr-agent/thomas-agent/scripts/ask-autopilot --no-email && /opt/3dvr-agent/thomas-agent/scripts/ask-sales publish',
+      command: 'cd /opt/3dvr-agent/thomas-agent && THREEDVR_AUTOPILOT_AUTO_SEND=0 /opt/3dvr-agent/thomas-agent/scripts/ask-autopilot --no-email && /opt/3dvr-agent/thomas-agent/scripts/ask-sales status',
       riskClass: 'workspace_write'
     },
     checkInbox: {
       label: 'Check inbox',
-      command: 'cd /opt/3dvr-agent/thomas-agent && /opt/3dvr-agent/thomas-agent/scripts/ask-inbox --limit 10 && /opt/3dvr-agent/thomas-agent/scripts/ask-sales publish',
+      command: 'cd /opt/3dvr-agent/thomas-agent && /opt/3dvr-agent/thomas-agent/scripts/ask-inbox --limit 10 && /opt/3dvr-agent/thomas-agent/scripts/ask-sales status',
       riskClass: 'workspace_write'
     },
     reviewManual: {

@@ -10,7 +10,6 @@ const STATE_DIR = process.env.THREEDVR_AUTOPILOT_STATE_DIR || path.join(ROOT, 's
 const DEFAULT_OWNER_ALIAS = process.env.THREEDVR_AGENT_OWNER_ALIAS || 'tmsteph@3dvr';
 const DEFAULT_LEADS_FILE = process.env.THREEDVR_LEADS_FILE || path.join(ROOT, 'leads.csv');
 const DEFAULT_INBOX_STATE_FILE = process.env.THREEDVR_INBOX_STATE_FILE || path.join(STATE_DIR, 'inbox-monitor-state.json');
-const DEFAULT_WRITE_TIMEOUT_MS = parseInteger(process.env.THREEDVR_SALES_SUMMARY_WRITE_TIMEOUT_MS, 10000);
 
 function normalizeText(value) {
   return String(value || '').trim();
@@ -18,11 +17,6 @@ function normalizeText(value) {
 
 function todayIsoDate(now = new Date()) {
   return now.toISOString().slice(0, 10);
-}
-
-function parseInteger(value, fallback) {
-  const parsed = Number.parseInt(String(value || ''), 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
 function readJsonFile(filePath, fallback = {}) {
@@ -207,29 +201,10 @@ function gunSafe(value) {
   return value;
 }
 
-function putGun(node, payload, timeoutMs = 2500) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve({ ok: false, err: 'sales summary write timeout' });
-    }, timeoutMs);
-
-    node.put(gunSafe(payload), (ack) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(ack || { ok: true });
-    });
-  });
-}
-
-async function writeSalesSummary(summary = buildSalesSummary(), options = {}) {
-  const { portalAgentOpsNode } = require('./gun-db');
-  const ownerAlias = normalizeText(options.ownerAlias || summary.ownerAlias) || DEFAULT_OWNER_ALIAS;
-  const ack = await putGun(portalAgentOpsNode().get(ownerAlias).get('sales'), summary, options.timeoutMs || DEFAULT_WRITE_TIMEOUT_MS);
-  return { ownerAlias, ack };
+// Historical CSV/log counts are not independent delivery or payment receipts.
+// Do not initialize Gun or read local customer data for a rejected publish.
+async function writeSalesSummary() {
+  throw new Error('Legacy sales summary publishing is disabled; use local status for unverified historical claims.');
 }
 
 function formatCounts(counts = {}) {
@@ -249,7 +224,7 @@ function printSalesSummary(summary = {}) {
   const statusCounts = leads.statusCounts || {};
   const routeCounts = leads.routeCounts || {};
 
-  console.log(`Sales summary: ${summary.generatedAt || 'unknown'}`);
+  console.log(`Sales summary (unverified historical claims): ${summary.generatedAt || 'unknown'}`);
   console.log(`Leads: ${formatCounts(statusCounts)} total=${statusCounts.total || 0}`);
   console.log(`Routes: email=${routeCounts.emailReady || 0} form=${routeCounts.formReady || 0} page=${routeCounts.pageOnly || 0} enrich=${routeCounts.needsEnrichment || 0}`);
   console.log(`Manual review: ${leads.manualReview || 0}`);
@@ -260,22 +235,17 @@ function printSalesSummary(summary = {}) {
 async function cli(argv = process.argv.slice(2)) {
   const command = normalizeText(argv[0] || 'status').toLowerCase();
   if (command === 'help' || command === '-h' || command === '--help') {
-    console.log('Usage: ask-sales [status|publish]');
+    console.log('Usage: ask-sales [status|summary] (local historical claims only; publish disabled)');
+    return;
+  }
+
+  if (command === 'publish') {
+    await writeSalesSummary();
     return;
   }
 
   const summary = buildSalesSummary();
   printSalesSummary(summary);
-
-  if (command === 'publish') {
-    const result = await writeSalesSummary(summary);
-    if (result.ack?.err) {
-      console.warn(`Sales summary write not acknowledged: ${result.ack.err}`);
-      console.warn('The heartbeat runtime record still carries the latest sales summary.');
-      return;
-    }
-    console.log(`Published sales summary for ${result.ownerAlias}.`);
-  }
 }
 
 module.exports = {
