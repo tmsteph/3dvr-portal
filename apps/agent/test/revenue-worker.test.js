@@ -110,7 +110,7 @@ test('worker enforces the default one-send daily quota', async () => {
   process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
   let calls = 0;
   try {
-    await run('quota-1', { send: async () => { calls += 1; return { acknowledged: true }; } });
+    await run('quota-1', { send: async () => { calls += 1; return { acknowledged: true, messageId: 'quota-message', transport: 'test' }; } });
     const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
     fs.writeFileSync(candidateFile, JSON.stringify({ ...data, name: 'Beta', contact: 'owner@beta.test', sourceUrl: 'https://beta.test', attemptId: 'canary-2' }));
     const second = await run('quota-2', { send: async () => { calls += 1; return { acknowledged: true }; } });
@@ -155,6 +155,38 @@ test('worker finalizes a rejected fresh-key reservation and replays its terminal
     const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS total FROM revenue_runs WHERE status = 'running'").get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
+test('worker refuses default live delivery before reserving a candidate', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-receipt-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+  try {
+    const result = await run('missing-adapter');
+    assert.equal(result.status, 'failed');
+    const summary = JSON.parse(result.summary_json);
+    assert.equal(summary.sends, 0);
+    assert.equal(summary.delivery.attempted, 0);
+    assert.match(summary.delivery.error, /Provider-backed/);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
     } finally { db.close(); }
   } finally {
     for (const [key, value] of Object.entries(previous)) {

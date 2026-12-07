@@ -28,6 +28,10 @@ async function deliverProspect(db, input = {}, send) {
   try {
     receipt = await send();
     if (!receipt || receipt.acknowledged !== true) throw new Error('Sender did not return an acknowledgement');
+    if (typeof receipt.messageId !== 'string' || !receipt.messageId.trim()
+        || typeof receipt.transport !== 'string' || !receipt.transport.trim()) {
+      throw new Error('Sender acknowledgement lacks message ID or transport; reconciliation required');
+    }
   } catch (error) {
     const failed = transitionProspect(db, {
       prospectId: input.prospectId,

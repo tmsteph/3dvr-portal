@@ -115,3 +115,16 @@ test('new key after a failed ambiguous send requires reconciliation even after r
     assert.equal(calls, 1);
   } finally { value.close(); }
 });
+
+
+test('bare acknowledgement or missing transport cannot mark a prospect sent', async () => {
+  for (const receipt of [{ acknowledged: true }, { acknowledged: true, messageId: 'm1' }, { acknowledged: true, messageId: ' ', transport: 'test' }]) {
+    const value = fixture();
+    try {
+      const result = await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'missing-receipt' }, async () => receipt);
+      assert.equal(result.prospect.state, 'failed');
+      assert.match(result.error, /reconciliation required/);
+      assert.equal(value.db.prepare('SELECT status FROM delivery_attempts').get().status, 'failed');
+    } finally { value.close(); }
+  }
+});
