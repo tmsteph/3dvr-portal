@@ -494,12 +494,34 @@ test('inbox daemon reloads its selected campaign config inside tmux', async () =
   assert.match(daemonSource, /export THREEDVR_CONFIG_FILE=\$config_file_q/);
 });
 
-test('sales loop propagates dry-run to CRM sync and skips publishing', async () => {
-  const source = await readFile(
-    path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-sales'),
-    'utf8'
-  );
-
-  assert.match(source, /ask-crm-sync" --dry-run/);
-  assert.match(source, /\[ "\$dry_run" = "yes" \]/);
+test('sales loop previews historical CRM claims and never publishes automatically', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-sales-loop-'));
+  try {
+    const scripts = path.join(tmp, 'scripts');
+    await mkdir(path.join(scripts, 'lib'), { recursive: true });
+    await mkdir(path.join(tmp, 'node'));
+    await writeFile(path.join(scripts, 'lib', 'platform.sh'), '');
+    const source = await readFile(path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-sales'), 'utf8');
+    const script = path.join(scripts, 'ask-sales');
+    await writeFile(script, source);
+    await chmod(script, 0o755);
+    for (const name of ['ask-autopilot', 'ask-crm-sync']) {
+      const file = path.join(scripts, name);
+      await writeFile(file, '#!/usr/bin/env bash\nprintf "%s:%s\\n" "$(basename "$0")" "$*"\n');
+      await chmod(file, 0o755);
+    }
+    await writeFile(path.join(tmp, 'node', 'sales-summary.js'), 'console.log("summary:" + process.argv.slice(2).join(" "));\n');
+    for (const args of [[], ['--dry-run']]) {
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(script, ['loop', ...args], (error, stdout) => error ? reject(error) : resolve(stdout));
+      });
+      assert.deepEqual(stdout.trimEnd().split('\n'), [
+        'ask-autopilot:' + args.join(' '),
+        'ask-crm-sync:--dry-run',
+        'summary:',
+      ]);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });
