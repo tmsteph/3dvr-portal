@@ -14,7 +14,7 @@ test('private worker preserves legacy, running, unsafe, and policy-blocked tasks
   const queue = {
     listTasks: options => { assert.deepEqual(options, { queueStore: 'sqlite', gunSync: false }); return records; },
     canWorkerRunTask: record => ({ ok: record.id !== 'operator-http-policy-blocked' }),
-    runQueuedTask: (record, options) => calls.push({ id: record.id, options })
+    runQueuedTask: (record, options) => { calls.push({ id: record.id, options }); return { ok: true }; }
   };
   assert.equal(await runOnce(queue), 1);
   assert.deepEqual(calls, [{ id: 'operator-http-ready', options: { queueStore: 'sqlite', gunSync: false } }]);
@@ -22,4 +22,20 @@ test('private worker preserves legacy, running, unsafe, and policy-blocked tasks
 
 test('an idle queue does not dispatch or enqueue work', async () => {
   assert.equal(await runOnce({ listTasks: () => [], runQueuedTask: () => assert.fail('unexpected execution') }), 0);
+});
+
+test('worker does not count a lost claim or ambiguous executor result as execution', async () => {
+  const queue = {
+    listTasks: () => [{ id: 'operator-http-race', status: 'queued', backend: 'codex' }],
+    canWorkerRunTask: () => ({ ok: true }),
+  };
+  for (const result of [
+    { ok: false, skipped: true, reason: 'claimed by another worker' },
+    { ok: false, skipped: true, reason: 'policy changed' },
+    undefined,
+    {},
+  ]) {
+    assert.equal(await runOnce({ ...queue, runQueuedTask: async () => result }), 0);
+  }
+  assert.equal(await runOnce({ ...queue, runQueuedTask: async () => ({ ok: false, error: 'terminal failure' }) }), 1);
 });
