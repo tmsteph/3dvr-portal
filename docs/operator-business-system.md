@@ -51,10 +51,10 @@ The system should automate routine, low-risk work while keeping identity-sensiti
 
 Current outbound rule:
 
-- Fresh direct-email leads may send autonomously during the local 08:00–18:00 business window when campaign caps/policy allow it.
-- Known contacts require a human send checkpoint.
-- Unknown relationships are classified before autonomous outreach.
-- Non-email outbound remains approval-gated until that channel has its own proven policy.
+- Every external outreach message requires explicit human approval of the exact message; fresh direct-email leads are not exempt.
+- The local 08:00–18:00 business window and campaign caps/policy are additional scheduling constraints for fresh email, not authorization to send.
+- Unknown relationships are classified before requesting send approval.
+- Known contacts and non-email channels also require a human send checkpoint.
 - Signatures, payments, account/security changes, and other sensitive identity actions remain human-checkpoint work.
 
 A human checkpoint pauses that work item only. Other unrelated workers should continue.
@@ -111,7 +111,7 @@ The first managed owner is `3dvr-managed`. The sidecar is a compatibility bridge
 - [ ] Create a `lead-to-sale` work item from the CRM record.
 - [ ] Persist every stage transition from evidence, not manual narrative.
 - [ ] Make the same item visible in Growth Desk and Workboard.
-- [ ] Stop at the appropriate human checkpoint for known contacts or sensitive outbound.
+- [ ] Stop at a human checkpoint for every external outreach message, including fresh leads.
 
 ### Phase 3 — real worker handoffs
 

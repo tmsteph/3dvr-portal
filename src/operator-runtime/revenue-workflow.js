@@ -58,10 +58,10 @@ export function getOutboundDecision({
     return { decision: 'approval', reason: 'Known contacts stay behind a human send checkpoint.' };
   }
   if (relation === 'unknown') {
-    return { decision: 'approval', reason: 'Relationship is unknown; classify it before autonomous outreach.' };
+    return { decision: 'approval', reason: 'Relationship is unknown; classify it before requesting send approval.' };
   }
   if (channel !== 'email') {
-    return { decision: 'approval', reason: 'Autonomous outbound is currently limited to direct email.' };
+    return { decision: 'approval', reason: 'Non-email outbound requires a human send checkpoint.' };
   }
   if (!campaignAllowed) {
     return { decision: 'defer', reason: 'Campaign caps or policy currently block this send.' };
@@ -70,7 +70,8 @@ export function getOutboundDecision({
     return { decision: 'defer', reason: 'Fresh-lead email should wait for the 08:00–18:00 local business window.' };
   }
 
-  return { decision: 'auto', reason: 'Fresh direct-email lead is inside the approved business window.' };
+  // A campaign or business-hours check is not approval of a specific message.
+  return { decision: 'approval', reason: 'Fresh direct-email lead requires explicit human approval of the exact message.' };
 }
 
 export function createRevenueLeadWorkItem(input = {}) {

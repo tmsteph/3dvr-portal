@@ -92,8 +92,13 @@ test('worker registry refuses only explicitly blocked kernel-policy work', () =>
   assert.deepEqual(findEligibleWorkers([worker], blocked), []);
 });
 
-test('fresh email can run in business hours while known or late sends pause', () => {
-  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10 }).decision, 'auto');
+test('all outbound requires explicit human approval; fresh email outside policy is deferred', () => {
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10 }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10, campaignAllowed: true }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10, campaignAllowed: false }).decision, 'defer');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 8 }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 18 }).decision, 'defer');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email' }).decision, 'defer');
   assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 22 }).decision, 'defer');
   assert.equal(getOutboundDecision({ relationship: 'known', channel: 'email', localHour: 10 }).decision, 'approval');
   assert.equal(getOutboundDecision({ relationship: 'unknown', channel: 'email', localHour: 10 }).decision, 'approval');
