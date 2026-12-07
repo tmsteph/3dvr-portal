@@ -100,8 +100,10 @@ test('growth operator is discoverable from the simplified portal and email opera
   const portalHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const emailOperatorHtml = await readFile(new URL('../email-operator/index.html', import.meta.url), 'utf8');
 
-  assert.match(portalHtml, /href="\/growth-operator\/\?campaign=my-skill"/);
-  assert.match(portalHtml, /<strong>Make money<\/strong>/);
+  // The simplified homepage now exposes Growth Operator via its searchable app launcher.
+  assert.match(portalHtml, /<dialog id="appsDialog"/);
+  assert.match(portalHtml, /id="appSearch" type="search"/);
+  assert.match(portalHtml, /href="\/growth-operator\/" data-app="growth operator outreach campaigns leads email freelance"/);
   assert.match(portalHtml, /href="\/growth-operator\/"[^>]*><strong>Growth Operator<\/strong>/);
   assert.match(portalHtml, /Pick a money path, find leads, and run outreach\./);
   assert.match(emailOperatorHtml, /href="..\/growth-operator\/"/);
