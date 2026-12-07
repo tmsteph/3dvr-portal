@@ -1,15 +1,9 @@
-name: Operator runtime worker E2E
+name: Operator isolated runtime diagnostic
 
+# Normal PR CI already runs these regressions. This manual diagnostic
+# never dispatches work to a live relay or managed worker.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'operator/delegate-task.js'
-      - 'src/operator-runtime/**'
-      - 'scripts/operator-runtime-worker-e2e.mjs'
-      - '.github/workflows/operator-runtime-worker-e2e.yml'
 
 permissions:
   contents: read
@@ -26,5 +20,5 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      - name: Enqueue task and wait for managed worker
+      - name: Run isolated signed dispatch and private worker regressions
         run: node scripts/operator-runtime-worker-e2e.mjs
