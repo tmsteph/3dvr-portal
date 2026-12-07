@@ -25,6 +25,7 @@
       up, does the work, and sends proof it happened. That is the whole API.
     </p>
     <p><a class="btn" href="#request">Send a job</a></p>
+    <p class="muted">Rather be the human who answers? <a href="#register">Register your labor</a>.</p>
 
     <section aria-labelledby="who-heading">
       <h2 id="who-heading">Meet human #0</h2>
@@ -142,6 +143,56 @@
         Rather email? Write to
         <a id="mailtoLink" href="mailto:3dvr.tech@gmail.com?subject=Human%20API%20job%20request">3dvr.tech@gmail.com</a>
         with the job, where, and when.
+      </p>
+    </section>
+
+    <section id="register" class="register-section" aria-labelledby="register-heading">
+      <p class="meta">Supply side · POST /humans/register</p>
+      <h2 id="register-heading">Register your labor</h2>
+      <p>
+        Be the human who answers. Register what you can do and where you
+        are, and when a job near you matches, you get the call. You
+        negotiate your own rate per job, and nothing is assigned without
+        your say. When the job is done, you get paid through the platform.
+      </p>
+      <p>
+        Thomas is human #0, and the network is starting now. There are no
+        other members to show you yet; early registrations are the network
+        taking shape, and they set how this grows.
+      </p>
+      <form class="request-card" id="humanApiRegister">
+        <label>
+          Your name
+          <input name="name" type="text" autocomplete="name" placeholder="Example: Alex Rivera" required>
+        </label>
+        <label>
+          Email or phone
+          <input name="contact" type="text" autocomplete="email" placeholder="you@example.com or (619) 555-0100" required>
+        </label>
+        <label>
+          What you can do
+          <textarea name="skills" rows="4" placeholder="Example: Event audio and lighting, load-in/load-out, basic IT setups" required></textarea>
+        </label>
+        <label>
+          Where you are based
+          <input name="based" type="text" placeholder="Example: San Diego, CA" required>
+        </label>
+        <label>
+          How far you will go
+          <input name="range" type="text" placeholder="Example: About 30 miles, or anywhere in the county" required>
+        </label>
+        <label>
+          Anything else <span class="muted">(optional)</span>
+          <textarea name="notes" rows="3" placeholder="Example: Own tools and a truck; evenings and weekends are best"></textarea>
+        </label>
+        <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
+        <button class="btn" type="submit">Register my labor</button>
+        <p id="register-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+      <p class="muted">
+        Rather email? Write to
+        <a id="registerMailtoLink" href="mailto:3dvr.tech@gmail.com?subject=Human%20API%20labor%20registration">3dvr.tech@gmail.com</a>
+        with what you can do, where you are, and how far you will go.
       </p>
     </section>
 

@@ -157,3 +157,119 @@ if (form && status) {
     window.location.href = href;
   });
 }
+
+// Labor registration form (supply side). Same Gun CRM, distinguishable
+// shape: records are 'lead-human-api-labor-*' with source 'human-api-labor'.
+const registerForm = document.querySelector('#humanApiRegister');
+const registerStatus = document.querySelector('#register-status');
+const registerMailtoLink = document.querySelector('#registerMailtoLink');
+
+async function saveRegistration(formData) {
+  const name = valueFor(formData, 'name', 'Human API registrant');
+  const contact = valueFor(formData, 'contact');
+  const skills = valueFor(formData, 'skills');
+  const based = valueFor(formData, 'based');
+  const range = valueFor(formData, 'range');
+  const extra = valueFor(formData, 'notes');
+  const email = contact.includes('@') ? contact : '';
+  const now = new Date().toISOString();
+  const id = `lead-human-api-labor-${slug(contact || name)}`;
+  const record = {
+    id,
+    recordType: 'person',
+    name,
+    email,
+    company: name,
+    role: 'Human API labor registration',
+    // Same rule as the job form: tags are one comma-separated string.
+    tags: 'human-api, labor-registration',
+    status: 'new',
+    warmth: 'warm',
+    source: 'human-api-labor',
+    offerAmount: 'Per-job negotiated rate; no pricing set',
+    nextBestAction: 'Review skills and range; hold for matching jobs nearby.',
+    nextFollowUp: now.slice(0, 10),
+    activityCount: 1,
+    created: now,
+    updated: now,
+    notes: [
+      'Inbound Human API labor registration',
+      `Contact: ${contact}`,
+      `Skills: ${skills}`,
+      `Based: ${based}`,
+      `Range: ${range}`,
+      `Anything else: ${extra || '(none)'}`
+    ].join('\n')
+  };
+  const touch = {
+    id: `touch-human-api-labor-${slug(contact || name)}-${Date.now()}`,
+    recordId: id,
+    contactName: name,
+    contactEmail: email,
+    type: 'inbound',
+    channel: 'human-api-labor',
+    source: 'human-api-labor',
+    summary: 'Registered labor with Human API.',
+    outcome: 'Registration captured; no jobs matched yet.',
+    message: JSON.stringify({ name, contact, skills, based, range, notes: extra }),
+    created: now,
+    updated: now
+  };
+  const [recordSaved, touchSaved] = await Promise.all([
+    putGun(crmRoot?.get(id), record),
+    putGun(touchLogRoot?.get(touch.id), touch)
+  ]);
+  return recordSaved && touchSaved;
+}
+
+function buildRegisterMailto(formData) {
+  const name = valueFor(formData, 'name', 'A Human API registrant');
+  const contact = valueFor(formData, 'contact');
+  const skills = valueFor(formData, 'skills');
+  const based = valueFor(formData, 'based');
+  const range = valueFor(formData, 'range');
+  const extra = valueFor(formData, 'notes');
+  const subject = `Human API labor registration — ${name}`;
+  const body = [
+    'I want to register my labor with Human API.',
+    '',
+    `Name: ${name}`,
+    `Contact: ${contact}`,
+    `What I can do: ${skills}`,
+    `Based: ${based}`,
+    `How far I will go: ${range}`,
+    `Anything else: ${extra || '(none)'}`,
+    '',
+    'Please keep me on the list for matching jobs.'
+  ].join('\n');
+  return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+if (registerForm && registerStatus) {
+  registerForm.addEventListener('input', () => {
+    if (registerMailtoLink) registerMailtoLink.href = buildRegisterMailto(new FormData(registerForm));
+  });
+
+  registerForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const formData = new FormData(registerForm);
+    if (valueFor(formData, 'website')) return; // honeypot: silently drop bots
+    const submitButton = registerForm.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    registerStatus.textContent = 'Registering your labor…';
+
+    const saved = await saveRegistration(formData).catch(() => false);
+    if (saved) {
+      registerStatus.textContent = 'Registered. When a job near you matches what you can do, you will get the call at the contact you left.';
+      if (submitButton) submitButton.textContent = 'Registered';
+      registerForm.reset();
+      return;
+    }
+
+    const href = buildRegisterMailto(formData);
+    if (registerMailtoLink) registerMailtoLink.href = href;
+    registerStatus.textContent = 'The registration line is unreachable right now. Send the prepared email instead and the registration will be added by hand.';
+    if (submitButton) submitButton.disabled = false;
+    window.location.href = href;
+  });
+}
