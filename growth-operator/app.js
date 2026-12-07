@@ -221,12 +221,22 @@ function normalizeStage(value) {
   return STAGE_LABELS[stage] ? stage : 'new';
 }
 
+// Local UI consistency only: this snapshot is not a trusted server approval.
+function approvalPayload(item) {
+  return JSON.stringify([item.id, item.email, `3dvr.tech next step for ${item.name}`, item.draft]);
+}
+
+function hasCurrentApproval(item) {
+  return Boolean(item.stage === 'approved' && item.email && item.draft && item.approvedAt
+    && item.approvedPayload === approvalPayload(item));
+}
+
 function normalizeItem(value) {
   if (!value || typeof value !== 'object') return null;
   const name = normalizeText(value.name || value.business || value.title);
   const id = normalizeText(value.id);
   if (!id || !name) return null;
-  return {
+  const item = {
     id,
     name,
     email: normalizeEmail(value.email),
@@ -240,10 +250,17 @@ function normalizeItem(value) {
     projectSlug: normalizeText(value.projectSlug),
     projectName: normalizeText(value.projectName),
     approvedAt: normalizeText(value.approvedAt),
+    approvedPayload: normalizeText(value.approvedPayload),
     sentAt: normalizeText(value.sentAt),
     createdAt: normalizeText(value.createdAt),
     updatedAt: normalizeText(value.updatedAt)
   };
+  if (!hasCurrentApproval(item)) {
+    if (item.stage === 'approved') item.stage = 'drafted';
+    item.approvedAt = '';
+    item.approvedPayload = '';
+  }
+  return item;
 }
 
 function stageFromCrm(record) {
@@ -707,7 +724,7 @@ async function sendApprovedEmail(item) {
     updateStatus(`Add an email before sending to ${item.name}.`);
     return;
   }
-  if (item.stage !== 'approved') {
+  if (!hasCurrentApproval(item)) {
     updateStatus(`Approve ${item.name}'s draft before sending.`);
     return;
   }
@@ -732,7 +749,7 @@ async function sendApprovedEmail(item) {
         to: [item.email],
         subject: `3dvr.tech next step for ${item.name}`,
         headline: 'Quick note from 3DVR',
-        text: item.draft || buildDraft(item),
+        text: item.draft,
         senderName: 'Thomas @ 3DVR',
         senderEmail: '3dvr.tech@gmail.com'
       })
@@ -928,7 +945,13 @@ function bindEvents() {
       await updateItem(item.id, { draft: buildDraft(item), stage: item.stage === 'approved' ? 'approved' : 'drafted' });
     }
     if (action === 'approve') {
-      await updateItem(item.id, { draft: item.draft || buildDraft(item), stage: 'approved', approvedAt: new Date().toISOString() });
+      const draft = normalizeText(item.draft || buildDraft(item));
+      if (!item.email || !draft) {
+        updateStatus('A recipient and nonempty draft are required for approval.');
+        return;
+      }
+      await updateItem(item.id, { draft, stage: 'approved', approvedAt: new Date().toISOString(),
+        approvedPayload: approvalPayload({ ...item, draft }) });
     }
     if (action === 'send') {
       await sendApprovedEmail(item);
