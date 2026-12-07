@@ -71,3 +71,38 @@ test('CRM projection cannot interpret a proposal, reply, free order or malformed
   const legacy = recordFor(prospect, { type: 'payment_succeeded', payload_json: JSON.stringify({ amount_paid: '30000' }) }, '2026-12-06T00:00:00Z');
   assert.equal(legacy.lastPaymentAmountCents, 30000);
 });
+
+test('CRM projection retains unacknowledged or partial writes for retry and reads back a single record and touch', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-ack-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const input = { name: 'Synthetic prospect', contact: 'mailto:fixture@example.test', sourceUrl: 'https://example.test/provenance/ack' };
+    const { prospect } = createProspect(db, input);
+    const step = { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'synthetic-provenance-ack' };
+    const { event } = transitionProspect(db, step);
+    for (const response of [undefined, {}, { records: 0, touches: 0, errors: [] }, { records: 1, touches: 0, errors: [] }, { records: 1, touches: 1 }]) {
+      const result = await projectPendingCrm(db, { write: async () => response });
+      assert.equal(result.failed, 1);
+      assert.equal(result.succeeded, 0);
+      assert.equal(pendingProjections(db).length, 1);
+    }
+    const records = new Map();
+    const touches = new Map();
+    const root = store => ({ get: id => ({ put: (value, callback) => { store.set(id, structuredClone(value)); callback({ ok: 1 }); } }) });
+    const writeOptions = { crmRoot: root(records), touchRoot: root(touches) };
+    const result = await projectPendingCrm(db, { writeOptions });
+    assert.equal(result.succeeded, 1);
+    assert.equal(pendingProjections(db).length, 0);
+    const record = records.get('agent-lead-fixture-example-test');
+    assert.equal(record.canonicalEventId, event.id);
+    assert.equal(record.status, 'Lead');
+    assert.equal(record.canonicalState, 'verified');
+    assert.equal(Object.hasOwn(record, 'lastPaymentAmountCents'), false);
+    assert.equal(touches.get('revenue-event-' + event.id).recordId, record.id);
+    assert.equal(createProspect(db, input).created, false);
+    assert.equal(transitionProspect(db, step).replayed, true);
+    assert.equal((await projectPendingCrm(db, { writeOptions })).attempted, 0);
+    assert.equal(records.size, 1);
+    assert.equal(touches.size, 1);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
