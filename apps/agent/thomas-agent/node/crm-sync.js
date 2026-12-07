@@ -384,9 +384,19 @@ function putGun(node, payload, timeoutMs = DEFAULT_WRITE_TIMEOUT_MS) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(ack || { ok: true });
+      resolve(ack);
     });
   });
+}
+
+// A callback can indicate a local write, not necessarily a durable remote write.
+function gunAckError(ack) {
+  if (ack?.err) return String(ack.err);
+  const ok = ack?.ok;
+  // Gun adapters use 1; the core also emits the aggregate {'': 1} form.
+  if (ok === true || ok === 1 ||
+      (ok && typeof ok === 'object' && Object.keys(ok).length === 1 && ok[''] === 1)) return '';
+  return 'missing or unrecognized CRM write acknowledgement';
 }
 
 async function writeCrmSync(payload, options = {}) {
@@ -400,13 +410,15 @@ async function writeCrmSync(payload, options = {}) {
 
   for (const record of payload.records || []) {
     const ack = await putGun(crmRoot.get(record.id), record, timeoutMs);
-    if (ack?.err) results.errors.push(`record ${record.id}: ${ack.err}`);
+    const error = gunAckError(ack);
+    if (error) results.errors.push(`record ${record.id}: ${error}`);
     else results.records += 1;
   }
 
   for (const touch of payload.touches || []) {
     const ack = await putGun(touchRoot.get(touch.id), touch, timeoutMs);
-    if (ack?.err) results.errors.push(`touch ${touch.id}: ${ack.err}`);
+    const error = gunAckError(ack);
+    if (error) results.errors.push(`touch ${touch.id}: ${error}`);
     else results.touches += 1;
   }
 
