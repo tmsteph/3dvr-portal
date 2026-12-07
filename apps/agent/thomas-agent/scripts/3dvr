@@ -56,7 +56,7 @@ Leads:
 3dvr lead next           show next lead + message
 3dvr lead open           open current lead
 3dvr lead message        generate outreach message
-3dvr lead contacted      mark current lead contacted
+3dvr lead contacted      disabled until independent delivery evidence is reconciled
 3dvr lead auto-send      auto-send the next direct-email lead
 3dvr lead send-current    auto-send the currently loaded lead
 3dvr lead form           open and fill a contact form for the current lead
@@ -166,17 +166,17 @@ menu_header() {
   printf '\n'
   printf '%s\n' '1) Continue outreach          Show the next lead and opener'
   printf '%s\n' '2) Show lead card             Open the current lead summary'
-  printf '%s\n' '3) Mark contacted             Save the current lead as contacted'
+  printf '%s\n' '3) Contacted                  Requires independent delivery evidence'
   printf '%s\n' '4) Check inbox                Look for replies that need attention'
   printf '%s\n' '5) See agent status           Leads, inbox worker, outreach worker, heartbeat'
   printf '%s\n' '6) Start/stop background      Manage the local worker'
   printf '%s\n' '7) Connect email              Gmail now, Outlook later'
   printf '%s\n' '8) Open portal                Continue in the browser'
   printf '%s\n' '9) Settings                   Show local config'
-  printf '%s\n' '0) Mark sent + next           Mark the last shown lead, then load the next one'
+  printf '%s\n' '0) Sent + next                Requires independent delivery evidence'
   printf '%s\n' "$auto_send_line"
   printf '\n%s\n' 'Numbers keep you in the cockpit. Commands also work here: `next`, `contacted`, `sent-next`, `send-auto`, `ask-form`, `inbox check`, `status`, `crm`, or direct `ask-*` commands.'
-  printf '%s\n' 'If you already drafted the last lead on mobile, press 0.'
+  printf '%s\n' 'A prepared draft is not evidence of delivery.'
   printf '%s\n' 'If you want the cockpit to send the loaded lead for you, press 10.'
 }
 
@@ -406,7 +406,7 @@ pick_active_lead_name() {
 mark_contacted() {
   name="$(pick_active_lead_name || true)"
   [ -n "$name" ] || { echo "No active lead to mark contacted."; exit 1; }
-  "$SCRIPT_DIR/ask-track" contact "$name"
+  "$SCRIPT_DIR/ask-track" contact "$name" || return 1
   clear_last_lead
 }
 
