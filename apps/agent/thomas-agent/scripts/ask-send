@@ -62,8 +62,8 @@ usage() {
   echo '  ask-send --enrich "Dark Horse Coffee Roasters"'
   echo '  ask-send --form "Dark Horse Coffee Roasters"'
   echo '  ask-send --offer "Scrimshaw Coffee"'
-  echo '  ask-send --mark "Scrimshaw Coffee"'
-  echo '  ask-send --auto --mark "Dark Horse Coffee Roasters"'
+  echo '  ask-send --auto --mark --dry-run "Dark Horse Coffee Roasters"'
+  echo '  Live --auto and --mark are blocked; use the approval workflow.'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -91,6 +91,19 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+# Legacy CLI has no authenticated per-message approval receipt. Keep previews
+# available, but do not allow an agent to send or record a send from a draft.
+if [ "$dry_run" != "yes" ]; then
+  if [ "$auto_send" = "yes" ]; then
+    echo "Outreach blocked: authenticated human approval required; use --dry-run to preview." >&2
+    exit 1
+  fi
+  if [ "$mark_after_send" = "yes" ]; then
+    echo "Outreach blocked: opening a draft is not evidence of contact; remove --mark." >&2
+    exit 1
+  fi
+fi
 
 if [ ! -f "$FILE" ]; then
   echo "No leads file found at $FILE"
