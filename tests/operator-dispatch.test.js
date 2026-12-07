@@ -208,7 +208,7 @@ test('a forked admin keeps dispatch access only while its fork is active and gra
   assert.equal((await request(revoked.handler, enqueue)).statusCode, 202);
 });
 
-test('signed dispatch reaches the real private SQLite worker and reads a terminal receipt exactly once', async () => {
+test('signed dispatch reaches the real private SQLite worker, then a draft-only CRM fixture persists exactly once', { timeout: 90000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'operator-signed-worker-'));
   const dbPath = join(dir, 'queue.sqlite');
   const require = createRequire(import.meta.url);
@@ -268,5 +268,76 @@ test('signed dispatch reaches the real private SQLite worker and reads a termina
       assert.equal(JSON.parse(rows[0].record_json).resultText, receipt);
       assert.equal(rows[0].claim_token, null);
     } finally { db.close(); }
+
+    // Test-only bridge: a known synthetic receipt is the sole input. This is
+    // not an adapter for arbitrary agent output and never promotes to eligible.
+    const { createProspect, openLedger, transitionProspect, pendingProjections } =
+      require('../apps/agent/thomas-agent/node/revenue-ledger.js');
+    const { projectPendingCrm } = require('../apps/agent/thomas-agent/node/revenue-crm-projection.js');
+    const ledger = openLedger({ filePath: join(dir, 'revenue.sqlite') });
+    const candidate = { name: 'Synthetic signed worker prospect', contact: 'signed-worker@example.test',
+      sourceUrl: 'https://example.test/signed-worker' };
+    const taskId = status.data.record.id;
+    const childCode = ` 
+const [mode, file, gunPath, writerPath, raw] = process.argv.slice(1);
+const input = JSON.parse(raw);
+const gun = require(gunPath)({ peers: [], file, radisk: true, rad: true,
+  axe: false, multicast: false, localStorage: false, stats: false });
+const crmRoot = gun.get('fixture-crm'), touchRoot = gun.get('fixture-touches');
+const read = (root, id) => new Promise(resolve => root.get(id).once(value => resolve(value ?? null)));
+(async () => {
+  const value = mode === 'write'
+    ? await require(writerPath).writeCrmSync(input, { crmRoot, touchRoot, timeoutMs: 5000 })
+    : { record: await read(crmRoot, input.recordId), touches: await Promise.all(input.touchIds.map(id => read(touchRoot, id))) };
+  process.stdout.write('FIXTURE_RESULT=' + JSON.stringify(value) + '\\n', () => process.exit(0));
+})().catch(error => { console.error(error); process.exit(1); });
+`;
+    const gunChild = (mode, input) => {
+      const child = spawnSync(process.execPath, ['-e', childCode, mode, join(dir, 'crm-disk'),
+        require.resolve('gun'), require.resolve('../apps/agent/thomas-agent/node/crm-sync.js'), JSON.stringify(input)], {
+        cwd: dir, encoding: 'utf8', timeout: 15000,
+        env: { PATH: process.env.PATH || '', HOME: dir, TMPDIR: dir, NODE_ENV: 'test' }
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 0, child.stderr + '\n' + child.stdout);
+      const line = child.stdout.split(/\r?\n/).find(value => value.startsWith('FIXTURE_RESULT='));
+      assert.ok(line, child.stdout);
+      return JSON.parse(line.slice('FIXTURE_RESULT='.length));
+    };
+    try {
+      const ingestFixture = terminal => {
+        assert.equal(terminal.id, taskId);
+        assert.equal(terminal.status, 'completed');
+        assert.equal(terminal.resultText, receipt);
+        const { prospect } = createProspect(ledger, candidate);
+        const verified = transitionProspect(ledger, { prospectId: prospect.id, toState: 'verified',
+          idempotencyKey: taskId + ':verified', payload: { taskId, sourceUrl: candidate.sourceUrl } });
+        const drafted = transitionProspect(ledger, { prospectId: prospect.id, toState: 'drafted',
+          idempotencyKey: taskId + ':drafted', payload: { taskId, approvalRequired: true } });
+        return { verified, drafted };
+      };
+      const { verified, drafted } = ingestFixture(status.data.record);
+      const result = await projectPendingCrm(ledger, { write: async payload => gunChild('write', payload) });
+      assert.equal(result.succeeded, 2, JSON.stringify(result));
+      assert.equal(pendingProjections(ledger).length, 0);
+      const recordId = 'agent-lead-signed-worker-example-test';
+      const touchIds = [verified.event.id, drafted.event.id].map(id => 'revenue-event-' + id);
+      const readback = gunChild('read', { recordId, touchIds });
+      assert.equal(readback.record?.id, recordId);
+      assert.equal(readback.record.canonicalState, 'drafted');
+      assert.equal(readback.record.status, 'Lead');
+      assert.equal(Object.hasOwn(readback.record, 'lastPaymentAmountCents'), false);
+      for (const [i, touch] of readback.touches.entries()) {
+        assert.equal(touch?.id, touchIds[i]);
+        assert.equal(touch.recordId, recordId);
+      }
+      const replay = ingestFixture(retry.data.record);
+      assert.equal(replay.verified.replayed, true);
+      assert.equal(replay.drafted.replayed, true);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 1);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 2);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+      assert.equal((await projectPendingCrm(ledger, { write: async () => assert.fail('unexpected replay write') })).attempted, 0);
+    } finally { ledger.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
