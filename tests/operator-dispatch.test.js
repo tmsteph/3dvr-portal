@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
 import SEA from 'gun/sea.js';
 import { createOperatorDispatchHandler, REMOTE_QUEUE_SCRIPT } from '../src/operator-runtime/dispatch.js';
 import { createForkRecord, revokeFork } from '../src/agents/fork-contract.js';
@@ -205,4 +206,66 @@ test('a forked admin keeps dispatch access only while its fork is active and gra
 
   // The owner is not a fork child and is unaffected by fork records.
   assert.equal((await request(revoked.handler, enqueue)).statusCode, 202);
+});
+
+test('signed dispatch reaches the real private SQLite worker and reads a terminal receipt exactly once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'operator-signed-worker-'));
+  const dbPath = join(dir, 'queue.sqlite');
+  const require = createRequire(import.meta.url);
+  const queue = require('../apps/agent/thomas-agent/node/agent-task-queue.js');
+  const { runOnce } = require('../scripts/ops/operator-private-worker.cjs');
+  const options = { queueDb: dbPath, ownerAlias: '3dvr-managed', workerCapabilities: 'codex,node',
+    workerRiskClasses: 'read_only,draft,workspace_write', deviceId: 'synthetic-test-worker' };
+  const script = REMOTE_QUEUE_SCRIPT.replace(/if \[ -f .*?fi\n/, '')
+    .replace('cd "$HOME/.3dvr/portal/apps/agent"', 'cd "$TEST_QUEUE_DIR"')
+    .replace('/opt/node-v22/bin/node', '"$TEST_NODE"');
+  let executions = 0;
+  const text = 'Synthetic prospect draft only; no outreach or external changes.';
+  const receipt = 'SYNTHETIC: draft prepared; no outreach or payment.';
+  const handler = createOperatorDispatchHandler({ config, run: async input => {
+    const child = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
+      input: script, encoding: 'utf8', env: { ...process.env, TEST_QUEUE_DIR: dir, TEST_NODE: process.execPath,
+        THREEDVR_AGENT_QUEUE_STORE: 'sqlite', THREEDVR_AGENT_OWNER_ALIAS: '3dvr-managed',
+        THREEDVR_AGENT_WORKER_CAPABILITIES: 'codex,node', THREEDVR_AGENT_QUEUE_DB: dbPath }
+    });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  } });
+  const worker = {
+    listTasks: opts => queue.listTasks({ ...opts, ...options }),
+    canWorkerRunTask: (record, opts) => queue.canWorkerRunTask(record, { ...opts, ...options }),
+    runQueuedTask: (record, opts) => queue.runQueuedTask(record, { ...opts, ...options,
+      runAgentTaskImpl: async args => {
+        executions++;
+        assert.equal(args.at(-1), text);
+        return { ok: true, backend: 'codex', result: { stdout: receipt } };
+      }
+    })
+  };
+  try {
+    assert.deepEqual(worker.listTasks({ queueStore: 'sqlite', gunSync: false }), []);
+    const data = { action: 'enqueue', requestId: 'synthetic-signed-worker-123', text, title: 'Synthetic draft' };
+    const queued = await request(handler, data);
+    assert.equal(queued.statusCode, 202);
+    assert.equal(queued.data.record.status, 'queued');
+    assert.equal(await runOnce(worker), 1);
+    const status = await request(handler, { action: 'status', requestId: data.requestId });
+    assert.equal(status.statusCode, 200);
+    assert.equal(status.data.record.id, queued.data.record.id);
+    assert.equal(status.data.record.status, 'completed');
+    assert.equal(status.data.record.resultText, receipt);
+    assert.equal(status.data.record.workerDeviceId, 'synthetic-test-worker');
+    const retry = await request(handler, data);
+    assert.equal(retry.data.record.status, 'completed');
+    assert.equal(await runOnce(worker), 0);
+    assert.equal(executions, 1);
+    const db = new DatabaseSync(dbPath);
+    try {
+      const rows = db.prepare('SELECT status,record_json,claim_token FROM tasks WHERE owner_alias=?').all('3dvr-managed');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, 'completed');
+      assert.equal(JSON.parse(rows[0].record_json).resultText, receipt);
+      assert.equal(rows[0].claim_token, null);
+    } finally { db.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
