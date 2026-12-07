@@ -97,3 +97,16 @@ test('signup stores tags as a comma-separated string, never an array', () => {
   assert.match(app, /tags: 'crew-availability, early-access, waitlist'/);
   assert.doesNotMatch(app, /tags: \[/);
 });
+
+test('signup seals personal fields to the owner before storage', () => {
+  // Same Codex P1 pattern as Human API: the shared Gun roots are readable
+  // by any relay client, so the signup seals through the shared module.
+  const app = fs.readFileSync(
+    new URL('../crew-availability/app.js', import.meta.url),
+    'utf8'
+  );
+  assert.ok(app.includes("from '../intake/encrypted-intake.js'"));
+  assert.ok(app.includes('encryptIntakePayload'));
+  assert.ok(app.includes('intakeEncrypted: true'));
+  assert.ok(app.includes("buildIntakeId('lead-crew-availability')"));
+});

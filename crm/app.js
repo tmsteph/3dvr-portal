@@ -26,6 +26,7 @@ import {
   supportsDeviceContactPicker,
 } from '../src/contacts/import.js';
 import { buildOpportunityCaptureHref } from '../src/money-printer/opportunityLinks.js';
+import { decryptIntakePayload } from '../intake/encrypted-intake.js';
 import {
   PORTAL_OAUTH_AUTH_METHOD,
   PORTAL_OAUTH_CONTACTS_ROOT,
@@ -71,6 +72,70 @@ const crmIndex = Object.create(null);
 const draftIndex = new Map();
 const touchLogIndex = new Map();
 const conversationCaptureIndex = new Map();
+// Owner read path for sealed public intake (intake/encrypted-intake.js).
+// Public forms seal personal fields to the owner's SEA key before writing
+// to these shared Gun roots, so records arrive as ciphertext plus generic
+// metadata. When this CRM is signed in as the owner, decrypt the box in
+// memory only and merge the personal fields for display; the Gun record
+// itself is never rewritten with plaintext. A non-owner session simply
+// keeps the sealed placeholder.
+const intakeDecryptAttempts = new Set();
+function ownerSeaPair() {
+  const pair = user?._?.sea || user?.__?.sea || null;
+  return pair && pair.epub && pair.epriv ? pair : null;
+}
+async function hydrateSealedIntake(id, box, apply) {
+  if (!box || intakeDecryptAttempts.has(id)) return;
+  const pair = ownerSeaPair();
+  if (!pair || typeof Gun?.SEA?.decrypt !== 'function') return;
+  intakeDecryptAttempts.add(id);
+  const payload = await decryptIntakePayload(Gun.SEA, pair, box).catch(() => null);
+  if (payload) apply(payload);
+}
+function retrySealedIntakeHydration() {
+  intakeDecryptAttempts.clear();
+  Object.values(crmIndex).forEach(record => {
+    if (record?.intakeBox) {
+      hydrateSealedIntake(record.id, record.intakeBox, payload => mergeSealedIntake(record.id, payload));
+    }
+  });
+  touchLogIndex.forEach((entry, id) => {
+    if (entry?.intakeBox) {
+      hydrateSealedIntake(id, entry.intakeBox, payload => mergeSealedTouch(id, payload));
+    }
+  });
+}
+function mergeSealedIntake(id, payload) {
+  const current = crmIndex[id];
+  if (!current) return;
+  const merged = { ...current, intakeDecrypted: true };
+  for (const field of ['name', 'email', 'company', 'role', 'notes']) {
+    if (payload[field]) merged[field] = payload[field];
+  }
+  crmIndex[id] = merged;
+  cacheCrmRecord(merged);
+  scheduleRender();
+}
+function mergeSealedTouch(id, payload) {
+  const current = touchLogIndex.get(id);
+  if (!current) return;
+  touchLogIndex.set(id, {
+    ...current,
+    intakeDecrypted: true,
+    contactName: payload.contactName || current.contactName || '',
+    contactEmail: payload.contactEmail || current.contactEmail || '',
+    message: payload.message || current.message || '',
+    note: payload.note || current.note || ''
+  });
+  renderWeeklyChallenge();
+  renderSalesMoves();
+  if (state.detailId) {
+    const currentRecord = sanitizeCrmRecord(crmIndex[state.detailId] || state.board.index[state.detailId] || {});
+    if (currentRecord.id) {
+      renderTimeline(currentRecord);
+    }
+  }
+}
 const duplicateSummaryById = new Map();
 const CRM_LOCAL_RECORDS_KEY = 'portal-crm-local-records-v1';
 const CRM_LOCAL_CONVERSATION_CAPTURES_KEY = 'portal-crm-local-conversation-captures-v1';
@@ -3662,6 +3727,8 @@ function startSync() {
     user.auth(alias, password, ack => {
       if (ack && ack.err) {
         console.warn('CRM auth failed', ack.err);
+      } else {
+        retrySealedIntakeHydration();
       }
     });
   }
@@ -3714,6 +3781,9 @@ function startSync() {
         touchTypeLabel: data.touchTypeLabel || getTouchTypeLabel(data.touchType || ''),
         draftType: String(data.draftType || '').trim(),
       });
+      if (data.intakeBox) {
+        hydrateSealedIntake(id, data.intakeBox, payload => mergeSealedTouch(id, payload));
+      }
     }
     renderWeeklyChallenge();
     renderSalesMoves();
@@ -3747,6 +3817,9 @@ function startSync() {
       const sanitized = sanitizeCrmRecord(data);
       crmIndex[id] = { ...(crmIndex[id] || {}), ...sanitized, id };
       cacheCrmRecord(crmIndex[id]);
+      if (sanitized.intakeBox) {
+        hydrateSealedIntake(id, sanitized.intakeBox, payload => mergeSealedIntake(id, payload));
+      }
     }
     scheduleRender();
   });

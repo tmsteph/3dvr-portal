@@ -62,3 +62,19 @@ test('job requests write to the shared Gun CRM with the human-api shape', () => 
   assert.ok(appSource.includes("source: 'human-api'"));
   assert.ok(appSource.includes("tags: 'human-api, job-request'"));
 });
+
+test('job requests and registrations are sealed to the owner before storage', () => {
+  // Codex P1 on PR #4141: submissions used to publish name, contact, task,
+  // location, and schedule unencrypted under the shared Gun roots. The
+  // forms now seal personal fields through intake/encrypted-intake.js and
+  // store only ciphertext plus generic metadata.
+  assert.ok(appSource.includes("from '../intake/encrypted-intake.js'"));
+  assert.ok(appSource.includes('encryptIntakePayload'));
+  assert.ok(appSource.includes('intakeEncrypted: true'));
+  assert.ok(appSource.includes("name: 'Encrypted job request'"));
+  assert.ok(appSource.includes("name: 'Encrypted labor registration'"));
+  // Unique per-submission ids: a repeat request must not overwrite the
+  // earlier one (Codex P2 on PRs #4141 and #4144).
+  assert.ok(appSource.includes("buildIntakeId('lead-human-api')"));
+  assert.ok(appSource.includes("buildIntakeId('lead-human-api-labor')"));
+});

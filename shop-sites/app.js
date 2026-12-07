@@ -1,7 +1,16 @@
 // Shop Sites early-access signup.
 // Stores signups in the same Gun CRM the free page and Crew Availability
-// use ('3dvr-crm' records plus the 'crm-touch-log' touch log). If Gun is
-// unreachable, falls back to a prepared email so the signup is never lost.
+// use ('3dvr-crm' records plus the 'crm-touch-log' touch log), with every
+// personal field sealed to the portal owner first (see
+// intake/encrypted-intake.js): the shared Gun roots are readable by any
+// relay client, so names and contacts never touch Gun in plaintext. If Gun
+// is unreachable or sealing fails, falls back to a prepared email so the
+// signup is never lost.
+import {
+  INTAKE_SEALED_NOTE,
+  buildIntakeId,
+  encryptIntakePayload
+} from '../intake/encrypted-intake.js';
 const form = document.querySelector('#shopSignup');
 const status = document.querySelector('#signup-status');
 const mailtoLink = document.querySelector('#mailtoLink');
@@ -19,15 +28,6 @@ const touchLogRoot = gun?.get('3dvr-portal')?.get(TOUCH_LOG_NODE) || null;
 function valueFor(formData, key, fallback = '') {
   const value = String(formData.get(key) || '').trim();
   return value || fallback;
-}
-
-function slug(value) {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'shop';
 }
 
 function putGun(node, payload) {
@@ -57,14 +57,29 @@ async function saveSignup(formData) {
   const shopType = valueFor(formData, 'shopType', 'Local shop');
   const city = valueFor(formData, 'city');
   const now = new Date().toISOString();
-  const id = `lead-shop-sites-${slug(email || shop)}`;
-  const record = {
-    id,
-    recordType: 'business',
+  const id = buildIntakeId('lead-shop-sites');
+  const notes = [
+    'Inbound Shop Sites early-access signup',
+    `Shop: ${shop}`,
+    `Shop type: ${shopType}`,
+    city ? `City: ${city}` : null
+  ].filter(Boolean).join('\n');
+  const box = await encryptIntakePayload(Gun.SEA, {
     name,
     email,
     company: shop,
     role: shopType,
+    notes
+  });
+  const record = {
+    id,
+    recordType: 'business',
+    name: 'Encrypted shop signup',
+    email: '',
+    company: 'Encrypted shop signup',
+    role: 'Shop Sites signup',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(box),
     // The CRM stores tags as one comma-separated string (see crm/app.js);
     // Gun rejects raw arrays in a put, so never pass an array here.
     tags: 'shop-sites, early-access, waitlist',
@@ -77,24 +92,27 @@ async function saveSignup(formData) {
     activityCount: 1,
     created: now,
     updated: now,
-    notes: [
-      'Inbound Shop Sites early-access signup',
-      `Shop: ${shop}`,
-      `Shop type: ${shopType}`,
-      city ? `City: ${city}` : null
-    ].filter(Boolean).join('\n')
+    notes: INTAKE_SEALED_NOTE
   };
-  const touch = {
-    id: `touch-shop-sites-${slug(email || shop)}-${Date.now()}`,
-    recordId: id,
+  const touchBox = await encryptIntakePayload(Gun.SEA, {
     contactName: name,
     contactEmail: email,
+    note: notes,
+    message: JSON.stringify({ name, email, shop, shopType, city })
+  });
+  const touch = {
+    id: buildIntakeId('touch-shop-sites'),
+    recordId: id,
+    contactName: '',
+    contactEmail: '',
     type: 'inbound',
     channel: 'shop-sites',
     source: 'shop-sites',
     summary: 'Joined the Shop Sites early-access list.',
     outcome: 'Waitlist signup captured.',
-    message: JSON.stringify({ name, email, shop, shopType, city }),
+    message: '',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(touchBox),
     created: now,
     updated: now
   };
