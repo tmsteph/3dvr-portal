@@ -19,17 +19,11 @@ case "$MODE" in
   loop)
     shift || true
     cd "$ROOT"
-    dry_run="no"
-    for arg in "$@"; do
-      [ "$arg" = "--dry-run" ] && dry_run="yes"
-    done
+    # Historical CSV claims are not reconciled receipts. Keep the loop useful
+    # for research and drafts, but never import or publish them automatically.
     "$SCRIPT_DIR/ask-autopilot" "$@"
-    if [ "$dry_run" = "yes" ]; then
-      "$SCRIPT_DIR/ask-crm-sync" --dry-run
-      exec node "$ROOT/node/sales-summary.js"
-    fi
-    "$SCRIPT_DIR/ask-crm-sync"
-    exec node "$ROOT/node/sales-summary.js" publish
+    "$SCRIPT_DIR/ask-crm-sync" --dry-run
+    exec node "$ROOT/node/sales-summary.js"
     ;;
   website)
     printf '%s\n' \
