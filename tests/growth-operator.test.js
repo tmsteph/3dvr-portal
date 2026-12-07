@@ -116,3 +116,26 @@ test('growth operator is discoverable from the simplified portal and email opera
   assert.ok(revenueIndex < growthIndex, 'Growth Operator should render after Revenue Desk');
   assert.ok(growthIndex < forgeIndex, 'Growth Operator should render before Forge');
 });
+
+
+test('growth operator invalidates approval when the exact outgoing payload changes', async () => {
+  const js = await readFile(new URL('app.js', baseDir), 'utf8');
+  const { runInNewContext } = await import('node:vm');
+  const api = runInNewContext(js + '\n;({ normalizeItem, approvalPayload, hasCurrentApproval, sendApprovedEmail });', {
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    window: { localStorage: { getItem: () => null }, addEventListener: () => {} },
+    fetch: () => { throw new Error('unexpected network'); }
+  });
+  const draft = { id: 'fixture', name: 'Example', email: 'example@example.test', lane: 'lead', stage: 'approved', draft: 'Original draft', approvedAt: '2026-12-06' };
+  assert.equal(api.normalizeItem(draft).stage, 'drafted');
+  const approved = { ...draft, approvedPayload: api.approvalPayload(draft) };
+  assert.equal(api.hasCurrentApproval(api.normalizeItem(approved)), true);
+  for (const patch of [{ draft: 'Changed' }, { email: 'other@example.test' }, { name: 'Other subject' }, { id: 'another' }, { draft: '' }, { approvedAt: '' }]) {
+    const item = api.normalizeItem({ ...approved, ...patch });
+    assert.equal(item.stage, 'drafted');
+    assert.equal(item.approvedPayload, '');
+    assert.equal(item.approvedAt, '');
+    assert.equal(api.hasCurrentApproval(item), false);
+  }
+  assert.equal(api.hasCurrentApproval(api.normalizeItem({ ...approved, context: 'Unrelated metadata' })), true);
+});
