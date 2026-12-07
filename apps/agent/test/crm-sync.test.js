@@ -243,3 +243,36 @@ test('normalizeEmail strips mailto and rejects non-email contacts', () => {
   assert.equal(normalizeEmail('mailto:Owner@Example.com'), 'owner@example.com');
   assert.equal(normalizeEmail('https://example.com/contact'), '');
 });
+
+test('writeCrmSync rejects missing, negative and ambiguous Gun acknowledgements independently', async () => {
+  const payload = { records: [{ id: 'fixture-record' }], touches: [{ id: 'fixture-touch' }] };
+  const root = ack => ({ get: () => ({ put: (_, callback) => callback(ack) }) });
+  const positive = { ok: 1 };
+  for (const ack of [undefined, null, {}, { ok: false }, { ok: 0 }, { ok: '1' },
+    { ok: {} }, { ok: { '': 0 } }, { ok: { '': 1, extra: 1 } }, { ok: 1, err: 'fixture failure' }]) {
+    for (const kind of ['record', 'touch']) {
+      const result = await writeCrmSync(payload, {
+        crmRoot: root(kind === 'record' ? ack : positive),
+        touchRoot: root(kind === 'touch' ? ack : positive),
+        timeoutMs: 100,
+      });
+      assert.equal(result.records, kind === 'record' ? 0 : 1);
+      assert.equal(result.touches, kind === 'touch' ? 0 : 1);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0], new RegExp('^' + kind + ' fixture-' + kind + ':'));
+    }
+  }
+  for (const ack of [{ ok: true }, { ok: 1 }, { ok: { '': 1 } }]) {
+    assert.deepEqual(await writeCrmSync(payload, {
+      crmRoot: root(ack), touchRoot: root(ack), timeoutMs: 100,
+    }), { records: 1, touches: 1, errors: [] });
+  }
+});
+
+test('writeCrmSync does not count a missing callback as a successful write', async () => {
+  const silent = { get: () => ({ put() {} }) };
+  const result = await writeCrmSync({ records: [{ id: 'fixture' }], touches: [] }, {
+    crmRoot: silent, touchRoot: silent, timeoutMs: 10,
+  });
+  assert.deepEqual(result, { records: 0, touches: 0, errors: ['record fixture: crm sync write timeout'] });
+});
