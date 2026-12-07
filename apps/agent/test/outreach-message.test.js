@@ -447,3 +447,20 @@ test('legacy ask-send rejects unapproved sends and draft marking before reading 
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('direct outreach email CLI refuses unapproved delivery before DNS or transport', async () => {
+  const script = path.join(root, 'thomas-agent', 'node', 'send-outreach-email.js');
+  await assert.rejects(
+    run(process.execPath, [script, '--to', 'owner@example.invalid', '--subject', 'Synthetic test', '--text', 'Synthetic draft'], {
+      THREEDVR_OUTREACH_EMAIL_TRANSPORT: 'portal',
+      THREEDVR_OUTREACH_EMAIL_ENDPOINT: 'http://127.0.0.1:1',
+      THREEDVR_OUTREACH_EMAIL_TOKEN: 'synthetic-test-token',
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Direct outreach email disabled: independent message approval required/);
+      assert.doesNotMatch(error.stdout, /Sent outreach email/);
+      return true;
+    },
+  );
+});
