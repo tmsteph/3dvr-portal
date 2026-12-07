@@ -13,6 +13,7 @@ async function deliverProspect(db, input = {}, send) {
       prospect: getProspect(db, input.prospectId),
       replayed: true,
       error,
+      deliveryUncertain: reserved.attempt.status === 'in_flight',
       attempt: reserved.attempt,
     };
   }
@@ -20,16 +21,17 @@ async function deliverProspect(db, input = {}, send) {
   try {
     receipt = await send();
     if (!receipt || receipt.acknowledged !== true) throw new Error('Sender did not return an acknowledgement');
-  } catch (error) {
-    const failed = transitionProspect(db, {
-      prospectId: input.prospectId,
-      toState: 'failed',
-      type: 'delivery_failed',
-      idempotencyKey: `delivery:${attemptId}:failed`,
-      payload: { error: String(error?.message || error) },
-    });
-    finishDeliveryAttempt(db, { attemptId, status: 'failed', error: String(error?.message || error) });
-    return { ...failed, error: String(error?.message || error) };
+  } catch {
+    // A timeout, exception or missing acknowledgement is not proof that the
+    // provider rejected delivery. Keep the durable reservation in flight.
+    // No current sender supplies independently verified non-delivery evidence.
+    return {
+      prospect: getProspect(db, input.prospectId),
+      replayed: false,
+      deliveryUncertain: true,
+      error: 'Delivery acknowledgement uncertain; reconciliation required',
+      attempt: reserved.attempt,
+    };
   }
   try {
     const sent = transitionProspect(db, {
@@ -46,11 +48,12 @@ async function deliverProspect(db, input = {}, send) {
       transport: receipt.transport,
     });
     return { ...sent, attempt: reserved.attempt };
-  } catch (error) {
+  } catch {
     return {
       prospect: getProspect(db, input.prospectId),
       replayed: false,
-      error: `Sender acknowledged but ledger finalization failed: ${error?.message || error}`,
+      deliveryUncertain: true,
+      error: 'Sender acknowledged but ledger finalization failed; reconciliation required',
       attempt: reserved.attempt,
     };
   }

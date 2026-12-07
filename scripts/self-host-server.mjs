@@ -480,6 +480,8 @@ const server = createServer(async (req, res) => {
   }
 
   if (url.pathname === '/api/operator-task') {
+    // Preserve private caching policy even when parsing fails or standby rejects dispatch.
+    res.setHeader('Cache-Control', 'private, no-store');
     if (STANDBY_MODE) return json(res, 503, { ok:false,error:'Primary task service unavailable.' });
     return runJsonApiHandler(operatorDispatchHandler, req, res, url, { errorMessage:'Task service failed' });
   }

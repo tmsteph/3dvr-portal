@@ -124,7 +124,7 @@ async function probeRecipientAddress(to, { resolveMxImpl = dns.resolveMx } = {})
   };
 }
 
-async function sendViaPortal(options) {
+async function sendViaPortal(options, { fetchImpl = fetch } = {}) {
   if (!DEFAULT_PORTAL_EMAIL_ENDPOINT) {
     throw new Error('THREEDVR_OUTREACH_EMAIL_ENDPOINT is not configured.');
   }
@@ -133,8 +133,9 @@ async function sendViaPortal(options) {
   }
 
   const senderEmail = DEFAULT_GMAIL_USER;
-  const response = await fetch(DEFAULT_PORTAL_EMAIL_ENDPOINT, {
+  const response = await fetchImpl(DEFAULT_PORTAL_EMAIL_ENDPOINT, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${DEFAULT_PORTAL_EMAIL_TOKEN}`,
@@ -156,6 +157,13 @@ async function sendViaPortal(options) {
   if (!response.ok) {
     throw new Error(payload?.error || `Portal outreach email failed: ${response.status}`);
   }
+  // HTTP success alone may be a proxy page, wrong route or empty response.
+  // A matching receipt is evidence of portal acknowledgement, not inbox delivery.
+  if (payload?.success !== true || payload.mode !== 'lead-outreach'
+      || (options.idempotencyKey && payload.idempotencyKey !== options.idempotencyKey)) {
+    throw new Error('Portal outreach acknowledgement missing or mismatched');
+  }
+  return { acknowledged: true, transport: 'portal', idempotencyKey: payload.idempotencyKey || '' };
 }
 
 async function probeAndReport(options) {

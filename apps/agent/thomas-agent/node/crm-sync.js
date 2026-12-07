@@ -384,7 +384,13 @@ function putGun(node, payload, timeoutMs = DEFAULT_WRITE_TIMEOUT_MS) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(ack || { ok: true });
+      // Gun may acknowledge a batch with a scalar or an aggregate OK object.
+      // Missing or negative acknowledgement must not count as a successful write.
+      const ok = ack?.ok;
+      const positive = value => value === true || (typeof value === 'number' && Number.isFinite(value) && value > 0);
+      const acknowledged = positive(ok) || (ok && typeof ok === 'object' && !Array.isArray(ok)
+        && Object.values(ok).some(positive));
+      resolve(ack?.err ? ack : acknowledged ? ack : { err: 'crm sync write not acknowledged' });
     });
   });
 }
@@ -466,13 +472,17 @@ async function cli(argv = process.argv.slice(2)) {
     console.log(`Usage:
   ask-crm-sync [--dry-run] [--limit 20] [--no-outreach-log] [--include-all]
 
-Writes local 3dvr-agent leads into:
-  - 3dvr-crm/<recordId>
-  - 3dvr-portal/crm-touch-log/<touchId>
-
-By default, noisy/test/failed rows and weak scraped leads are skipped so the
-portal CRM stays useful. Use --include-all for a full import.`);
+Previews legacy local leads and outreach history only. The canonical revenue
+ledger projector owns CRM writes on this branch. Use --dry-run to inspect
+candidate records; --include-all includes otherwise filtered rows in the preview.`);
     return;
+  }
+
+  // Legacy CSV rows can overwrite canonical paid/opt-out state in Gun.
+  // Fence this entry point before reading files or opening a relay. The
+  // server-owned revenue projector still uses writeCrmSync directly.
+  if (!options.dryRun) {
+    throw new Error('Legacy CRM sync is preview-only; use --dry-run. Canonical ledger projection owns CRM writes.');
   }
 
   const leads = readLeads(options.leadsFile);
@@ -487,17 +497,7 @@ portal CRM stays useful. Use --include-all for a full import.`);
   });
   printPreview(payload);
 
-  if (options.dryRun) {
-    console.log('CRM sync dry-run only.');
-    return;
-  }
-
-  const result = await writeCrmSync(payload);
-  if (result.errors.length) {
-    console.warn(`CRM sync completed with ${result.errors.length} warning(s).`);
-    result.errors.slice(0, 5).forEach((error) => console.warn(`- ${error}`));
-  }
-  console.log(`CRM sync wrote ${result.records} record(s) and ${result.touches} touch log item(s).`);
+  console.log('CRM sync dry-run only.');
 }
 
 module.exports = {

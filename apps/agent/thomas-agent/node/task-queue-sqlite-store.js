@@ -64,14 +64,16 @@ function parseRecord(row) {
 }
 
 function writeTask(record, options = {}) {
+  if (options.queueSource === 'operator-http') throw new Error('Signed HTTP provenance is reserved for authenticated admission');
   return withDatabase(options, (db) => {
-    db.prepare(`
+    const result = db.prepare(`
       INSERT INTO tasks (owner_alias, id, status, updated_at, record_json, source)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(owner_alias, id) DO UPDATE SET
         status = excluded.status,
         updated_at = excluded.updated_at,
         record_json = excluded.record_json
+      WHERE tasks.source != 'operator-http'
     `).run(
       ownerAlias(options),
       String(record.id),
@@ -80,6 +82,7 @@ function writeTask(record, options = {}) {
       JSON.stringify(record),
       options.queueSource || 'sqlite',
     );
+    if (!result.changes) throw new Error('Signed HTTP tasks require the native claim lifecycle');
     return record;
   });
 }
@@ -97,7 +100,8 @@ function importTask(record, options = {}) {
         source = 'gun',
         claim_token = NULL,
         claim_expires_at = NULL
-      WHERE (tasks.claim_token IS NULL OR tasks.claim_expires_at <= ?)
+      WHERE tasks.source != 'operator-http'
+        AND (tasks.claim_token IS NULL OR tasks.claim_expires_at <= ?)
         AND excluded.updated_at > tasks.updated_at
     `).run(
       ownerAlias(options),
@@ -259,17 +263,20 @@ function finishTask(id, claimToken, record, options = {}) {
     try {
       const stored = db.prepare('SELECT record_json, claim_expires_at FROM tasks WHERE owner_alias = ? AND id = ? AND claim_token = ? AND status = ?')
         .get(ownerAlias(options), String(id), claimToken, 'running');
-      const goal = stored ? JSON.parse(stored.record_json).goal : null;
+      const storedRecord = stored ? JSON.parse(stored.record_json) : null;
+      const goal = storedRecord?.goal;
+      // Proposal receipts must come from a worker with a live lease, even
+      // when no goal checkpoint exists. Never accept an expired draft result.
+      if (stored && (goal || storedRecord.backend === 'local-plan')
+        && stored.claim_expires_at <= (options.now ?? Date.now())) {
+        db.exec('ROLLBACK');
+        return false;
+      }
       if (goal) {
-        if (stored.claim_expires_at <= (options.now ?? Date.now())) {
-          db.exec('ROLLBACK');
-          return false;
-        }
         if (['completed', 'complete', 'done', 'success', 'succeeded'].includes(record.status) && goal.status !== 'complete') {
           db.exec('ROLLBACK');
           return false;
         }
-        const storedRecord = JSON.parse(stored.record_json);
         const candidates = [record.updatedAt, storedRecord.updatedAt, new Date(options.now ?? Date.now()).toISOString()];
         const updatedAt = candidates.filter(value => Number.isFinite(Date.parse(value)))
           .reduce((latest, value) => Date.parse(value) > Date.parse(latest) ? value : latest);

@@ -145,6 +145,10 @@ function normalizeTaskRecord(record = {}) {
     status: normalizeText(record.status) || 'queued',
     createdAt: normalizeText(record.createdAt) || nowIso(),
     updatedAt: normalizeText(record.updatedAt) || nowIso(),
+    // Preserve observed lifecycle timestamps across claim/terminal normalization.
+    // Do not invent timestamps for legacy or queued records.
+    ...(Number.isFinite(Date.parse(record.startedAt)) ? { startedAt: record.startedAt } : {}),
+    ...(Number.isFinite(Date.parse(record.completedAt)) ? { completedAt: record.completedAt } : {}),
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
@@ -284,6 +288,12 @@ function requiredWorkerCapabilities(record = {}) {
 
 function canWorkerRunTask(record = {}, options = {}) {
   const profile = workerProfile(options);
+  // A local draft is eligible only when admitted by the signed HTTP queue.
+  // An ID prefix alone does not establish provenance for later CRM handoff.
+  if (normalizeText(record.backend).toLowerCase() === 'local-plan'
+    && (queueStore(options) !== 'sqlite' || record.queueSource !== 'operator-http')) {
+    return { ok: false, reason: 'local planning requires signed HTTP queue provenance', profile };
+  }
   const required = requiredWorkerCapabilities(record);
   const missingCapabilities = required.filter(capability => !profile.capabilities.includes(capability));
   if (missingCapabilities.length) {
@@ -400,7 +410,12 @@ async function runQueuedTask(record, options = {}) {
         backend: 'health',
         result: { stdout: '3dvr-worker-ok' },
       };
+    } else if (normalizeText(claimed.backend).toLowerCase() === 'local-plan') {
+      // Never enter Codex or the generic orchestrator for a local-plan record,
+      // even if an executor hook is supplied or the model is unavailable.
+      result = await require('./operator-local-plan-task').runOperatorLocalPlanTask(claimed);
     } else if (claimed.id?.startsWith('operator-http-') && !options.runAgentTaskImpl) {
+      if (claimed.backend !== 'codex') throw new Error('Unsupported private task backend');
       result = await require('./operator-codex-task').runOperatorCodexTask(claimed);
     } else {
       const runAgentTaskImpl = options.runAgentTaskImpl || require('./task-orchestrator').runAgentTask;
