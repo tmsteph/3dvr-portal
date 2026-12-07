@@ -1,10 +1,8 @@
-const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 
 const { buildOutreachDraft } = require('./outreach-draft');
 const { readRows } = require('./lead-enrich');
-const { appendOutreachLog } = require('./outreach-log');
 const { routeFromContact, routeLabel } = require('./lead-route');
 const {
   DEFAULT_MAX_WAIT_MS,
@@ -15,7 +13,6 @@ const {
 } = require('./contact-form-core');
 const { ADAPTERS, selectAdapter } = require('./form-adapters');
 const { detectHumanChallenge, humanChallengeResult } = require('./human-challenge');
-const { domainDecision, enforcementEnabled, recordSuppression } = require('../../../../src/outreach/suppression.cjs');
 
 const DEFAULT_NAME = 'Thomas';
 const DEFAULT_COMPANY = '3DVR';
@@ -70,10 +67,8 @@ function usage() {
 Examples:
   ask-form "Dark Horse Coffee Roasters"
   ask-form --dry-run "Dark Horse Coffee Roasters"
-  ask-form --submit "Dark Horse Coffee Roasters"
 
-Dry run previews the form route and draft without launching a browser.
-Submit mode can also use requestSubmit() when a safe form has no visible submit button.
+All invocations are preview-only; direct submission and contacted marking require independent approval.
 
 Environment:
   THREEDVR_LEADS_FILE       leads CSV path
@@ -110,8 +105,7 @@ function parseArgs(argv) {
     } else if (arg === '-h' || arg === '--help') {
       options.help = true;
     } else if (!arg.startsWith('-') && !options.name) {
-      options.name = [arg, ...argv.slice(index + 1)].join(' ');
-      break;
+      options.name = arg;
     } else if (!arg.startsWith('-')) {
       options.name = [options.name, arg].filter(Boolean).join(' ');
     } else {
@@ -230,11 +224,16 @@ async function fillContactForm(page, lead, message, options = {}) {
   };
 }
 
-async function runFormCommand(argv = process.argv.slice(2), runtime = {}) {
+async function runFormCommand(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
     usage();
     return 0;
+  }
+  // Flags are not authenticated approval. No browser navigation, form filling,
+  // submission, or CRM mutation from this legacy command.
+  if (options.submit || options.mark) {
+    throw new Error('Direct form outreach disabled: independent message approval required.');
   }
 
   const leadsFile = process.env.THREEDVR_LEADS_FILE || path.join(__dirname, '..', 'leads.csv');
@@ -243,160 +242,38 @@ async function runFormCommand(argv = process.argv.slice(2), runtime = {}) {
   if (!lead) {
     throw new Error('No usable lead found for form outreach.');
   }
-
   const draft = await buildLeadMessageDraft(lead, {
     offer: options.offer,
-    messageMode: options.template ? 'template' : undefined,
+    messageMode: 'template',
   });
-  const message = draft.text;
   const pageUrl = siteUrlForLead(lead);
   if (!pageUrl) {
     throw new Error(`Lead "${lead.name}" does not include a page URL to open.`);
   }
-
   const route = routeLabelForLead({ ...lead, contact: pageUrl });
-  let businessDomain = '';
-  try { businessDomain = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch {}
-  if (options.submit && !options.dryRun && enforcementEnabled(process.env, true) && businessDomain) {
-    const decision = domainDecision(businessDomain);
-    if (!decision.allowed) {
-      throw new Error(`Cold form outreach blocked [${decision.code}]: ${decision.reason}`);
-    }
-  }
-  if (options.dryRun && !runtime.page && !runtime.browser && !runtime.context) {
-    console.log('FORM PREVIEW');
-    console.log(`Name: ${lead.name}`);
-    console.log(`Site: ${lead.link}`);
-    console.log(`Contact: ${lead.contact}`);
-    console.log(`Route: ${route}`);
-    console.log(`Adapter: preview`);
-    console.log(`Target: ${pageUrl}`);
-    console.log('Mode: preview');
-    console.log();
-    console.log(message);
-    console.log();
-    console.log('Filled fields: none');
-    console.log('Screenshot: not captured');
-    console.log('Submitted: no');
-    return {
-      adapterId: 'preview',
-      route,
-      targetUrl: pageUrl,
-      screenshotPath: '',
-      filled: [],
-      submitted: false,
-      preview: true,
-    };
-  }
-
-  let browser = runtime.browser || null;
-  let context = runtime.context || null;
-  let page = runtime.page || null;
-
-  if (!page) {
-    const browserTool = runtime.playwright || loadPlaywright();
-    const executablePath = resolveBrowserExecutablePath(runtime);
-    const headlessEnv = process.env.THREEDVR_PLAYWRIGHT_HEADLESS;
-    const defaultHeadless = headlessEnv === undefined
-      ? true
-      : !/^(0|false|no|off)$/i.test(String(headlessEnv).trim());
-    try {
-      browser = browser || await browserTool.chromium.launch({
-        headless: runtime.headless !== undefined ? runtime.headless : defaultHeadless,
-        executablePath: executablePath || undefined,
-        args: runtime.args || ['--no-sandbox', '--disable-setuid-sandbox'],
-      });
-    } catch (error) {
-      throw new Error([
-        'Unable to launch a browser for ask-form.',
-        'Install the full `playwright` package and browser binaries, or use `ask-form --dry-run` for a preview-only run.',
-        executablePath ? `Configured executable path: ${executablePath}` : '',
-        error?.message ? `Underlying error: ${error.message}` : '',
-      ].filter(Boolean).join(' '));
-    }
-    context = context || await browser.newContext();
-    page = await context.newPage();
-  }
-
-  const result = await fillContactForm(page, lead, message, {
-    submit: options.submit && !options.dryRun,
-    targetUrl: pageUrl,
-    pageAlreadyLoaded: true,
-    screenshotPath: runtime.screenshotPath,
-    adapter: runtime.adapter,
-    allowThirdPartyForm: route === 'form',
-    draftSource: draft.source,
-  });
-
-  console.log('FORM READY');
+  console.log('FORM PREVIEW');
   console.log(`Name: ${lead.name}`);
   console.log(`Site: ${lead.link}`);
   console.log(`Contact: ${lead.contact}`);
-  console.log(`Route: ${result.route}`);
-  console.log(`Adapter: ${result.adapterId || 'generic-html-form'}`);
-  console.log(`Target: ${result.targetUrl}`);
-  console.log(`Mode: ${options.submit && !options.dryRun ? 'submit' : 'review'}`);
+  console.log(`Route: ${route}`);
+  console.log('Adapter: preview');
+  console.log(`Target: ${pageUrl}`);
+  console.log('Mode: preview');
   console.log();
-  console.log(message);
+  console.log(draft.text);
   console.log();
-  console.log(`Filled fields: ${result.filled.map((item) => `${item.role} -> ${item.label}`).join(', ') || 'none'}`);
-  console.log(`Screenshot: ${result.screenshotPath}`);
-  if (result.requiresHuman) {
-    console.log(`Human verification: required (${result.challenge?.kind || 'challenge'})`);
-    console.log('Action: keep this browser session and hand it to the owner; resume after the challenge is solved.');
-  }
-  if (result.submissionMethod) {
-    console.log(`Submission: ${result.submissionMethod}`);
-  }
-  if (result.submitted) {
-    console.log('Submitted: yes');
-  } else {
-    console.log('Submitted: no');
-  }
-  if (route !== 'form') {
-    console.log(`Lead route: ${route}`);
-  }
-
-  if (options.mark && result.submitted && runtime.markLead !== false) {
-    const track = runtime.track || path.join(__dirname, '..', 'scripts', 'ask-track');
-    execFileSync(track, ['contact', lead.name, 'route=form'], { stdio: 'inherit' });
-  }
-
-  if (result.submitted) {
-    if (businessDomain && enforcementEnabled(process.env, true)) {
-      recordSuppression(businessDomain, {
-        scope: 'domain',
-        source: '3dvr-form-outbound',
-        sourceAccount: DEFAULT_EMAIL,
-        reason: 'Business has already been contacted through a 3DVR form submission.',
-        evidence: result.targetUrl || pageUrl,
-      });
-    }
-    appendOutreachLog({
-      kind: 'form',
-      status: 'submitted',
-      source: draft.source || 'unknown',
-      name: lead.name,
-      site: lead.link,
-      contact: lead.contact,
-      route: result.route,
-      body: message,
-      adapter: result.adapterId || '',
-      targetUrl: result.targetUrl,
-      screenshotPath: result.screenshotPath,
-      submitted: true,
-      note: options.mark ? 'marked-contacted' : '',
-    });
-  }
-
-  if (!runtime.browser && browser && typeof browser.close === 'function') {
-    await browser.close();
-  }
-  if (!runtime.context && context && typeof context.close === 'function') {
-    await context.close();
-  }
-
-  return result;
+  console.log('Filled fields: none');
+  console.log('Screenshot: not captured');
+  console.log('Submitted: no');
+  return {
+    adapterId: 'preview',
+    route,
+    targetUrl: pageUrl,
+    screenshotPath: '',
+    filled: [],
+    submitted: false,
+    preview: true,
+  };
 }
 
 module.exports = {
