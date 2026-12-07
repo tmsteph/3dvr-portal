@@ -44,8 +44,16 @@ function paymentReceiptFor(event = {}) {
   };
 }
 
-function recordFor(prospect, event, now) {
+function recordFor(prospect, event, now, options = {}) {
   const paymentReceipt = paymentReceiptFor(event);
+  // A ledger event label and amount are not independent payment evidence.
+  // Only a trusted server dependency may reconcile the exact prospect/event
+  // and parsed receipt against the existing provider payment record.
+  if (event.type === 'payment_succeeded' && (!paymentReceipt
+    || typeof options.verifyPayment !== 'function'
+    || options.verifyPayment({ prospect, event, receipt: paymentReceipt }) !== true)) {
+    throw new Error('Independently verified payment receipt required for CRM projection');
+  }
   const crmStatus = paymentReceipt ? 'Paid Customer' : ({
     prospect: 'Lead', verified: 'Lead', drafted: 'Lead', eligible: 'Lead',
     sent: 'Warm - Waiting', replied: 'Warm - Discovery', bounced: 'Lost',
@@ -118,7 +126,7 @@ async function projectPendingCrm(db, options = {}) {
     try {
       if (!(prospect && event)) throw new Error('Projection references missing canonical data');
       const now = new Date().toISOString();
-      const response = await write({ records: [recordFor(prospect, event, now)], touches: [touchFor(prospect, event, now)] }, writeOptions);
+      const response = await write({ records: [recordFor(prospect, event, now, { verifyPayment: options.verifyPayment })], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
       // A resolved promise alone is not proof that both projection writes completed.
       if (!Array.isArray(response?.errors) || response.records !== 1 || response.touches !== 1) {
