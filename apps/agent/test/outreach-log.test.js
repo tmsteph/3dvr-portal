@@ -179,7 +179,7 @@ test('ask-track failures shows non-success log entries', () => {
   }
 });
 
-test('ask-track failed updates the lead status with a stable temp file', () => {
+test('ask-track nurture updates the lead status with a stable temp file', () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-outreach-failed-'));
   const leadsPath = path.join(tmp, 'leads.csv');
   writeFileSync(
@@ -188,7 +188,7 @@ test('ask-track failed updates the lead status with a stable temp file', () => {
   );
 
   try {
-    const output = execFileSync(askTrack, ['failed', 'Bad Lead'], {
+    const output = execFileSync(askTrack, ['nurture', 'Bad Lead'], {
       env: {
         ...process.env,
         THREEDVR_LEADS_FILE: leadsPath,
@@ -197,8 +197,8 @@ test('ask-track failed updates the lead status with a stable temp file', () => {
     });
     const leadsText = readFileSync(leadsPath, 'utf8');
 
-    assert.match(output, /Failed: Bad Lead/);
-    assert.match(leadsText, /Bad Lead,https:\/\/bad\.example,mailto:bad@example\.com,failed,2026-05-06,opener/);
+    assert.match(output, /Nurture: Bad Lead/);
+    assert.match(leadsText, /Bad Lead,https:\/\/bad\.example,mailto:bad@example\.com,nurture,2026-05-06,opener/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
