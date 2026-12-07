@@ -237,7 +237,8 @@ test('signed dispatch reaches the real private SQLite worker and reads a termina
     runQueuedTask: (record, opts) => queue.runQueuedTask(record, { ...opts, ...options,
       runAgentTaskImpl: async args => {
         executions++;
-        assert.equal(args.at(-1), text);
+        assert.ok(args.at(-1).startsWith(`Operator delegated task: ${text}\n`));
+        assert.match(args.at(-1), /Do not send messages, spend money/);
         return { ok: true, backend: 'codex', result: { stdout: receipt } };
       }
     })
