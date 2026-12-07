@@ -476,15 +476,18 @@ async function cli(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
     console.log(`Usage:
-  ask-crm-sync [--dry-run] [--limit 20] [--no-outreach-log] [--include-all]
+  ask-crm-sync --dry-run [--limit 20] [--no-outreach-log] [--include-all]
 
-Writes local 3dvr-agent leads into:
-  - 3dvr-crm/<recordId>
-  - 3dvr-portal/crm-touch-log/<touchId>
-
-By default, noisy/test/failed rows and weak scraped leads are skipped so the
-portal CRM stays useful. Use --include-all for a full import.`);
+Preview historical local lead and outreach claims only. These are not verified
+delivery, reply or payment receipts. Live import is disabled; use the reconciled
+revenue CRM projection for verified writes.`);
     return;
+  }
+
+  // Legacy CSV and outreach-log rows can assert external outcomes without receipts.
+  // Never let a legacy import overwrite the receipt-backed CRM projection.
+  if (!options.dryRun) {
+    throw new Error('Legacy CRM sync is preview-only; pass --dry-run or use the reconciled revenue CRM projection.');
   }
 
   const leads = readLeads(options.leadsFile);
@@ -497,19 +500,9 @@ portal CRM stays useful. Use --include-all for a full import.`);
     limit: options.limit,
     includeAll: options.includeAll,
   });
+  console.log('Historical claims only; not verified outcomes.');
   printPreview(payload);
-
-  if (options.dryRun) {
-    console.log('CRM sync dry-run only.');
-    return;
-  }
-
-  const result = await writeCrmSync(payload);
-  if (result.errors.length) {
-    console.warn(`CRM sync completed with ${result.errors.length} warning(s).`);
-    result.errors.slice(0, 5).forEach((error) => console.warn(`- ${error}`));
-  }
-  console.log(`CRM sync wrote ${result.records} record(s) and ${result.touches} touch log item(s).`);
+  console.log('CRM sync dry-run only.');
 }
 
 module.exports = {

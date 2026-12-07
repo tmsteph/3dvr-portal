@@ -276,3 +276,33 @@ test('writeCrmSync does not count a missing callback as a successful write', asy
   });
   assert.deepEqual(result, { records: 0, touches: 0, errors: ['record fixture: crm sync write timeout'] });
 });
+
+test('legacy CRM CLI rejects live imports before reading any leads', async () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../thomas-agent/node/crm-sync');
+  // A directory is deliberately unreadable as a CSV; the gate must precede reading.
+  const result = spawnSync(process.execPath, [script, '--leads-file', os.tmpdir(),
+    '--no-outreach-log', '--include-all'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Legacy CRM sync is preview-only/);
+  assert.doesNotMatch(result.stdout, /CRM sync wrote/);
+});
+
+test('legacy CRM CLI still previews synthetic historical claims without writing', async () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../thomas-agent/node/crm-sync');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-crm-preview-'));
+  try {
+    const file = path.join(tmp, 'leads.csv');
+    await writeFile(file, 'name,link,contact,status,date,variant\nFixture Studio,https://fixture.invalid,mailto:owner@fixture.invalid,closed,2026-12-07,route=email\n');
+    const result = spawnSync(process.execPath, [script, '--dry-run', '--leads-file',
+      file, '--no-outreach-log'], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Historical claims only; not verified outcomes/);
+    assert.match(result.stdout, /records=1/);
+    assert.match(result.stdout, /CRM sync dry-run only/);
+    assert.doesNotMatch(result.stdout, /CRM sync wrote/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
