@@ -124,3 +124,42 @@ test('worker enforces the default one-send daily quota', async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('worker finalizes a rejected fresh-key reservation and replays its terminal result', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-reconcile-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+  let calls = 0;
+  const send = async () => { calls++; throw new Error('ambiguous timeout'); };
+  try {
+    assert.equal((await run('first', { send })).status, 'failed');
+    const input = JSON.parse(fs.readFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, 'utf8'));
+    fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, JSON.stringify({ ...input, attemptId: 'fresh-key' }));
+    const result = await run('second', { send });
+    const summary = JSON.parse(result.summary_json);
+    assert.equal(result.status, 'failed');
+    assert.equal(summary.sends, null);
+    assert.match(summary.error, /reconciliation required/);
+    const replay = await run('second', { send });
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.status, 'failed');
+    assert.equal(calls, 1);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare("SELECT COUNT(*) AS total FROM revenue_runs WHERE status = 'running'").get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -104,21 +104,32 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
   try {
     const started = startRun(db, { triggerId, releaseSha: releaseSha() });
     if (started.replayed) return { ...started.run, replayed: true };
-    const inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
-    const delivery = await deliverCandidate(db, options);
-    const crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
-      ? await projectPendingCrm(db, options.crm || {})
-      : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
-    const failed = inbox.errors.length || crm.failed || delivery.error;
+    let inbox = null;
+    let delivery = null;
+    let crm = null;
+    let error = '';
+    try {
+      inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
+      delivery = await deliverCandidate(db, options);
+      crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
+        ? await projectPendingCrm(db, options.crm || {})
+        : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
+    } catch (failure) {
+      // A rejected reservation or failed projection must not strand a run in
+      // "running". Missing delivery results are unknown, not zero sends.
+      error = String(failure?.message || failure);
+    }
+    const failed = error || inbox?.errors?.length || crm?.failed || delivery?.error;
     const finished = finishRun(db, {
       runId: started.run.id,
       status: failed ? 'failed' : 'succeeded',
       summary: {
-        mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery',
-        sends: delivery.sends,
+        mode: delivery ? (delivery.disabled ? 'no-send-canary' : 'bounded-delivery') : 'incomplete',
+        sends: delivery?.sends ?? null,
         delivery,
         inbox,
         crm,
+        ...(error ? { error } : {}),
       },
     });
     return { ...finished, replayed: false };
