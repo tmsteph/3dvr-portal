@@ -139,6 +139,17 @@ test('every public intake form seals through the shared module', () => {
   }
 });
 
+test('every public intake page loads SEA before its form module', () => {
+  // Regression guard for the first live verification (2026-12-06): the
+  // form pages loaded gun.js but not sea.js, so Gun.SEA was undefined,
+  // sealing threw, and submissions silently fell back to mailto. The
+  // pages must load sea.js the way the operator and CRM pages do.
+  for (const pagePath of ['../human-api/index.html', '../crew-availability/index.html', '../shop-sites/index.html']) {
+    const html = fs.readFileSync(new URL(pagePath, import.meta.url), 'utf8');
+    assert.ok(html.includes('gun/sea.js'), `${pagePath} must load gun/sea.js`);
+  }
+});
+
 test('the CRM decrypts sealed intake for the signed-in owner', () => {
   const crm = fs.readFileSync(new URL('../crm/app.js', import.meta.url), 'utf8');
   assert.ok(crm.includes("from '../intake/encrypted-intake.js'"));
