@@ -145,6 +145,8 @@ function acknowledgedDeliveryCount(db, { since = '', campaignId = '' } = {}) {
 
 function contactKey({ contact, sourceUrl, name } = {}) {
   const contactValue = normalize(contact).toLowerCase();
+  const email = contactValue.replace(/^mailto:/, '');
+  if (/^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(email)) return `contact:${email}`;
   if (contactValue) return `contact:${contactValue}`;
   return `source:${normalize(sourceUrl).toLowerCase()}|name:${normalize(name).toLowerCase()}`;
 }
@@ -156,7 +158,9 @@ function getProspect(db, id) {
 function createProspect(db, input = {}) {
   const now = new Date().toISOString();
   const key = contactKey(input);
-  const existing = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+  const existing = normalize(input.contact)
+    ? findProspectByContact(db, input.contact)
+    : db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
   if (existing) return { prospect: existing, created: false };
   const prospect = {
     id: normalize(input.id) || randomUUID(), contact_key: key, name: normalize(input.name) || 'Unknown',
@@ -218,10 +222,18 @@ function finishRun(db, { runId, status, summary } = {}) {
 
 function findProspectByContact(db, contact) {
   const value = normalize(contact);
-  const keys = [contactKey({ contact: value })];
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) keys.push(contactKey({ contact: `mailto:${value}` }));
-  if (/^mailto:/i.test(value)) keys.push(contactKey({ contact: value.replace(/^mailto:/i, '') }));
-  return db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 1`).get(...new Set(keys)) || null;
+  if (!value) return null;
+  const key = contactKey({ contact: value });
+  const keys = [key];
+  const email = value.toLowerCase().replace(/^mailto:/, '');
+  if (/^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(email)) {
+    // Existing rows may still have the old mailto-prefixed key. Do not
+    // rewrite history or silently pick a row when two already exist.
+    keys.push(`contact:mailto:${email}`);
+  }
+  const rows = db.prepare(`SELECT * FROM prospects WHERE contact_key IN (${keys.map(() => '?').join(',')}) LIMIT 2`).all(...keys);
+  if (rows.length > 1) throw new Error('Conflicting prospect contact records; reconciliation required');
+  return rows[0] || null;
 }
 
 function pendingProjections(db, limit = 100) {
