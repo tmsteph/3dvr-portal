@@ -68,6 +68,20 @@ async function deliverCandidate(db, options = {}) {
   if (typeof options.send !== 'function') {
     return { attempted: 0, sends: 0, error: 'Provider-backed delivery adapter is not configured' };
   }
+  // Approval must come from a trusted runtime dependency, never the candidate file.
+  // Bind it to the exact outgoing payload and attempt; a promise/truthy object
+  // is not approval. Production remains disabled until a verifier is wired.
+  const approvedCandidate = Object.freeze({ ...candidate });
+  let approved = false;
+  try {
+    approved = typeof options.verifyApproval === 'function'
+      && options.verifyApproval(approvedCandidate) === true;
+  } catch {
+    // Fail closed when approval storage is unavailable.
+  }
+  if (!approved) {
+    return { attempted: 0, sends: 0, error: 'Independent message approval required' };
+  }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
   const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
@@ -84,7 +98,7 @@ async function deliverCandidate(db, options = {}) {
   const result = await deliverProspect(
     db,
     { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
-    () => options.send(candidate),
+    () => options.send(approvedCandidate),
   );
   return {
     attempted: 1,
