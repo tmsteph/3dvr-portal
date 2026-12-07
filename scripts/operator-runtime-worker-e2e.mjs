@@ -1,129 +1,22 @@
-import Gun from 'gun';
+// Compatibility entry point for the former live Gun canary.
+// Never write to the public relay or imply that a local test is hosted E2E.
+// The signed dispatch and private-worker tests use synthetic identities and
+// temporary SQLite state or injected queues; no managed worker is contacted.
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-import { buildOperatorDelegatedTask } from '../operator/delegate-task.js';
-
-const peers = String(process.env.THREEDVR_GUN_PEERS || process.env.THREEDVR_GUN_RELAY || 'wss://portal.3dvr.tech/gun-relay,https://portal.3dvr.tech/gun-relay')
-  .split(',')
-  .map(value => value.trim())
-  .filter(Boolean);
-const ownerAlias = process.env.THREEDVR_AGENT_OWNER_ALIAS || '3dvr-managed';
-const maxWaitMs = Number(process.env.OPERATOR_RUNTIME_E2E_TIMEOUT_MS || 240000);
-const pollMs = 2000;
-const readTimeoutMs = 5000;
-const writeTimeoutMs = 10000;
-
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const taskId = `operator-e2e-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-
-const built = buildOperatorDelegatedTask({
-  type: 'delegate_task',
-  title: 'Operator runtime E2E',
-  text: 'Fetch https://portal.3dvr.tech and report the HTML title. Read only. Make no changes.'
-}, {
-  id: taskId,
-  now: new Date().toISOString(),
-  tenantAlias: 'operator-runtime-e2e'
+console.log('ISOLATED ONLY: signed dispatch and private-worker regressions; no hosted execution or CRM acceptance.');
+const result = spawnSync(process.execPath, [
+  '--test',
+  'tests/operator-dispatch.test.js',
+  'tests/operator-private-worker.test.js'
+], {
+  cwd: fileURLToPath(new URL('../', import.meta.url)),
+  stdio: 'inherit'
 });
-
-const gun = Gun({
-  peers,
-  radisk: false,
-  localStorage: false
-});
-const queue = gun
-  .get('3dvr-portal')
-  .get('agentOps')
-  .get(ownerAlias)
-  .get('taskQueue');
-
-function put(node, value) {
-  return new Promise(resolve => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve({ acknowledged: false, timedOut: true });
-    }, writeTimeoutMs);
-    node.put(value, ack => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({
-        acknowledged: !ack?.err,
-        error: ack?.err ? String(ack.err) : '',
-        ack: ack || {}
-      });
-    });
-  });
+if (result.error) {
+  console.error('Isolated tests could not start:', result.error.message);
+  process.exitCode = 1;
+} else {
+  process.exitCode = result.status ?? 1;
 }
-
-function once(node) {
-  return new Promise(resolve => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve(null);
-    }, readTimeoutMs);
-    node.once(data => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(data || null);
-    });
-  });
-}
-
-async function main() {
-  console.log(`E2E_TASK_ID=${taskId}`);
-  console.log(`E2E_PEERS=${peers.join(',')}`);
-  console.log(`E2E_OWNER=${ownerAlias}`);
-
-  gun.on('hi', peer => console.log(`E2E_PEER_HI=${peer?.url || peer || 'unknown'}`));
-  gun.on('bye', peer => console.log(`E2E_PEER_BYE=${peer?.url || peer || 'unknown'}`));
-
-  const writes = await Promise.all([
-    put(queue.get('tasks').get(taskId), built.record),
-    put(queue.get('latest').get(taskId), built.summary),
-    put(queue.get('runtime').get(taskId), built.runtime)
-  ]);
-  console.log(`E2E_WRITE_RESULTS=${JSON.stringify(writes)}`);
-  console.log('E2E_ENQUEUE_ATTEMPTED=true');
-
-  const transitions = [];
-  const deadline = Date.now() + maxWaitMs;
-  let record = null;
-
-  while (Date.now() < deadline) {
-    record = await once(queue.get('tasks').get(taskId));
-    const state = record?.status || record?.state || 'missing';
-    if (transitions.at(-1) !== state) {
-      transitions.push(state);
-      console.log(`E2E_STATE=${state}`);
-    }
-    if (['completed', 'failed', 'rejected', 'approval_required'].includes(state)) break;
-    await sleep(pollMs);
-  }
-
-  console.log(`E2E_TRANSITIONS=${JSON.stringify(transitions)}`);
-  console.log(`E2E_RESULT=${JSON.stringify({
-    status: record?.status || record?.state || '',
-    resultSummary: record?.resultSummary || '',
-    error: record?.error || '',
-    workerDeviceId: record?.workerDeviceId || ''
-  })}`);
-
-  if ((record?.status || record?.state) !== 'completed') {
-    throw new Error(`Operator runtime task did not complete: ${record?.status || record?.state || 'timeout'} ${record?.error || ''}`);
-  }
-}
-
-main()
-  .then(() => {
-    console.log('E2E_PASS=true');
-    setTimeout(() => process.exit(0), 200);
-  })
-  .catch(error => {
-    console.error(error?.stack || error?.message || String(error));
-    setTimeout(() => process.exit(1), 200);
-  });
