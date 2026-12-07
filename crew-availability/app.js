@@ -1,7 +1,15 @@
 // Crew Availability early-access signup.
 // Stores signups in the same Gun CRM the free page uses ('3dvr-crm' records
-// plus the 'crm-touch-log' touch log). If Gun is unreachable, falls back to a
+// plus the 'crm-touch-log' touch log), with every personal field sealed to
+// the portal owner first (see intake/encrypted-intake.js): the shared Gun
+// roots are readable by any relay client, so names and contacts never touch
+// Gun in plaintext. If Gun is unreachable or sealing fails, falls back to a
 // prepared email so the signup is never lost.
+import {
+  INTAKE_SEALED_NOTE,
+  buildIntakeId,
+  encryptIntakePayload
+} from '../intake/encrypted-intake.js';
 const form = document.querySelector('#crewSignup');
 const status = document.querySelector('#signup-status');
 const mailtoLink = document.querySelector('#mailtoLink');
@@ -19,15 +27,6 @@ const touchLogRoot = gun?.get('3dvr-portal')?.get(TOUCH_LOG_NODE) || null;
 function valueFor(formData, key, fallback = '') {
   const value = String(formData.get(key) || '').trim();
   return value || fallback;
-}
-
-function slug(value) {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'tech';
 }
 
 function putGun(node, payload) {
@@ -56,14 +55,28 @@ async function saveSignup(formData) {
   const trade = valueFor(formData, 'trade', 'AV crew');
   const city = valueFor(formData, 'city');
   const now = new Date().toISOString();
-  const id = `lead-crew-availability-${slug(email || name)}`;
-  const record = {
-    id,
-    recordType: 'person',
+  const id = buildIntakeId('lead-crew-availability');
+  const notes = [
+    'Inbound Crew Availability early-access signup',
+    `Trade: ${trade}`,
+    city ? `City: ${city}` : null
+  ].filter(Boolean).join('\n');
+  const box = await encryptIntakePayload(Gun.SEA, {
     name,
     email,
     company: name,
     role: trade,
+    notes
+  });
+  const record = {
+    id,
+    recordType: 'person',
+    name: 'Encrypted crew signup',
+    email: '',
+    company: 'Encrypted crew signup',
+    role: 'Crew Availability signup',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(box),
     // The CRM stores tags as one comma-separated string (see crm/app.js);
     // Gun rejects raw arrays in a put, so never pass an array here.
     tags: 'crew-availability, early-access, waitlist',
@@ -76,23 +89,27 @@ async function saveSignup(formData) {
     activityCount: 1,
     created: now,
     updated: now,
-    notes: [
-      'Inbound Crew Availability early-access signup',
-      `Trade: ${trade}`,
-      city ? `City: ${city}` : null
-    ].filter(Boolean).join('\n')
+    notes: INTAKE_SEALED_NOTE
   };
-  const touch = {
-    id: `touch-crew-availability-${slug(email || name)}-${Date.now()}`,
-    recordId: id,
+  const touchBox = await encryptIntakePayload(Gun.SEA, {
     contactName: name,
     contactEmail: email,
+    note: notes,
+    message: JSON.stringify({ name, email, trade, city })
+  });
+  const touch = {
+    id: buildIntakeId('touch-crew-availability'),
+    recordId: id,
+    contactName: '',
+    contactEmail: '',
     type: 'inbound',
     channel: 'crew-availability',
     source: 'crew-availability',
     summary: 'Joined the Crew Availability early-access list.',
     outcome: 'Waitlist signup captured.',
-    message: JSON.stringify({ name, email, trade, city }),
+    message: '',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(touchBox),
     created: now,
     updated: now
   };

@@ -1,8 +1,16 @@
 // Human API job request form.
 // Stores requests in the same Gun CRM the free page, Crew Availability, and
-// Shop Sites use ('3dvr-crm' records plus the 'crm-touch-log' touch log).
-// If Gun is unreachable, falls back to a prepared email so the request is
-// never lost.
+// Shop Sites use ('3dvr-crm' records plus the 'crm-touch-log' touch log),
+// with every personal field sealed to the portal owner first (see
+// intake/encrypted-intake.js): the shared Gun roots are readable by any
+// relay client, so names, contacts, tasks, and schedules never touch Gun
+// in plaintext. If Gun is unreachable or sealing fails, falls back to a
+// prepared email so the request is never lost.
+import {
+  INTAKE_SEALED_NOTE,
+  buildIntakeId,
+  encryptIntakePayload
+} from '../intake/encrypted-intake.js';
 const form = document.querySelector('#humanApiRequest');
 const status = document.querySelector('#request-status');
 const mailtoLink = document.querySelector('#mailtoLink');
@@ -20,15 +28,6 @@ const touchLogRoot = gun?.get('3dvr-portal')?.get(TOUCH_LOG_NODE) || null;
 function valueFor(formData, key, fallback = '') {
   const value = String(formData.get(key) || '').trim();
   return value || fallback;
-}
-
-function slug(value) {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'job';
 }
 
 function putGun(node, payload) {
@@ -59,14 +58,30 @@ async function saveRequest(formData) {
   const when = valueFor(formData, 'when');
   const email = contact.includes('@') ? contact : '';
   const now = new Date().toISOString();
-  const id = `lead-human-api-${slug(contact || name)}`;
-  const record = {
-    id,
-    recordType: 'person',
+  const id = buildIntakeId('lead-human-api');
+  const notes = [
+    'Inbound Human API job request',
+    `Contact: ${contact}`,
+    `Task: ${task}`,
+    `Where: ${where}`,
+    `When: ${when}`
+  ].join('\n');
+  const box = await encryptIntakePayload(Gun.SEA, {
     name,
     email,
     company: name,
     role: 'Human API job request',
+    notes
+  });
+  const record = {
+    id,
+    recordType: 'person',
+    name: 'Encrypted job request',
+    email: '',
+    company: 'Encrypted job request',
+    role: 'Human API job request',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(box),
     // The CRM stores tags as one comma-separated string (see crm/app.js);
     // Gun rejects raw arrays in a put, so never pass an array here.
     tags: 'human-api, job-request',
@@ -79,25 +94,27 @@ async function saveRequest(formData) {
     activityCount: 1,
     created: now,
     updated: now,
-    notes: [
-      'Inbound Human API job request',
-      `Contact: ${contact}`,
-      `Task: ${task}`,
-      `Where: ${where}`,
-      `When: ${when}`
-    ].join('\n')
+    notes: INTAKE_SEALED_NOTE
   };
-  const touch = {
-    id: `touch-human-api-${slug(contact || name)}-${Date.now()}`,
-    recordId: id,
+  const touchBox = await encryptIntakePayload(Gun.SEA, {
     contactName: name,
     contactEmail: email,
+    note: notes,
+    message: JSON.stringify({ name, contact, task, where, when })
+  });
+  const touch = {
+    id: buildIntakeId('touch-human-api'),
+    recordId: id,
+    contactName: '',
+    contactEmail: '',
     type: 'inbound',
     channel: 'human-api',
     source: 'human-api',
     summary: 'Sent a Human API job request.',
     outcome: 'Job request captured; quote owed.',
-    message: JSON.stringify({ name, contact, task, where, when }),
+    message: '',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(touchBox),
     created: now,
     updated: now
   };
@@ -173,14 +190,31 @@ async function saveRegistration(formData) {
   const extra = valueFor(formData, 'notes');
   const email = contact.includes('@') ? contact : '';
   const now = new Date().toISOString();
-  const id = `lead-human-api-labor-${slug(contact || name)}`;
-  const record = {
-    id,
-    recordType: 'person',
+  const id = buildIntakeId('lead-human-api-labor');
+  const notes = [
+    'Inbound Human API labor registration',
+    `Contact: ${contact}`,
+    `Skills: ${skills}`,
+    `Based: ${based}`,
+    `Range: ${range}`,
+    `Anything else: ${extra || '(none)'}`
+  ].join('\n');
+  const box = await encryptIntakePayload(Gun.SEA, {
     name,
     email,
     company: name,
     role: 'Human API labor registration',
+    notes
+  });
+  const record = {
+    id,
+    recordType: 'person',
+    name: 'Encrypted labor registration',
+    email: '',
+    company: 'Encrypted labor registration',
+    role: 'Human API labor registration',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(box),
     // Same rule as the job form: tags are one comma-separated string.
     tags: 'human-api, labor-registration',
     status: 'new',
@@ -192,26 +226,27 @@ async function saveRegistration(formData) {
     activityCount: 1,
     created: now,
     updated: now,
-    notes: [
-      'Inbound Human API labor registration',
-      `Contact: ${contact}`,
-      `Skills: ${skills}`,
-      `Based: ${based}`,
-      `Range: ${range}`,
-      `Anything else: ${extra || '(none)'}`
-    ].join('\n')
+    notes: INTAKE_SEALED_NOTE
   };
-  const touch = {
-    id: `touch-human-api-labor-${slug(contact || name)}-${Date.now()}`,
-    recordId: id,
+  const touchBox = await encryptIntakePayload(Gun.SEA, {
     contactName: name,
     contactEmail: email,
+    note: notes,
+    message: JSON.stringify({ name, contact, skills, based, range, notes: extra })
+  });
+  const touch = {
+    id: buildIntakeId('touch-human-api-labor'),
+    recordId: id,
+    contactName: '',
+    contactEmail: '',
     type: 'inbound',
     channel: 'human-api-labor',
     source: 'human-api-labor',
     summary: 'Registered labor with Human API.',
     outcome: 'Registration captured; no jobs matched yet.',
-    message: JSON.stringify({ name, contact, skills, based, range, notes: extra }),
+    message: '',
+    intakeEncrypted: true,
+    intakeBox: JSON.stringify(touchBox),
     created: now,
     updated: now
   };
