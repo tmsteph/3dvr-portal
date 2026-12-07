@@ -1505,32 +1505,15 @@
   }
 
   function renderAgentSales(sales = {}) {
-    const snapshot = sales && typeof sales === 'object' ? sales : {};
-    const leads = snapshot.leads && typeof snapshot.leads === 'object' ? snapshot.leads : {};
-    const outreach = snapshot.outreach && typeof snapshot.outreach === 'object' ? snapshot.outreach : {};
-    const inbox = snapshot.inbox && typeof snapshot.inbox === 'object' ? snapshot.inbox : {};
-    const statusCounts = leads.statusCounts && typeof leads.statusCounts === 'object' ? leads.statusCounts : {};
-
-    if (agentSalesStatus) {
-      if (snapshot.generatedAt) {
-        const pending = inbox.pendingAutoReplies || 0;
-        agentSalesStatus.innerText = `Sales state loaded. Inbox has ${inbox.messageCount || 0} tracked message(s), ${pending} pending auto-repl${pending === 1 ? 'y' : 'ies'}.`;
-      } else if (snapshot.error) {
-        agentSalesStatus.innerText = `Sales state error: ${snapshot.error}`;
-      } else {
-        agentSalesStatus.innerText = 'Waiting for the agent to publish sales loop state...';
-      }
+    // Legacy Gun nodes may retain historical values indefinitely. Neither a
+    // timestamp nor a client-written flag establishes independent receipts.
+    if (agentSalesStatus) agentSalesStatus.innerText = 'Sales evidence unavailable; use local historical review.';
+    for (const element of [agentSalesGenerated, agentSalesNew, agentSalesContacted, agentSalesReplied,
+      agentSalesFailed, agentSalesToday, agentSalesManual]) {
+      setAgentSalesValue(element, undefined);
     }
-
-    setAgentSalesValue(agentSalesGenerated, snapshot.generatedAt ? formatAgentBeat(snapshot.generatedAt) : '--');
-    setAgentSalesValue(agentSalesNew, statusCounts.new);
-    setAgentSalesValue(agentSalesContacted, statusCounts.contacted);
-    setAgentSalesValue(agentSalesReplied, statusCounts.replied);
-    setAgentSalesValue(agentSalesFailed, statusCounts.failed);
-    setAgentSalesValue(agentSalesToday, outreach.contactedToday);
-    setAgentSalesValue(agentSalesManual, leads.manualReview);
-    renderSalesEntryList(agentSalesRecent, outreach.recent, 'No recent outreach loaded yet.');
-    renderSalesEntryList(agentSalesFailures, outreach.failures, 'No failures loaded yet.');
+    renderSalesEntryList(agentSalesRecent, [], 'Verified outreach evidence unavailable.');
+    renderSalesEntryList(agentSalesFailures, [], 'Verified failure evidence unavailable.');
   }
 
   function renderAgentRuntime(runtime = agentRuntimeSnapshot || {}) {

@@ -72,8 +72,7 @@ exit 1
     assert.equal(running.outreach.running, true);
     assert.equal(running.worker.running, true);
     assert.equal(running.router.running, true);
-    assert.equal(running.sales.ownerAlias, 'ops@3dvr');
-    assert.equal(running.sales.leads.statusCounts.new, 1);
+    assert.deepEqual(running.sales, { generatedAt: running.lastBeatAt, evidenceStatus: 'unavailable' });
     assert.match(running.startedAt, /^\d{4}-\d{2}-\d{2}T/);
     assert.match(running.lastBeatAt, /^\d{4}-\d{2}-\d{2}T/);
 
@@ -84,7 +83,7 @@ exit 1
     assert.match(runningSummary, /Outreach: running \(beat-outreach\)/);
     assert.match(runningSummary, /Task worker: running \(beat-worker\)/);
     assert.match(runningSummary, /Context router: running \(beat-router\)/);
-    assert.match(runningSummary, /Sales: new=1, contacted=0, replied=0, failed=0, manual=0, today=0/);
+    assert.match(runningSummary, /Sales: unavailable \(independent evidence required\)/);
 
     process.env.FAKE_TMUX_RUNNING_SESSIONS = 'beat-inbox,beat-worker';
     const degraded = heartbeat.getRuntimeSnapshot();
@@ -111,4 +110,15 @@ exit 1
     process.env.FAKE_TMUX_RUNNING_SESSIONS = originalEnv.FAKE_TMUX_RUNNING_SESSIONS;
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('historical heartbeat counts cannot be rendered as verified sales', () => {
+  const heartbeat = loadHeartbeatModule();
+  const summary = heartbeat.summarizeRuntime({ sales: {
+    generatedAt: '2026-12-07T00:00:00Z',
+    leads: { statusCounts: { contacted: 42, replied: 12, closed: 8 } },
+    outreach: { contactedToday: 99 }
+  } });
+  assert.match(summary, /Sales: unavailable/);
+  assert.doesNotMatch(summary, /contacted=42|replied=12|today=99/);
 });

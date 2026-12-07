@@ -1,7 +1,6 @@
 const { execFileSync } = require('child_process');
 const os = require('os');
 const { writeHeartbeat: writeAgentOpsHeartbeat, onceGun, putGun } = require('./agent-ops');
-const { buildSalesSummary, gunSafe } = require('./sales-summary');
 
 const OWNER_ALIAS = process.env.THREEDVR_AGENT_OWNER_ALIAS || 'tmsteph@3dvr';
 const INBOX_SESSION = process.env.THREEDVR_INBOX_TMUX_SESSION || '3dvr-inbox';
@@ -52,15 +51,8 @@ function getRuntimeSnapshot() {
     workerRunning,
     routerRunning,
   });
-  let sales = {};
-  try {
-    sales = gunSafe(compactRuntimeSales(buildSalesSummary({ ownerAlias: OWNER_ALIAS, recentLimit: 3 })));
-  } catch (error) {
-    sales = {
-      generatedAt: now,
-      error: error.message || String(error),
-    };
-  }
+  // Historical CSV/log claims are not verified revenue evidence.
+  const sales = { generatedAt: now, evidenceStatus: 'unavailable' };
 
   return {
     ownerAlias: OWNER_ALIAS,
@@ -91,40 +83,11 @@ function getRuntimeSnapshot() {
   };
 }
 
-function compactRuntimeSales(summary = {}) {
-  const leads = summary.leads && typeof summary.leads === 'object' ? summary.leads : {};
-  const outreach = summary.outreach && typeof summary.outreach === 'object' ? summary.outreach : {};
-  const inbox = summary.inbox && typeof summary.inbox === 'object' ? summary.inbox : {};
-
-  return {
-    ownerAlias: summary.ownerAlias || OWNER_ALIAS,
-    hostName: summary.hostName || os.hostname(),
-    generatedAt: summary.generatedAt || new Date().toISOString(),
-    leads: {
-      statusCounts: leads.statusCounts || {},
-      routeCounts: leads.routeCounts || {},
-      manualReview: leads.manualReview || 0,
-    },
-    outreach: {
-      total: outreach.total || 0,
-      sent: outreach.sent || 0,
-      submitted: outreach.submitted || 0,
-      failed: outreach.failed || 0,
-      contactedToday: outreach.contactedToday || 0,
-    },
-    inbox,
-  };
-}
-
 function summarizeRuntime(runtime = {}) {
   const inbox = runtime.inbox && typeof runtime.inbox === 'object' ? runtime.inbox : {};
   const outreach = runtime.outreach && typeof runtime.outreach === 'object' ? runtime.outreach : {};
   const worker = runtime.worker && typeof runtime.worker === 'object' ? runtime.worker : {};
   const router = runtime.router && typeof runtime.router === 'object' ? runtime.router : {};
-  const sales = runtime.sales && typeof runtime.sales === 'object' ? runtime.sales : {};
-  const leads = sales.leads && typeof sales.leads === 'object' ? sales.leads : {};
-  const leadCounts = leads.statusCounts && typeof leads.statusCounts === 'object' ? leads.statusCounts : {};
-  const outreachCounts = sales.outreach && typeof sales.outreach === 'object' ? sales.outreach : {};
   const lines = [
     `Owner: ${normalizeText(runtime.ownerAlias) || OWNER_ALIAS}`,
     `Host: ${normalizeText(runtime.hostName) || os.hostname()}`,
@@ -135,9 +98,7 @@ function summarizeRuntime(runtime = {}) {
     `Task worker: ${worker.running ? 'running' : 'stopped'} (${normalizeText(worker.session) || TASK_WORKER_SESSION})`,
     `Context router: ${router.enabled === false ? 'offloaded' : router.running ? 'running' : 'stopped'} (${normalizeText(router.session) || CONTEXT_ROUTER_SESSION})`
   ];
-  if (sales.generatedAt) {
-    lines.push(`Sales: new=${leadCounts.new || 0}, contacted=${leadCounts.contacted || 0}, replied=${leadCounts.replied || 0}, failed=${leadCounts.failed || 0}, manual=${leads.manualReview || 0}, today=${outreachCounts.contactedToday || 0}`);
-  }
+  lines.push('Sales: unavailable (independent evidence required)');
   return lines.join('\n');
 }
 
@@ -182,25 +143,12 @@ async function writeHeartbeat() {
     console.warn(`Runtime scalar heartbeat skipped: ${error.message || error}`);
   });
   const salesNode = node.get('sales');
-  const salesLeadsNode = salesNode.get('leads');
   await Promise.all([
     putGun(node.get('inbox'), snapshot.inbox, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
     putGun(node.get('outreach'), snapshot.outreach, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
     putGun(node.get('worker'), snapshot.worker, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
     putGun(node.get('router'), snapshot.router, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesNode, {
-      ownerAlias: snapshot.sales.ownerAlias,
-      hostName: snapshot.sales.hostName,
-      generatedAt: snapshot.sales.generatedAt,
-      error: snapshot.sales.error || '',
-    }, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesLeadsNode, {
-      manualReview: snapshot.sales.leads?.manualReview || 0,
-    }, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesLeadsNode.get('statusCounts'), snapshot.sales.leads?.statusCounts || {}, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesLeadsNode.get('routeCounts'), snapshot.sales.leads?.routeCounts || {}, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesNode.get('outreach'), snapshot.sales.outreach || {}, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
-    putGun(salesNode.get('inbox'), snapshot.sales.inbox || {}, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
+    putGun(salesNode, snapshot.sales, { timeoutMs: HEARTBEAT_WRITE_TIMEOUT_MS }),
   ]).catch((error) => {
     console.warn(`Runtime detail heartbeat skipped: ${error.message || error}`);
   });
@@ -211,19 +159,11 @@ async function readHeartbeat() {
   const node = getPortalAgentOpsNode().get(OWNER_ALIAS).get('runtime');
   const runtime = await onceGun(node) || {};
   const scalarKeys = ['ownerAlias', 'service', 'status', 'hostName', 'pid', 'startedAt', 'lastBeatAt'];
-  const salesNode = node.get('sales');
-  const salesLeadsNode = salesNode.get('leads');
-  const [inbox, outreach, worker, router, sales, salesLeads, salesStatusCounts, salesRouteCounts, salesOutreach, salesInbox, scalarValues] = await Promise.all([
+  const [inbox, outreach, worker, router, scalarValues] = await Promise.all([
     onceGun(node.get('inbox')).catch(() => null),
     onceGun(node.get('outreach')).catch(() => null),
     onceGun(node.get('worker')).catch(() => null),
     onceGun(node.get('router')).catch(() => null),
-    onceGun(salesNode).catch(() => null),
-    onceGun(salesLeadsNode).catch(() => null),
-    onceGun(salesLeadsNode.get('statusCounts')).catch(() => null),
-    onceGun(salesLeadsNode.get('routeCounts')).catch(() => null),
-    onceGun(salesNode.get('outreach')).catch(() => null),
-    onceGun(salesNode.get('inbox')).catch(() => null),
     Promise.all(scalarKeys.map((key) => onceGun(node.get(key)).catch(() => null))),
   ]);
   scalarKeys.forEach((key, index) => {
@@ -236,14 +176,7 @@ async function readHeartbeat() {
   if (outreach && typeof outreach === 'object') runtime.outreach = outreach;
   if (worker && typeof worker === 'object') runtime.worker = worker;
   if (router && typeof router === 'object') runtime.router = router;
-  if (sales && typeof sales === 'object') runtime.sales = sales;
-  if (!runtime.sales || typeof runtime.sales !== 'object') runtime.sales = {};
-  if (salesLeads && typeof salesLeads === 'object') runtime.sales.leads = salesLeads;
-  if (!runtime.sales.leads || typeof runtime.sales.leads !== 'object') runtime.sales.leads = {};
-  if (salesStatusCounts && typeof salesStatusCounts === 'object') runtime.sales.leads.statusCounts = salesStatusCounts;
-  if (salesRouteCounts && typeof salesRouteCounts === 'object') runtime.sales.leads.routeCounts = salesRouteCounts;
-  if (salesOutreach && typeof salesOutreach === 'object') runtime.sales.outreach = salesOutreach;
-  if (salesInbox && typeof salesInbox === 'object') runtime.sales.inbox = salesInbox;
+  runtime.sales = { evidenceStatus: 'unavailable' };
   return runtime;
 }
 
@@ -281,7 +214,6 @@ if (require.main === module) {
 module.exports = {
   getRuntimeStatus,
   getRuntimeSnapshot,
-  compactRuntimeSales,
   summarizeRuntime,
   writeHeartbeat,
   readHeartbeat,
