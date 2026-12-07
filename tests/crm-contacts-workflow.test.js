@@ -142,8 +142,10 @@ test('CRM saves records locally before waiting on Gun mobile relay acknowledgeme
   assert.match(js, /const CRM_LOCAL_CONVERSATION_CAPTURES_KEY = 'portal-crm-local-conversation-captures-v1'/);
   assert.match(js, /function hydrateLocalCrmCache\(\)/);
   assert.match(js, /function syncCachedCrmRecordsToGun\(\)/);
-  assert.match(js, /function putCrmRecord\(record\) \{\s+const sanitized = \{ \.\.\.sanitizeCrmRecord\(record\), id: record\.id \};\s+crmIndex\[sanitized\.id\]/);
-  assert.match(js, /cacheCrmRecord\(sanitized\);\s+scheduleRender\(\);\s+syncCrmRecordToGun\(sanitized\);\s+return Promise\.resolve\(sanitized\);/);
+  assert.match(js, /function putCrmRecord\(record\) \{\s+const sanitized = \{ \.\.\.sanitizeCrmRecord\(record\), id: record\.id \};[\s\S]*?crmIndex\[sanitized\.id\]/);
+  // Sealed-form fix (Codex P1, PR #4147): the local save and the Gun sync
+  // carry the sealed form, never a hydrated (decrypted) record.
+  assert.match(js, /const sealed = sealedForm\(sanitized\);\s+cacheCrmRecord\(sealed\);\s+scheduleRender\(\);\s+syncCrmRecordToGun\(sealed\);\s+return Promise\.resolve\(sanitized\);/);
   assert.match(js, /function putConversationCapture\(capture\) \{\s+const sanitized = sanitizeConversationCaptureRecord\(capture\);/);
   assert.match(js, /cacheConversationCapture\(sanitized\);\s+renderConversationCaptures\(\);\s+syncConversationCaptureToGun\(sanitized\);\s+return Promise\.resolve\(sanitized\);/);
   assert.match(js, /CRM record saved locally; Gun sync will retry after refresh or the next edit\./);

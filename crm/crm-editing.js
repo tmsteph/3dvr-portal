@@ -417,6 +417,33 @@ export function sanitizeCrmRecord(data) {
   return clean;
 }
 
+// Personal fields a sealed intake payload decrypts into (crm/app.js
+// mergeSealedIntake). A sealed record carries these only inside its
+// intakeBox; the stored record holds a generic label and placeholder
+// instead. Any copy that leaves memory must drop them - see sealedForm.
+export const SEALED_INTAKE_DECRYPTED_FIELDS = Object.freeze([
+  'name',
+  'email',
+  'company',
+  'role',
+  'notes',
+]);
+
+// Return the form of a CRM record that is safe to persist or sync. For a
+// sealed intake record (it carries an intakeBox) the decrypted personal
+// fields are dropped, leaving generic metadata + the box. Gun puts merge,
+// so dropping the keys keeps the stored generic label/placeholder in
+// place. Non-sealed records pass through unchanged. Decrypted values live
+// in memory only (crm/app.js mergeSealedIntake) and must never reach a
+// cache write, a putCrmRecord, or a Gun sync - Codex P1 on PR #4147.
+export function sealedForm(record) {
+  if (!record || typeof record !== 'object' || !record.intakeBox) return record;
+  const sealed = { ...record };
+  for (const field of SEALED_INTAKE_DECRYPTED_FIELDS) delete sealed[field];
+  delete sealed.intakeDecrypted;
+  return sealed;
+}
+
 function getFreshnessStamp(record) {
   return String(record?.updated || record?.created || '').trim();
 }
@@ -556,6 +583,7 @@ if (typeof window !== 'undefined') {
     parseCrmList,
     serializeCrmList,
     sanitizeCrmRecord,
+    sealedForm,
     buildCrmRelationshipBoard,
   });
 }

@@ -14,6 +14,8 @@ import {
   normalizeCrmWarmth,
   parseCrmList,
   sanitizeCrmRecord,
+  sealedForm,
+  SEALED_INTAKE_DECRYPTED_FIELDS,
   buildCrmRelationshipBoard,
 } from './crm-editing.js';
 import {
@@ -77,8 +79,11 @@ const conversationCaptureIndex = new Map();
 // to these shared Gun roots, so records arrive as ciphertext plus generic
 // metadata. When this CRM is signed in as the owner, decrypt the box in
 // memory only and merge the personal fields for display; the Gun record
-// itself is never rewritten with plaintext. A non-owner session simply
-// keeps the sealed placeholder.
+// itself is never rewritten with plaintext. The decrypted merge stays in
+// memory only: every exit that persists or syncs a record (cacheCrmRecord,
+// putCrmRecord, syncCrmRecordToGun, touch logging) strips it back to the
+// sealed form via sealedForm (crm/crm-editing.js). A non-owner session
+// simply keeps the sealed placeholder.
 const intakeDecryptAttempts = new Set();
 function ownerSeaPair() {
   const pair = user?._?.sea || user?.__?.sea || null;
@@ -113,6 +118,8 @@ function mergeSealedIntake(id, payload) {
     if (payload[field]) merged[field] = payload[field];
   }
   crmIndex[id] = merged;
+  // cacheCrmRecord strips the merge back to the sealed form; the decrypted
+  // fields stay in memory only.
   cacheCrmRecord(merged);
   scheduleRender();
 }
@@ -479,7 +486,9 @@ function writeLocalMap(key, value) {
 function cacheCrmRecord(record) {
   if (!record?.id) return;
   const stored = readLocalMap(CRM_LOCAL_RECORDS_KEY);
-  stored[record.id] = sanitizeCrmRecord(record);
+  // Choke point: a hydrated sealed record caches only its sealed form, so
+  // decrypted fields never reach localStorage.
+  stored[record.id] = sanitizeCrmRecord(sealedForm(record));
   writeLocalMap(CRM_LOCAL_RECORDS_KEY, stored);
 }
 
@@ -506,7 +515,9 @@ function removeCachedConversationCapture(id) {
 
 function hydrateLocalCrmCache() {
   Object.entries(readLocalMap(CRM_LOCAL_RECORDS_KEY)).forEach(([id, record]) => {
-    const sanitized = sanitizeCrmRecord(record);
+    // Strip on load too: a stale pre-fix cache may still hold decrypted
+    // fields, and those must never re-enter memory or the next sync.
+    const sanitized = sanitizeCrmRecord(sealedForm(record));
     if (!sanitized.id) {
       sanitized.id = id;
     }
@@ -524,13 +535,16 @@ function hydrateLocalCrmCache() {
 }
 
 function syncCrmRecordToGun(record) {
+  // Choke point: sync only the sealed form, so a hydrated record can never
+  // republish decrypted fields under the public 3dvr-crm root.
+  const sealed = sealedForm(record);
   try {
-    crmRecords.get(record.id).put(record, ack => {
+    crmRecords.get(sealed.id).put(sealed, ack => {
       if (ack && ack.err) {
         console.warn('CRM record saved locally; Gun sync will retry after refresh or the next edit.', ack.err);
         return;
       }
-      cacheCrmRecord(record);
+      cacheCrmRecord(sealed);
     });
   } catch (err) {
     console.warn('CRM record saved locally; Gun sync is unavailable right now.', err);
@@ -2229,10 +2243,14 @@ function renderSalesMoves() {
 
 function putCrmRecord(record) {
   const sanitized = { ...sanitizeCrmRecord(record), id: record.id };
+  // Memory only: keep the full (possibly decrypted) record in the index so
+  // the owner display survives an edit, but persist and sync only the
+  // sealed form for intake records.
   crmIndex[sanitized.id] = { ...(crmIndex[sanitized.id] || {}), ...sanitized };
-  cacheCrmRecord(sanitized);
+  const sealed = sealedForm(sanitized);
+  cacheCrmRecord(sealed);
   scheduleRender();
-  syncCrmRecordToGun(sanitized);
+  syncCrmRecordToGun(sealed);
   return Promise.resolve(sanitized);
 }
 
@@ -2415,7 +2433,10 @@ function appendTouchLogEntry(record = {}, {
   draftType = '',
   timestamp = new Date().toISOString(),
 } = {}) {
-  const normalizedRecord = sanitizeCrmRecord(record);
+  // A touch logged on a hydrated sealed record must not publish its
+  // decrypted contact name into the public touch log; the entry falls back
+  // to 'Unnamed contact' and still links via recordId/crmRecordId.
+  const normalizedRecord = sanitizeCrmRecord(sealedForm(record));
   const normalizedType = normalizeTouchType(touchType);
   const logId = `${normalizedRecord.id || 'crm'}-${generateId()}`;
   const entry = {
@@ -3815,7 +3836,19 @@ function startSync() {
       removeCachedCrmRecord(id);
     } else {
       const sanitized = sanitizeCrmRecord(data);
-      crmIndex[id] = { ...(crmIndex[id] || {}), ...sanitized, id };
+      const existing = crmIndex[id];
+      const next = { ...(existing || {}), ...sanitized, id };
+      if (existing?.intakeDecrypted && existing?.intakeBox
+        && String(sanitized.intakeBox || '') === String(existing.intakeBox)) {
+        // The Gun copy carries only the sealed form; keep the in-memory
+        // decrypted view (never persisted) so a sync round-trip after an
+        // edit does not blank the owner's display.
+        for (const field of SEALED_INTAKE_DECRYPTED_FIELDS) {
+          if (existing[field] !== undefined) next[field] = existing[field];
+        }
+        next.intakeDecrypted = true;
+      }
+      crmIndex[id] = next;
       cacheCrmRecord(crmIndex[id]);
       if (sanitized.intakeBox) {
         hydrateSealedIntake(id, sanitized.intakeBox, payload => mergeSealedIntake(id, payload));
