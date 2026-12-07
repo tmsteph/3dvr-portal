@@ -33,6 +33,28 @@ test('job request form collects name, contact, task, where, and when', () => {
   assert.ok(html.includes('name="website"'));
 });
 
+test('register section anchors at #register and stays honest about the network', () => {
+  assert.ok(html.includes('id="register"'));
+  assert.ok(html.includes('Register your labor'));
+  assert.ok(html.includes('negotiate your own rate per job'));
+  // The network is starting now: human #0 only, no invented members.
+  assert.ok(html.includes('human #0'));
+  assert.ok(html.includes('the network is starting now'));
+});
+
+test('labor registration form collects name, contact, skills, base, range, and notes', () => {
+  assert.ok(html.includes('id="humanApiRegister"'));
+  for (const field of ['name="skills"', 'name="based"', 'name="range"', 'name="notes"']) {
+    assert.ok(html.includes(field), `registration form is missing ${field}`);
+  }
+});
+
+test('labor registrations write to the shared Gun CRM with the labor shape', () => {
+  assert.ok(appSource.includes('lead-human-api-labor-'));
+  assert.ok(appSource.includes("source: 'human-api-labor'"));
+  assert.ok(appSource.includes("tags: 'human-api, labor-registration'"));
+});
+
 test('job requests write to the shared Gun CRM with the human-api shape', () => {
   assert.ok(appSource.includes("const CRM_NODE = '3dvr-crm';"));
   assert.ok(appSource.includes("const TOUCH_LOG_NODE = 'crm-touch-log';"));
