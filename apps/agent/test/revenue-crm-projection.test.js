@@ -146,3 +146,31 @@ test('payment projection stays pending without trusted receipt reconciliation an
     assert.equal((await projectPendingCrm(db, { write, verifyPayment })).attempted, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('draft event touch retains a reported task ID, not a delivery or approval assertion', () => {
+  const { touchFor } = require('../thomas-agent/node/revenue-crm-projection');
+  const prospect = { name: 'Fixture', contact: 'fixture@example.test' };
+  const event = { id: 'event-fixture', type: 'operator_draft_prepared', to_state: 'drafted',
+    payload_json: JSON.stringify({ taskId: 'operator-http-synthetic-123', approvalRequired: true,
+      approvalVerified: true, body: 'private draft body', sends: 1 }) };
+  const good = touchFor(prospect, event, '2026-12-07T00:00:00Z');
+  assert.equal(good.reportedOperatorTaskId, 'operator-http-synthetic-123');
+  assert.equal(good.canonicalEventId, event.id);
+  assert.equal(good.approvalRequired, true);
+  assert.equal(good.type, 'note');
+  for (const key of ['approvalVerified', 'body', 'sends', 'deliveryStatus']) {
+    assert.equal(Object.hasOwn(good, key), false);
+  }
+  for (const invalid of [
+    { ...event, type: 'payment_succeeded' },
+    { ...event, to_state: 'eligible' },
+    { ...event, payload_json: '{' },
+    { ...event, payload_json: JSON.stringify({ taskId: 'operator-http-test', approvalRequired: 'true' }) },
+    { ...event, payload_json: JSON.stringify({ taskId: 'operator-http-<bad>', approvalRequired: true }) },
+    { ...event, payload_json: JSON.stringify({ taskId: 'operator-http-' + 'a'.repeat(201), approvalRequired: true }) },
+  ]) {
+    const touch = touchFor(prospect, invalid, '2026-12-07T00:00:00Z');
+    assert.equal(Object.hasOwn(touch, 'reportedOperatorTaskId'), false);
+    assert.equal(Object.hasOwn(touch, 'approvalRequired'), false);
+  }
+});
