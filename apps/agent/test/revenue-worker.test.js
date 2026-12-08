@@ -332,3 +332,51 @@ test('no-send worker rejects invalid prospect source, field types and missing co
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('worker rejects malformed send quotas and respects explicit zero before reservation', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-quota-validation-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+    THREEDVR_REVENUE_DAILY_SEND_LIMIT: '1',
+    THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT: '10',
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+  let calls = 0;
+  const deps = { verifyApproval: () => true, send: async () => { calls++; return { acknowledged: true, messageId: 'never', transport: 'test' }; } };
+  try {
+    for (const key of ['THREEDVR_REVENUE_DAILY_SEND_LIMIT', 'THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT']) {
+      for (const [index, value] of ['', ' ', 'NaN', 'Infinity', '1junk', '1.5', '-1', '9007199254740992'].entries()) {
+        process.env[key] = value;
+        const result = await run(key + '-' + index, deps);
+        const summary = JSON.parse(result.summary_json);
+        assert.equal(result.status, 'failed');
+        assert.equal(summary.sends, 0);
+        assert.equal(summary.delivery.attempted, 0);
+        assert.match(summary.delivery.error, /Invalid revenue send quota/);
+      }
+      process.env[key] = '0';
+      const zero = await run(key + '-zero', deps);
+      assert.equal(zero.status, 'succeeded');
+      assert.equal(JSON.parse(zero.summary_json).delivery.reason, 'quota exhausted');
+      assert.equal(JSON.parse(zero.summary_json).sends, 0);
+      process.env[key] = settings[key];
+    }
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
