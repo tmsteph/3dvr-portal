@@ -121,6 +121,13 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   [hidden] { display: none !important; }
+  /* ---------- keyboard navigation ---------- */
+  :focus-visible { outline: 2px solid #57b6ff; outline-offset: 2px; }
+  .castPick {
+    background: none; border: 0; color: inherit; font: inherit; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; width: 100%; padding: 0;
+  }
+  .castCard .del { border: 0; font-family: inherit; padding: 0; }
   @media (max-width: 640px) {
     .title { display: none; }
     .chip .nm { max-width: 84px; }
@@ -164,7 +171,7 @@
   </section>
 </main>
 
-<div id="charPanel" role="dialog" aria-label="Choose your character">
+<div id="charPanel" role="dialog" aria-modal="true" aria-label="Choose your character">
   <div class="sheet">
     <h2>Who is wandering?</h2>
     <p class="sub">One character for the whole world. Whoever you pick here walks in every mode.</p>
@@ -448,6 +455,7 @@ function setMode(key, skipHash) {
     return;
   }
   currentMode = key;
+  const hadFocus = document.activeElement;
   document.querySelectorAll('#modeNav button').forEach(b => b.classList.toggle('sel', b.dataset.mode === key));
   if (key === 'home') {
     playView.hidden = true;
@@ -461,6 +469,12 @@ function setMode(key, skipHash) {
     if (!frame.src.endsWith(want)) frame.src = want;
     setTimeout(() => { try { frame.contentWindow.focus(); } catch (e) {} }, 350);
   }
+  /* If the control that triggered the switch just got hidden (a home tile),
+     focus would be lost to the page; park it on the mode's nav button. */
+  if (hadFocus && hadFocus !== document.body && !hadFocus.getClientRects().length) {
+    const navBtn = document.querySelector('#modeNav button[data-mode="' + key + '"]');
+    if (navBtn) navBtn.focus();
+  }
   if (!skipHash) { try { history.replaceState(null, '', key === 'home' ? location.pathname : '#' + key); } catch (e) {} }
 }
 document.querySelectorAll('#modeNav button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -472,19 +486,25 @@ const castGrid = document.getElementById('castGrid');
 function renderCast() {
   castGrid.innerHTML = '';
   const addCard = (def, customIdx) => {
-    const card = document.createElement('button');
-    card.type = 'button';
+    const card = document.createElement('div');
     card.className = 'castCard' + (defKey(def) === defKey(currentDef) ? ' sel' : '');
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'castPick';
+    pick.setAttribute('aria-label', 'Play as ' + def.name);
     const cv = document.createElement('canvas');
     cv.width = 72; cv.height = 96;
     previewInto(cv, def, 0);
     const nm = document.createElement('span');
     nm.className = 'nm'; nm.textContent = def.name;
-    card.append(cv, nm);
-    card.addEventListener('click', () => { selectCharacter(def, true); closeCharPanel(); });
+    pick.append(cv, nm);
+    pick.addEventListener('click', () => { selectCharacter(def, true); closeCharPanel(); });
+    card.append(pick);
     if (customIdx !== null) {
-      const del = document.createElement('span');
+      const del = document.createElement('button');
+      del.type = 'button';
       del.className = 'del'; del.textContent = '×'; del.title = 'Delete ' + def.name;
+      del.setAttribute('aria-label', 'Delete ' + def.name);
       del.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const removed = customs.splice(customIdx, 1)[0];
@@ -499,18 +519,31 @@ function renderCast() {
   PRESETS.forEach(d => addCard(canonDef(d), null));
   customs.forEach((d, i) => addCard(d, i));
 }
-function openCharPanel() { renderCast(); charPanel.classList.add('show'); }
-function closeCharPanel() { charPanel.classList.remove('show'); document.getElementById('creator').classList.remove('show'); }
-document.getElementById('charChip').addEventListener('click', openCharPanel);
-document.getElementById('homeCharBtn').addEventListener('click', openCharPanel);
+let panelOpener = null;
+function openCharPanel(opener) {
+  renderCast();
+  panelOpener = opener || document.getElementById('charChip');
+  charPanel.classList.add('show');
+  const first = charPanel.querySelector('.castCard.sel .castPick') || charPanel.querySelector('.castPick') || document.getElementById('createBtn');
+  if (first) first.focus();
+}
+function closeCharPanel() {
+  charPanel.classList.remove('show');
+  document.getElementById('creator').classList.remove('show');
+  if (panelOpener) panelOpener.focus();
+}
+const charChip = document.getElementById('charChip');
+charChip.addEventListener('click', () => openCharPanel(charChip));
+const homeCharBtn = document.getElementById('homeCharBtn');
+homeCharBtn.addEventListener('click', () => openCharPanel(homeCharBtn));
 document.getElementById('charClose').addEventListener('click', closeCharPanel);
 charPanel.addEventListener('click', (e) => { if (e.target === charPanel) closeCharPanel(); });
 
 /* creator */
 const creator = document.getElementById('creator');
 const draft = { name: '', skin: SKIN_TONES[2], hairStyle: 'short', hairColor: '#7a5a38', shirt: '#17a398', pants: '#3a4a5a', beard: false };
-document.getElementById('createBtn').addEventListener('click', () => { creator.classList.add('show'); drawCreatorPreview(); });
-document.getElementById('creatorCancel').addEventListener('click', () => creator.classList.remove('show'));
+document.getElementById('createBtn').addEventListener('click', () => { creator.classList.add('show'); drawCreatorPreview(); document.getElementById('cName').focus(); });
+document.getElementById('creatorCancel').addEventListener('click', () => { creator.classList.remove('show'); document.getElementById('createBtn').focus(); });
 const cSkin = document.getElementById('cSkin');
 for (const tone of SKIN_TONES) {
   const b = document.createElement('button');
@@ -531,6 +564,59 @@ creator.addEventListener('submit', (e) => {
   customs.push(def);
   selectCharacter(def, true);
   closeCharPanel();
+});
+
+/* ---------- keyboard navigation: arrows in menus, dialog focus ---------- */
+function gridColumns(el) {
+  const cols = getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length;
+  return Math.max(1, cols);
+}
+function arrowNav(container, itemSelector, columnsOf) {
+  container.addEventListener('keydown', (e) => {
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const items = [...container.querySelectorAll(itemSelector)].filter(el => el.getClientRects().length);
+    const idx = items.indexOf(document.activeElement);
+    if (idx === -1 || !items.length) return;
+    const cols = Math.max(1, columnsOf(container));
+    let next = null;
+    if (e.key === 'ArrowRight') next = items[(idx + 1) % items.length];
+    else if (e.key === 'ArrowLeft') next = items[(idx - 1 + items.length) % items.length];
+    else if (e.key === 'ArrowDown') next = items[Math.min(idx + cols, items.length - 1)];
+    else if (e.key === 'ArrowUp') next = items[Math.max(idx - cols, 0)];
+    else if (e.key === 'Home') next = items[0];
+    else if (e.key === 'End') next = items[items.length - 1];
+    if (next) { e.preventDefault(); next.focus(); }
+  });
+}
+arrowNav(document.getElementById('modeNav'), 'button', () => 1);
+arrowNav(tilesEl, 'button.tile', gridColumns);
+arrowNav(castGrid, '.castPick', gridColumns);
+
+function panelFocusables() {
+  return [...charPanel.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+    .filter(el => !el.disabled && el.getClientRects().length);
+}
+document.addEventListener('keydown', (e) => {
+  if (!charPanel.classList.contains('show')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (creator.classList.contains('show')) {
+      creator.classList.remove('show');
+      document.getElementById('createBtn').focus();
+    } else {
+      closeCharPanel();
+    }
+    return;
+  }
+  if (e.key === 'Tab') {
+    const items = panelFocusables();
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!items.includes(document.activeElement)) { e.preventDefault(); first.focus(); }
+  }
 });
 
 /* A mode changed the character (its own roster): follow along. */
