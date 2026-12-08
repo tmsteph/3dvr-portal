@@ -36,6 +36,12 @@
   .modes button:hover { border-color: #ffffff66; }
   .modes button.sel { background: #57b6ff; border-color: #57b6ff; color: #081426; }
   .modes button.soon { opacity: .55; }
+  .sfxBtn {
+    background: #ffffff10; border: 1px solid #ffffff2e; color: #eef4ff; cursor: pointer;
+    border-radius: 999px; padding: 7px 11px; font-size: .8rem; font-family: inherit;
+    white-space: nowrap;
+  }
+  .sfxBtn:hover { border-color: #ffffff66; }
   .chip {
     display: flex; align-items: center; gap: 8px; background: #ffffff10; border: 1px solid #ffffff2e;
     border-radius: 999px; padding: 3px 12px 3px 5px; cursor: pointer; color: #eef4ff; font-family: inherit;
@@ -144,6 +150,7 @@
     <span class="nm" id="chipName">Thomas</span>
     <span class="chg">change</span>
   </button>
+  <button class="sfxBtn" id="sfxToggle" type="button" aria-pressed="false" title="Sound effects off — tap to enable">🔇</button>
   <nav class="modes" id="modeNav" aria-label="World modes">
     <button type="button" data-mode="home" class="sel">🏠 Home</button>
     <button type="button" data-mode="preserve">🍑 Preserve</button>
@@ -218,6 +225,7 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/world-sfx.js"></script>
 <script>
 'use strict';
 /* ================================================================
@@ -450,10 +458,13 @@ const frame = document.getElementById('modeFrame');
 let currentMode = 'home';
 function setMode(key, skipHash) {
   if (key !== 'home' && availability[key] === false) {
+    WorldSfx.play('back');
     say(MODES[key].name + ' is still being built. It lights up here the moment it opens.');
     checkMode(key);
     return;
   }
+  if (!skipHash) WorldSfx.play('select');
+  WorldSfx.setAmbience(key === 'home');
   currentMode = key;
   const hadFocus = document.activeElement;
   document.querySelectorAll('#modeNav button').forEach(b => b.classList.toggle('sel', b.dataset.mode === key));
@@ -498,7 +509,7 @@ function renderCast() {
     const nm = document.createElement('span');
     nm.className = 'nm'; nm.textContent = def.name;
     pick.append(cv, nm);
-    pick.addEventListener('click', () => { selectCharacter(def, true); closeCharPanel(); });
+    pick.addEventListener('click', () => { WorldSfx.play('select'); selectCharacter(def, true); closeCharPanel(); });
     card.append(pick);
     if (customIdx !== null) {
       const del = document.createElement('button');
@@ -521,6 +532,7 @@ function renderCast() {
 }
 let panelOpener = null;
 function openCharPanel(opener) {
+  WorldSfx.play('select');
   renderCast();
   panelOpener = opener || document.getElementById('charChip');
   charPanel.classList.add('show');
@@ -536,8 +548,8 @@ const charChip = document.getElementById('charChip');
 charChip.addEventListener('click', () => openCharPanel(charChip));
 const homeCharBtn = document.getElementById('homeCharBtn');
 homeCharBtn.addEventListener('click', () => openCharPanel(homeCharBtn));
-document.getElementById('charClose').addEventListener('click', closeCharPanel);
-charPanel.addEventListener('click', (e) => { if (e.target === charPanel) closeCharPanel(); });
+document.getElementById('charClose').addEventListener('click', () => { WorldSfx.play('back'); closeCharPanel(); });
+charPanel.addEventListener('click', (e) => { if (e.target === charPanel) { WorldSfx.play('back'); closeCharPanel(); } });
 
 /* creator */
 const creator = document.getElementById('creator');
@@ -628,6 +640,16 @@ addEventListener('storage', (e) => {
   if (next.selectedDef) currentDef = canonDef(next.selectedDef) || currentDef;
   refreshCharUI();
   if (charPanel.classList.contains('show')) renderCast();
+});
+
+/* ---------- sound: off by default (Thomas, 2026-12-08) ----------
+   The toggle is an enable switch; WorldSfx persists the choice.
+   Menu move sounds ride focusin so keyboard, mouse and touch all
+   blip the same way; the home view carries the soft ambience. */
+WorldSfx.bindToggle(document.getElementById('sfxToggle'));
+WorldSfx.setAmbience(currentMode === 'home');
+document.addEventListener('focusin', (e) => {
+  if (e.target.closest && e.target.closest('#modeNav button, .tile, .castPick, .chip, .sfxBtn, .bigBtn')) WorldSfx.play('move');
 });
 
 /* ---------- boot ---------- */
