@@ -33,9 +33,10 @@ const TRANSITIONS = Object.freeze({
   lost: Object.freeze({})
 });
 
-// These transitions report external facts, not an agent's intent or draft.
+// Qualification and observed external facts require trusted evidence,
+// not an agent's assertion, intent or draft.
 const OBSERVED_EVENTS = new Set([
-  'outreach_sent', 'follow_up_sent', 'reply_received', 'proposal_sent', 'payment_received'
+  'qualified', 'outreach_sent', 'follow_up_sent', 'reply_received', 'proposal_sent', 'payment_received'
 ]);
 
 function normalizeRelationship(value) {

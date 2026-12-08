@@ -114,6 +114,7 @@ test('revenue workflow carries a lead from research to verified payment', () => 
   });
 
   const receipts = new Map([
+    ['qualification-1', 'qualified'],
     ['msg-1', 'outreach_sent'],
     ['msg-2', 'reply_received'],
     ['proposal-1', 'proposal_sent'],
@@ -126,7 +127,7 @@ test('revenue workflow carries a lead from research to verified payment', () => 
   assert.equal(revenueStage(item), 'research');
   item = advanceRevenueLead(item, 'research_complete', { now: '2026-09-12T18:01:00.000Z' });
   assert.equal(revenueStage(item), 'qualify');
-  item = advanceRevenueLead(item, 'qualified', { now: '2026-09-12T18:02:00.000Z' });
+  item = advanceRevenueLead(item, 'qualified', { now: '2026-09-12T18:02:00.000Z', evidence: { id: 'qualification-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'outreach');
   item = advanceRevenueLead(item, 'outreach_sent', { now: '2026-09-12T18:03:00.000Z', evidence: { type: 'email', id: 'msg-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'waiting_reply');
@@ -139,7 +140,7 @@ test('revenue workflow carries a lead from research to verified payment', () => 
   assert.equal(revenueStage(item), 'won');
   assert.equal(item.state, 'done');
   assert.equal(item.result.amount, 1200);
-  assert.equal(item.evidence.length, 4);
+  assert.equal(item.evidence.length, 5);
 });
 
 test('business team keeps one manager plus bounded functional roles', () => {
@@ -153,8 +154,9 @@ test('business team keeps one manager plus bounded functional roles', () => {
   ]);
 });
 
-test('external revenue transitions fail closed without independently verified receipts', () => {
+test('qualification and external revenue transitions fail closed without independently verified receipts', () => {
   const cases = [
+    ['qualify', 'qualified', 'outreach'],
     ['outreach', 'outreach_sent', 'waiting_reply'],
     ['follow_up', 'follow_up_sent', 'waiting_reply'],
     ['waiting_reply', 'reply_received', 'proposal'],
