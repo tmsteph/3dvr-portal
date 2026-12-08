@@ -313,7 +313,7 @@ const read = (root, id) => new Promise(resolve => root.get(id).once(value => res
         const verified = transitionProspect(ledger, { prospectId: prospect.id, toState: 'verified',
           idempotencyKey: taskId + ':verified', payload: { taskId, sourceUrl: candidate.sourceUrl } });
         const drafted = transitionProspect(ledger, { prospectId: prospect.id, toState: 'drafted',
-          idempotencyKey: taskId + ':drafted', payload: { taskId, approvalRequired: true } });
+          type: 'operator_draft_prepared', idempotencyKey: taskId + ':drafted', payload: { taskId, approvalRequired: true } });
         return { verified, drafted };
       };
       const { verified, drafted } = ingestFixture(status.data.record);
@@ -330,7 +330,13 @@ const read = (root, id) => new Promise(resolve => root.get(id).once(value => res
       for (const [i, touch] of readback.touches.entries()) {
         assert.equal(touch?.id, touchIds[i]);
         assert.equal(touch.recordId, recordId);
+        assert.equal(touch.canonicalEventId, [verified.event.id, drafted.event.id][i]);
       }
+      assert.equal(Object.hasOwn(readback.touches[0], 'reportedOperatorTaskId'), false);
+      assert.equal(readback.touches[1].reportedOperatorTaskId, taskId);
+      assert.equal(readback.touches[1].approvalRequired, true);
+      assert.equal(Object.hasOwn(readback.touches[1], 'approvalVerified'), false);
+      assert.equal(JSON.parse(drafted.event.payload_json).taskId, taskId);
       const replay = ingestFixture(retry.data.record);
       assert.equal(replay.verified.replayed, true);
       assert.equal(replay.drafted.replayed, true);
