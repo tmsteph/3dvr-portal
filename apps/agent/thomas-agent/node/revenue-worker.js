@@ -14,10 +14,22 @@ function enabled(value) {
 }
 
 function loadCandidate(filePath = process.env.THREEDVR_REVENUE_CANDIDATE_FILE) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
+  if (!filePath) return null;
   const candidate = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    throw new Error('Revenue candidate must be an object');
+  }
   for (const field of ['name', 'contact', 'sourceUrl', 'subject', 'body', 'attemptId']) {
-    if (!String(candidate[field] || '').trim()) throw new Error(`Revenue candidate is missing ${field}`);
+    if (typeof candidate[field] !== 'string' || !candidate[field].trim()) {
+      throw new Error(`Revenue candidate requires a non-empty string for ${field}`);
+    }
+  }
+  if (candidate.campaignId !== undefined && (typeof candidate.campaignId !== 'string' || !candidate.campaignId.trim())) {
+    throw new Error('Revenue candidate requires a non-empty string for campaignId');
+  }
+  const source = new URL(candidate.sourceUrl);
+  if (!['http:', 'https:'].includes(source.protocol) || source.username || source.password) {
+    throw new Error('Revenue candidate requires an HTTP(S) source URL without credentials');
   }
   return candidate;
 }
