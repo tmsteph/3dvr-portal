@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -221,7 +222,12 @@ test('signed dispatch reaches the real private SQLite worker, then a draft-only 
     .replace('/opt/node-v22/bin/node', '"$TEST_NODE"');
   let executions = 0;
   const text = 'Synthetic prospect draft only; no outreach or external changes.';
-  const receipt = 'SYNTHETIC: draft prepared; no outreach or payment.';
+  const prospectId = 'synthetic-qualified-prospect';
+  const candidate = { name: 'Synthetic signed worker prospect', contact: 'signed-worker@example.test',
+    sourceUrl: 'https://example.test/signed-worker', campaignId: 'market-research',
+    subject: 'Synthetic draft', body: 'Synthetic only; never deliver.', attemptId: 'synthetic-draft-1' };
+  const fingerprint = createHash('sha256').update(JSON.stringify(candidate)).digest('hex');
+  const receipt = JSON.stringify({ kind: 'operator_draft_prepared', prospectId, fingerprint, approvalRequired: true });
   const handler = createOperatorDispatchHandler({ config, run: async input => {
     const child = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
       input: script, encoding: 'utf8', env: { ...process.env, TEST_QUEUE_DIR: dir, TEST_NODE: process.execPath,
@@ -269,14 +275,13 @@ test('signed dispatch reaches the real private SQLite worker, then a draft-only 
       assert.equal(rows[0].claim_token, null);
     } finally { db.close(); }
 
-    // Test-only bridge: a known synthetic receipt is the sole input. This is
-    // not an adapter for arbitrary agent output and never promotes to eligible.
+    // Exercise the draft-only ledger bridge using signed status readback.
+    // Qualification is seeded independently; the worker may not approve or send.
     const { createProspect, openLedger, transitionProspect, pendingProjections } =
       require('../apps/agent/thomas-agent/node/revenue-ledger.js');
     const { projectPendingCrm } = require('../apps/agent/thomas-agent/node/revenue-crm-projection.js');
+    const { recordOperatorDraft } = require('../apps/agent/thomas-agent/node/revenue-worker.js');
     const ledger = openLedger({ filePath: join(dir, 'revenue.sqlite') });
-    const candidate = { name: 'Synthetic signed worker prospect', contact: 'signed-worker@example.test',
-      sourceUrl: 'https://example.test/signed-worker' };
     const taskId = status.data.record.id;
     const childCode = ` 
 const [mode, file, gunPath, writerPath, raw] = process.argv.slice(1);
@@ -305,18 +310,24 @@ const read = (root, id) => new Promise(resolve => root.get(id).once(value => res
       return JSON.parse(line.slice('FIXTURE_RESULT='.length));
     };
     try {
-      const ingestFixture = terminal => {
-        assert.equal(terminal.id, taskId);
-        assert.equal(terminal.status, 'completed');
-        assert.equal(terminal.resultText, receipt);
-        const { prospect } = createProspect(ledger, candidate);
-        const verified = transitionProspect(ledger, { prospectId: prospect.id, toState: 'verified',
-          idempotencyKey: taskId + ':verified', payload: { taskId, sourceUrl: candidate.sourceUrl } });
-        const drafted = transitionProspect(ledger, { prospectId: prospect.id, toState: 'drafted',
-          type: 'operator_draft_prepared', idempotencyKey: taskId + ':drafted', payload: { taskId, approvalRequired: true } });
-        return { verified, drafted };
+      const { prospect } = createProspect(ledger, { ...candidate, id: prospectId });
+      const readTask = async id => {
+        const response = await request(handler, { action: 'status', requestId: data.requestId });
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.data.record.id, id);
+        return response.data.record;
       };
-      const { verified, drafted } = ingestFixture(status.data.record);
+      const input = { prospectId: prospect.id, taskId, candidate };
+      await assert.rejects(recordOperatorDraft(ledger, input, { readTask }), /qualified prospect/);
+      const verified = transitionProspect(ledger, { prospectId: prospect.id, toState: 'verified',
+        idempotencyKey: taskId + ':verified', payload: { sourceUrl: candidate.sourceUrl } });
+      await assert.rejects(recordOperatorDraft(ledger, input), /Trusted Operator task readback/);
+      await assert.rejects(recordOperatorDraft(ledger, input, {
+        readTask: async () => ({ ...status.data.record, status: 'queued' })
+      }), /Completed attributable/);
+      await assert.rejects(recordOperatorDraft(ledger, { ...input, candidate: { ...candidate, body: 'changed' } }, { readTask }), /exact draft/);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 1);
+      const drafted = await recordOperatorDraft(ledger, input, { readTask });
       const result = await projectPendingCrm(ledger, { write: async payload => gunChild('write', payload) });
       assert.equal(result.succeeded, 2, JSON.stringify(result));
       assert.equal(pendingProjections(ledger).length, 0);
@@ -337,9 +348,11 @@ const read = (root, id) => new Promise(resolve => root.get(id).once(value => res
       assert.equal(readback.touches[1].approvalRequired, true);
       assert.equal(Object.hasOwn(readback.touches[1], 'approvalVerified'), false);
       assert.equal(JSON.parse(drafted.event.payload_json).taskId, taskId);
-      const replay = ingestFixture(retry.data.record);
-      assert.equal(replay.verified.replayed, true);
-      assert.equal(replay.drafted.replayed, true);
+      assert.equal(JSON.parse(drafted.event.payload_json).draft.fingerprint, fingerprint);
+      assert.equal(JSON.parse(drafted.event.payload_json).workerDeviceId, 'synthetic-test-worker');
+      const replay = await recordOperatorDraft(ledger, input, { readTask });
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.event.id, drafted.event.id);
       assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 1);
       assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 2);
       assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
