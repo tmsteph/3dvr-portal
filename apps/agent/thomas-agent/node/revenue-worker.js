@@ -93,6 +93,13 @@ function prepareCandidate(db, candidate, { verifyQualification } = {}) {
     campaignId: candidate.campaignId || 'market-research',
   });
   let prospect = created.prospect;
+  // Contact deduplication may return a record from another buyer or campaign.
+  // Never attribute an approved draft or its quota to that different record.
+  if (prospect.name !== candidate.name.trim() || prospect.contact !== candidate.contact.trim()
+    || prospect.source_url !== candidate.sourceUrl.trim()
+    || prospect.campaign_id !== (candidate.campaignId || 'market-research').trim()) {
+    throw new Error('Existing prospect identity or campaign differs; reconciliation required');
+  }
   if (['sent', 'bounced', 'replied', 'suppressed'].includes(prospect.state)) {
     return { prospect, eligible: false, reason: `terminal state: ${prospect.state}` };
   }
