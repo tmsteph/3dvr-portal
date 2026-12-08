@@ -106,3 +106,24 @@ test('email contact forms deduplicate without reviving a suppressed historical p
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 2);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM revenue_events').get().n, 1);
 }));
+
+test('a replay key must match the original event type and target state', () => withLedger((db) => {
+  const p = createProspect(db, { name: 'Fixture', contact: 'replay@example.test' }).prospect;
+  transitionProspect(db, { prospectId: p.id, toState: 'verified', idempotencyKey: 'verify' });
+  const draft = { prospectId: p.id, toState: 'drafted', type: 'operator_draft_prepared', idempotencyKey: 'draft:task' };
+  const first = transitionProspect(db, draft);
+  assert.equal(transitionProspect(db, draft).event.id, first.event.id);
+  assert.throws(() => transitionProspect(db, { ...draft, toState: 'eligible' }), /different transition/);
+  assert.throws(() => transitionProspect(db, { ...draft, type: 'payment_received' }), /different transition/);
+  assert.throws(() => importProspectState(db, draft), /different transition/);
+  const q = createProspect(db, { name: 'Legacy fixture', contact: 'legacy-replay@example.test' }).prospect;
+  const legacy = { prospectId: q.id, toState: 'verified', idempotencyKey: 'legacy:fixture' };
+  const imported = importProspectState(db, legacy);
+  assert.equal(importProspectState(db, legacy).event.id, imported.event.id);
+  assert.throws(() => importProspectState(db, { ...legacy, toState: 'sent' }), /different transition/);
+  assert.throws(() => transitionProspect(db, legacy), /different transition/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 3);
+  assert.equal(pendingProjections(db).length, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+  assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state, 'drafted');
+}));
