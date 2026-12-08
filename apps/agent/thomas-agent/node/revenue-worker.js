@@ -214,7 +214,11 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
     let error = '';
     try {
       inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
-      delivery = await deliverCandidate(db, options);
+      // A failed inbox projection may hide an opt-out or reply. Fail closed
+      // before any delivery, but still project already-persisted CRM events.
+      delivery = inbox.errors.length
+        ? { attempted: 0, sends: 0, error: 'Inbox projection incomplete; reconciliation required' }
+        : await deliverCandidate(db, options);
       crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
         ? await projectPendingCrm(db, options.crm || {})
         : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
