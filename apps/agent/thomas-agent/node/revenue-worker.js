@@ -41,6 +41,43 @@ function loadCandidate(filePath = process.env.THREEDVR_REVENUE_CANDIDATE_FILE) {
   return candidate;
 }
 
+// Draft-only bridge. The caller supplies an existing qualified prospect, the
+// exact locally retained candidate, and a trusted private-queue status reader.
+// Never take a reader or a terminal receipt from an untrusted task payload.
+async function recordOperatorDraft(db, { prospectId, taskId, candidate } = {}, { readTask } = {}) {
+  if (typeof taskId !== 'string' || !/^operator-http-[a-zA-Z0-9_-]{1,200}$/.test(taskId)
+    || typeof readTask !== 'function') throw new Error('Trusted Operator task readback required');
+  const prospect = getProspect(db, prospectId);
+  if (!prospect || !['verified', 'drafted'].includes(prospect.state)) {
+    throw new Error('Existing qualified prospect required');
+  }
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+    || candidate.name !== prospect.name || candidate.contact !== prospect.contact
+    || candidate.sourceUrl !== prospect.source_url
+    || (candidate.campaignId || 'market-research') !== prospect.campaign_id
+    || ['subject', 'body', 'attemptId'].some(key => typeof candidate[key] !== 'string' || !candidate[key].trim())) {
+    throw new Error('Exact retained draft must match the qualified prospect');
+  }
+  // Snapshot before asynchronous readback; use the same fingerprint as no-send
+  // candidate inspection. Persist no message body and never mark it approved.
+  const fingerprint = createHash('sha256').update(JSON.stringify(candidate)).digest('hex');
+  const terminal = await readTask(taskId);
+  if (terminal?.id !== taskId || terminal.status !== 'completed'
+    || typeof terminal.workerDeviceId !== 'string' || !terminal.workerDeviceId.trim()
+    || typeof terminal.resultText !== 'string') throw new Error('Completed attributable Operator task required');
+  let receipt;
+  try { receipt = JSON.parse(terminal.resultText); } catch {}
+  if (receipt?.kind !== 'operator_draft_prepared' || receipt.prospectId !== prospectId
+    || receipt.fingerprint !== fingerprint || receipt.approvalRequired !== true) {
+    throw new Error('Operator receipt does not match the exact draft');
+  }
+  return transitionProspect(db, {
+    prospectId, toState: 'drafted', type: 'operator_draft_prepared',
+    idempotencyKey: taskId + ':drafted',
+    payload: { taskId, approvalRequired: true, draft: { fingerprint }, workerDeviceId: terminal.workerDeviceId },
+  });
+}
+
 function prepareCandidate(db, candidate) {
   const created = createProspect(db, {
     name: candidate.name,
@@ -194,4 +231,4 @@ if (require.main === module) {
     .catch(error => { console.error(error); process.exit(1); });
 }
 
-module.exports = { deliverCandidate, loadCandidate, prepareCandidate, run, sendCandidate };
+module.exports = { deliverCandidate, loadCandidate, prepareCandidate, recordOperatorDraft, run, sendCandidate };
