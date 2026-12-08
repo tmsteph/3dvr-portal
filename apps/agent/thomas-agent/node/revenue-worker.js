@@ -78,7 +78,14 @@ async function recordOperatorDraft(db, { prospectId, taskId, candidate } = {}, {
   });
 }
 
-function prepareCandidate(db, candidate) {
+function prepareCandidate(db, candidate, { verifyQualification } = {}) {
+  // A syntactically valid source URL or an approved message is not buyer
+  // qualification. Only a trusted runtime dependency may attest the candidate.
+  let qualified = false;
+  try {
+    qualified = typeof verifyQualification === 'function' && verifyQualification(candidate) === true;
+  } catch {}
+  if (!qualified) throw new Error('Independent prospect qualification required');
   const created = createProspect(db, {
     name: candidate.name,
     contact: candidate.contact,
@@ -168,7 +175,7 @@ async function deliverCandidate(db, options = {}) {
   if (dailySent >= dailyLimit || campaignSent >= campaignLimit) {
     return { attempted: 0, sends: 0, reason: 'quota exhausted', dailySent, dailyLimit, campaignSent, campaignLimit };
   }
-  const prepared = prepareCandidate(db, candidate);
+  const prepared = prepareCandidate(db, approvedCandidate, { verifyQualification: options.verifyQualification });
   if (!prepared.eligible) {
     return { attempted: 0, sends: 0, reason: prepared.reason || 'candidate not eligible', prospectId: prepared.prospect.id };
   }
