@@ -507,3 +507,77 @@ test('worker atomically reserves daily and campaign capacity across separate run
     }
   }
 });
+
+
+test('inbox projection errors block delivery but preserve successful CRM maintenance', async () => {
+  const { createProspect, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-inbox-projection-'));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const inbox = path.join(tmp, 'inbox.json');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  const env = {
+    THREEDVR_REVENUE_LEDGER_FILE: ledger,
+    THREEDVR_INBOX_STATE_FILE: inbox,
+    THREEDVR_REVENUE_CANDIDATE_FILE: candidateFile,
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: 'true',
+    THREEDVR_REVENUE_DAILY_SEND_LIMIT: '1',
+    THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT: '10',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  let sends = 0;
+  const records = [];
+  const options = {
+    verifyApproval: () => true,
+    verifyQualification: () => true,
+    send: async () => { sends++; return { acknowledged: true, messageId: 'synthetic', transport: 'test' }; },
+    crm: { write: async ({ records: batch }) => {
+      records.push(...batch);
+      return { records: 1, touches: 1, errors: [] };
+    } },
+  };
+  try {
+    candidate(candidateFile);
+    const db = openLedger({ filePath: ledger });
+    let invalid, suppressed;
+    try {
+      invalid = createProspect(db, { name: 'Not sent', contact: 'not-sent@example.invalid' }).prospect;
+      transitionProspect(db, { prospectId: invalid.id, toState: 'verified', idempotencyKey: 'not-sent-verified' });
+      suppressed = createProspect(db, { name: 'Opt out', contact: 'opt-out@example.invalid' }).prospect;
+    } finally { db.close(); }
+    const good = { fromEmail: 'opt-out@example.invalid', subject: 'Unsubscribe', optOut: true };
+    fs.writeFileSync(inbox, JSON.stringify({ messages: {
+      invalid: { fromEmail: 'not-sent@example.invalid', subject: 'Re: inquiry' },
+      good,
+    } }));
+    const result = await run('projection-error', options);
+    const summary = JSON.parse(result.summary_json);
+    assert.equal(result.status, 'failed');
+    assert.equal(summary.inbox.errors.length, 1);
+    assert.equal(summary.inbox.matched, 1);
+    assert.equal(summary.sends, 0);
+    assert.equal(summary.delivery.attempted, 0);
+    assert.match(summary.delivery.error, /Inbox projection incomplete/);
+    assert.equal(sends, 0);
+    assert.equal(summary.crm.failed, 0);
+    assert.ok(records.some(record => record.canonicalState === 'suppressed'));
+    const check = openLedger({ filePath: ledger });
+    try {
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM prospects').get().n, 2);
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+      assert.equal(check.prepare('SELECT state FROM prospects WHERE id = ?').get(invalid.id).state, 'verified');
+      assert.equal(check.prepare('SELECT state FROM prospects WHERE id = ?').get(suppressed.id).state, 'suppressed');
+    } finally { check.close(); }
+    fs.writeFileSync(inbox, JSON.stringify({ messages: { good } }));
+    assert.equal((await run('projection-error', options)).replayed, true);
+    process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'false';
+    assert.equal((await run('projection-reconciled', options)).status, 'succeeded');
+    assert.equal(sends, 0);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
