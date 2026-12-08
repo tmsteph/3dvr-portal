@@ -13,6 +13,13 @@ function enabled(value) {
   return /^(1|true|yes|on)$/i.test(String(value || ''));
 }
 
+function parseSendLimit(value, fallback) {
+  if (value === undefined) return fallback;
+  if (!/^\d+$/.test(value.trim())) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 function loadCandidate(filePath = process.env.THREEDVR_REVENUE_CANDIDATE_FILE) {
   if (!filePath) return null;
   const candidate = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -114,8 +121,11 @@ async function deliverCandidate(db, options = {}) {
   }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
-  const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
-  const campaignLimit = Number.parseInt(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT || '10', 10);
+  const dailyLimit = parseSendLimit(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT, 1);
+  const campaignLimit = parseSendLimit(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT, 10);
+  if (dailyLimit === null || campaignLimit === null) {
+    return { attempted: 0, sends: 0, error: 'Invalid revenue send quota configuration' };
+  }
   const dailySent = acknowledgedDeliveryCount(db, { since: startOfUtcDay.toISOString() });
   const campaignSent = acknowledgedDeliveryCount(db, { since: '1970-01-01T00:00:00.000Z', campaignId: candidate.campaignId || 'market-research' });
   if (dailySent >= dailyLimit || campaignSent >= campaignLimit) {
