@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
 
 const STATES = new Set(['prospect', 'verified', 'drafted', 'eligible', 'sent', 'bounced', 'replied', 'suppressed', 'failed']);
@@ -172,6 +173,14 @@ function createProspect(db, input = {}) {
   return { prospect, created: true };
 }
 
+// Compare the actual persisted JSON, not property insertion order. A reused
+// key must not silently acknowledge a different draft, receipt or source.
+function assertReplayPayload(replay, payload) {
+  if (!isDeepStrictEqual(JSON.parse(replay.payload_json), JSON.parse(JSON.stringify(payload || {})))) {
+    throw new Error('Revenue event key conflicts with a different payload');
+  }
+}
+
 function transitionProspect(db, input = {}) {
   const id = normalize(input.prospectId);
   const toState = normalize(input.toState);
@@ -183,6 +192,7 @@ function transitionProspect(db, input = {}) {
     if (replay.to_state !== toState || replay.type !== (normalize(input.type) || 'state_transition')) {
       throw new Error('Revenue event key conflicts with a different transition');
     }
+    assertReplayPayload(replay, input.payload);
     return { event: replay, replayed: true, prospect: getProspect(db, id) };
   }
   const prospect = getProspect(db, id);
@@ -266,6 +276,7 @@ function importProspectState(db, input = {}) {
     if (replay.to_state !== toState || replay.type !== 'legacy_import') {
       throw new Error('Revenue event key conflicts with a different transition');
     }
+    assertReplayPayload(replay, input.payload);
     return { event: replay, replayed: true, prospect: getProspect(db, id) };
   }
   const prospect = getProspect(db, id);

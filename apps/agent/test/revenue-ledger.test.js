@@ -127,3 +127,28 @@ test('a replay key must match the original event type and target state', () => w
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
   assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(p.id).state, 'drafted');
 }));
+
+test('replay keys bind nested receipt payloads without depending on object key order', () => withLedger((db) => {
+  const p = createProspect(db, { name: 'Draft fixture', contact: 'payload@example.test' }).prospect;
+  transitionProspect(db, { prospectId: p.id, toState: 'verified', idempotencyKey: 'verified' });
+  const draft = { prospectId: p.id, toState: 'drafted', type: 'operator_draft_prepared', idempotencyKey: 'draft:fixture',
+    payload: { taskId: 'operator-http-fixture', approvalRequired: true, draft: { fingerprint: 'fixture-a', channels: ['email', 'form'] } } };
+  const original = transitionProspect(db, draft);
+  assert.equal(transitionProspect(db, { ...draft, payload: { draft: { channels: ['email', 'form'], fingerprint: 'fixture-a' }, approvalRequired: true, taskId: 'operator-http-fixture' } }).event.id, original.event.id);
+  for (const payload of [
+    { ...draft.payload, taskId: 'operator-http-other' },
+    { ...draft.payload, approvalRequired: false },
+    { ...draft.payload, draft: { ...draft.payload.draft, fingerprint: 'fixture-b' } },
+    { ...draft.payload, draft: { ...draft.payload.draft, channels: ['form', 'email'] } },
+    undefined,
+  ]) assert.throws(() => transitionProspect(db, { ...draft, payload }), /different payload/);
+  const q = createProspect(db, { name: 'Legacy fixture', contact: 'import-payload@example.test' }).prospect;
+  const legacy = { prospectId: q.id, toState: 'verified', idempotencyKey: 'legacy:payload', payload: { source: 'fixture' } };
+  const imported = importProspectState(db, legacy);
+  assert.equal(importProspectState(db, legacy).event.id, imported.event.id);
+  assert.throws(() => importProspectState(db, { ...legacy, payload: { source: 'other' } }), /different payload/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 3);
+  assert.equal(pendingProjections(db).length, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT payload_json FROM revenue_events WHERE id = ?').get(original.event.id).payload_json), draft.payload);
+}));
