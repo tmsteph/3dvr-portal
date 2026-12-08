@@ -180,6 +180,9 @@ function transitionProspect(db, input = {}) {
   const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
   if (replay) {
     if (replay.prospect_id !== id) throw new Error('Revenue event key belongs to another prospect');
+    if (replay.to_state !== toState || replay.type !== (normalize(input.type) || 'state_transition')) {
+      throw new Error('Revenue event key conflicts with a different transition');
+    }
     return { event: replay, replayed: true, prospect: getProspect(db, id) };
   }
   const prospect = getProspect(db, id);
@@ -260,6 +263,9 @@ function importProspectState(db, input = {}) {
   const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
   if (replay) {
     if (replay.prospect_id !== id) throw new Error('Revenue event key belongs to another prospect');
+    if (replay.to_state !== toState || replay.type !== 'legacy_import') {
+      throw new Error('Revenue event key conflicts with a different transition');
+    }
     return { event: replay, replayed: true, prospect: getProspect(db, id) };
   }
   const prospect = getProspect(db, id);
