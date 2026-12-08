@@ -4,7 +4,10 @@ async function deliverProspect(db, input = {}, send) {
   if (typeof send !== 'function') throw new Error('send function is required');
   const attemptId = String(input.attemptId || '').trim();
   if (!attemptId) throw new Error('attemptId is required');
-  const reserved = reserveDeliveryAttempt(db, { attemptId, prospectId: input.prospectId });
+  const reserved = reserveDeliveryAttempt(db, { attemptId, prospectId: input.prospectId, quota: input.quota });
+  if (reserved.quotaExhausted) {
+    return { prospect: getProspect(db, input.prospectId), replayed: false, quotaExhausted: true };
+  }
   if (reserved.replayed) {
     const error = reserved.attempt.status === 'in_flight'
       ? 'Delivery attempt is ambiguous after interruption; refusing to resend'

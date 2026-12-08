@@ -452,3 +452,58 @@ test('deduplicated contact cannot carry a different identity or campaign into de
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('worker atomically reserves daily and campaign capacity across separate runs', async () => {
+  for (const [daily, campaign, otherCampaign] of [['1', '10', 'other'], ['10', '1', 'market-research']]) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-quota-race-'));
+    const settings = {
+      THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+      THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+      THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+      THREEDVR_REVENUE_DAILY_SEND_LIMIT: daily,
+      THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT: campaign,
+      THREEDVR_CRM_PROJECTION_ENABLED: '',
+      THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+    };
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let calls = 0;
+    let first;
+    try {
+      candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+      const options = { verifyApproval: () => true, verifyQualification: () => true, send: async () => {
+        calls++;
+        if (calls === 1) return pending;
+        return { acknowledged: true, messageId: 'must-not-send', transport: 'test' };
+      } };
+      first = run('race-first', options);
+      assert.equal(calls, 1);
+      const data = JSON.parse(fs.readFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, 'utf8'));
+      fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, JSON.stringify({
+        ...data, name: 'Beta', contact: 'owner@beta.test', sourceUrl: 'https://beta.test',
+        attemptId: 'race-second', campaignId: otherCampaign,
+      }));
+      const second = await run('race-second', options);
+      assert.equal(second.status, 'succeeded');
+      assert.equal(JSON.parse(second.summary_json).delivery.reason, 'quota exhausted');
+      assert.equal(JSON.parse(second.summary_json).sends, 0);
+      assert.equal(calls, 1);
+      const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+      try {
+        assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+        assert.equal(db.prepare('SELECT status FROM delivery_attempts').get().status, 'in_flight');
+      } finally { db.close(); }
+    } finally {
+      release({ acknowledged: true, messageId: 'first', transport: 'test' });
+      try { if (first) assert.equal(JSON.parse((await first).summary_json).sends, 1); }
+      finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+  }
+});

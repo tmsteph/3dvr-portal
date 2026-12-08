@@ -89,7 +89,7 @@ function openLedger(options = {}) {
   return db;
 }
 
-function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
+function reserveDeliveryAttempt(db, { attemptId, prospectId, quota } = {}) {
   const key = normalize(attemptId);
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
@@ -98,7 +98,19 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
     if (existing.prospect_id !== prospect) throw new Error('Delivery attempt key belongs to another prospect');
     return { attempt: existing, replayed: true };
   }
+  if (quota !== undefined && (!quota || ![quota.dailyLimit, quota.campaignLimit].every(limit => Number.isSafeInteger(limit) && limit >= 0))) {
+    throw new Error('Invalid delivery reservation quota');
+  }
   const now = new Date().toISOString();
+  const dayStart = now.slice(0, 10) + 'T00:00:00.000Z';
+  // Unresolved attempts may already have delivered. Keep their capacity
+  // reserved across UTC days until independently reconciled.
+  const quotaPredicate = quota === undefined ? '' : `
+    AND (SELECT COUNT(*) FROM delivery_attempts d
+      WHERE d.status <> 'acknowledged' OR d.created_at >= ? OR d.updated_at >= ?) < ?
+    AND (SELECT COUNT(*) FROM delivery_attempts d JOIN prospects p ON p.id = d.prospect_id
+      WHERE p.campaign_id = (SELECT campaign_id FROM prospects WHERE id = ?)) < ?`;
+  const quotaArgs = quota === undefined ? [] : [dayStart, dayStart, quota.dailyLimit, prospect, quota.campaignLimit];
   const attempt = {
     id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
     message_id: '', transport: '', error: '', created_at: now, updated_at: now,
@@ -109,15 +121,19 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
   const inserted = db.prepare(`INSERT INTO delivery_attempts
     (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
-    WHERE NOT EXISTS (SELECT 1 FROM delivery_attempts WHERE prospect_id = ? OR attempt_key = ?)`)
-    .run(...Object.values(attempt), prospect, key);
+    WHERE NOT EXISTS (SELECT 1 FROM delivery_attempts WHERE prospect_id = ? OR attempt_key = ?)${quotaPredicate}`)
+    .run(...Object.values(attempt), prospect, key, ...quotaArgs);
   if (!inserted.changes) {
     const concurrent = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
     if (concurrent) {
       if (concurrent.prospect_id !== prospect) throw new Error('Delivery attempt key belongs to another prospect');
       return { attempt: concurrent, replayed: true };
     }
-    throw new Error('Prior delivery attempt exists for prospect; reconciliation required before retry');
+    if (db.prepare('SELECT 1 FROM delivery_attempts WHERE prospect_id = ?').get(prospect)) {
+      throw new Error('Prior delivery attempt exists for prospect; reconciliation required before retry');
+    }
+    if (quota !== undefined) return { attempt: null, replayed: false, quotaExhausted: true };
+    throw new Error('Delivery reservation rejected');
   }
   return { attempt, replayed: false };
 }

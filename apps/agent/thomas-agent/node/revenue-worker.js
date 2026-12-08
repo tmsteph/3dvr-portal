@@ -188,9 +188,12 @@ async function deliverCandidate(db, options = {}) {
   }
   const result = await deliverProspect(
     db,
-    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
+    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId, quota: { dailyLimit, campaignLimit } },
     () => options.send(approvedCandidate),
   );
+  if (result.quotaExhausted) {
+    return { attempted: 0, sends: 0, reason: 'quota exhausted', dailySent, dailyLimit, campaignSent, campaignLimit };
+  }
   return {
     attempted: 1,
     sends: result.prospect.state === 'sent' && !result.replayed ? 1 : 0,
