@@ -421,3 +421,34 @@ test('an approved message is not independent prospect qualification', async () =
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('deduplicated contact cannot carry a different identity or campaign into delivery', async () => {
+  const { prepareCandidate } = require('../thomas-agent/node/revenue-worker');
+  const { createProspect } = require('../thomas-agent/node/revenue-ledger');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-identity-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  const original = { name: 'Synthetic', contact: 'owner@example.test',
+    sourceUrl: 'https://example.test', campaignId: 'original-campaign',
+    subject: 'Synthetic', body: 'Never send', attemptId: 'fixture' };
+  try {
+    const { prospect } = createProspect(db, original);
+    for (const change of [
+      { campaignId: 'other-campaign' }, { name: 'Other buyer' },
+      { sourceUrl: 'https://other.example.test' }, { contact: 'mailto:owner@example.test' },
+    ]) {
+      assert.throws(() => prepareCandidate(db, { ...original, ...change },
+        { verifyQualification: () => true }), /reconciliation required/);
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 1);
+    assert.equal(db.prepare('SELECT state FROM prospects WHERE id=?').get(prospect.id).state, 'prospect');
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    const exact = prepareCandidate(db, original, { verifyQualification: () => true });
+    assert.equal(exact.eligible, true);
+    assert.equal(exact.prospect.id, prospect.id);
+    assert.equal(exact.prospect.campaign_id, original.campaignId);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
