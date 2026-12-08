@@ -231,3 +231,53 @@ test('worker refuses unapproved candidates before reservation or sender invocati
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('no-send worker reports a configured draft without claiming approval or contacting anyone', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-draft-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: '',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+  let calls = 0;
+  const deps = { verifyApproval: () => { calls++; return true; }, send: async () => { calls++; } };
+  try {
+    const first = await run('draft-1', deps);
+    const firstSummary = JSON.parse(first.summary_json);
+    const draft = firstSummary.delivery.draft;
+    assert.equal(first.status, 'succeeded');
+    assert.equal(firstSummary.sends, 0);
+    assert.equal(draft.status, 'awaiting_review');
+    assert.match(draft.fingerprint, /^[a-f0-9]{64}$/);
+    assert.equal(draft.qualificationVerified, false);
+    assert.equal(draft.approvalVerified, false);
+    assert.equal(first.summary_json.includes('owner@acme.test'), false);
+    assert.equal(first.summary_json.includes('Commercial message'), false);
+    const repeat = await run('draft-2', deps);
+    assert.equal(JSON.parse(repeat.summary_json).delivery.draft.fingerprint, draft.fingerprint);
+    const data = JSON.parse(fs.readFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, 'utf8'));
+    fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, JSON.stringify({ ...data, body: 'changed' }));
+    const changed = await run('draft-3', deps);
+    assert.notEqual(JSON.parse(changed.summary_json).delivery.draft.fingerprint, draft.fingerprint);
+    fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, '{');
+    const invalid = await run('draft-4', deps);
+    assert.equal(invalid.status, 'failed');
+    assert.equal(JSON.parse(invalid.summary_json).sends, 0);
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
