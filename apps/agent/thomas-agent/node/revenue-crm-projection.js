@@ -101,6 +101,19 @@ function recordFor(prospect, event, now, options = {}) {
 
 function touchFor(prospect, event, now) {
   const recordId = buildLeadId({ name: prospect.name, contact: prospect.contact, link: prospect.source_url });
+  // Preserve a bounded task reference on the immutable event touch, not the
+  // mutable lead record. This is a reported correlation ID, not proof that
+  // the task ran, the prospect qualified, or the draft was approved.
+  let provenance = {};
+  if (event.type === 'operator_draft_prepared' && event.to_state === 'drafted') {
+    let payload;
+    try { payload = JSON.parse(event.payload_json || '{}'); } catch {}
+    if (typeof payload?.taskId === 'string'
+      && /^operator-http-[a-zA-Z0-9_-]{1,200}$/.test(payload.taskId)
+      && payload.approvalRequired === true) {
+      provenance = { reportedOperatorTaskId: payload.taskId, approvalRequired: true };
+    }
+  }
   return {
     id: `revenue-event-${event.id}`,
     recordId,
@@ -108,6 +121,8 @@ function touchFor(prospect, event, now) {
     contactName: prospect.name,
     type: 'note',
     touchType: event.type,
+    canonicalEventId: event.id,
+    ...provenance,
     summary: `${event.from_state || 'import'} -> ${event.to_state}`,
     source: '3dvr-revenue-ledger',
     created: event.created_at,
