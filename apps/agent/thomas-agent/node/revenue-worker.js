@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
 const { deliverProspect } = require('./revenue-delivery');
 const { consumeInboxState } = require('./revenue-inbox-consumer');
@@ -61,7 +62,24 @@ async function sendCandidate() {
 
 async function deliverCandidate(db, options = {}) {
   if (!enabled(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED)) {
-    return { attempted: 0, sends: 0, disabled: true };
+    // A configured candidate can be inspected before delivery is enabled.
+    // Persist only a fingerprint/status in the existing run receipt: no
+    // contact details, message body, CRM changes, reservations or approval.
+    try {
+      const candidate = loadCandidate();
+      if (!candidate) return { attempted: 0, sends: 0, disabled: true };
+      return {
+        attempted: 0, sends: 0, disabled: true,
+        draft: {
+          status: 'awaiting_review',
+          fingerprint: createHash('sha256').update(JSON.stringify(candidate)).digest('hex'),
+          qualificationVerified: false,
+          approvalVerified: false,
+        },
+      };
+    } catch {
+      return { attempted: 0, sends: 0, disabled: true, error: 'Configured candidate cannot be parsed or is incomplete' };
+    }
   }
   const candidate = loadCandidate();
   if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
