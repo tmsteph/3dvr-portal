@@ -53,8 +53,8 @@ test('worker sends one canonical candidate and does not resend it', async () => 
   process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
   let calls = 0;
   try {
-    const first = await run('send-1', { verifyApproval: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'm1', transport: 'test' }; } });
-    const second = await run('send-2', { verifyApproval: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'm2', transport: 'test' }; } });
+    const first = await run('send-1', { verifyApproval: () => true, verifyQualification: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'm1', transport: 'test' }; } });
+    const second = await run('send-2', { verifyApproval: () => true, verifyQualification: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'm2', transport: 'test' }; } });
     assert.equal(JSON.parse(first.summary_json).sends, 1);
     assert.equal(JSON.parse(second.summary_json).sends, 0);
     assert.equal(calls, 1);
@@ -82,7 +82,7 @@ test('worker records sender failure without claiming a send', async () => {
   process.env.THREEDVR_REVENUE_CANDIDATE_FILE = candidateFile;
   process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
   try {
-    const result = await run('fail-1', { verifyApproval: () => true, send: async () => { throw new Error('sender timeout'); } });
+    const result = await run('fail-1', { verifyApproval: () => true, verifyQualification: () => true, send: async () => { throw new Error('sender timeout'); } });
     const summary = JSON.parse(result.summary_json);
     assert.equal(result.status, 'failed');
     assert.equal(summary.sends, 0);
@@ -110,10 +110,10 @@ test('worker enforces the default one-send daily quota', async () => {
   process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
   let calls = 0;
   try {
-    await run('quota-1', { verifyApproval: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'quota-message', transport: 'test' }; } });
+    await run('quota-1', { verifyApproval: () => true, verifyQualification: () => true, send: async () => { calls += 1; return { acknowledged: true, messageId: 'quota-message', transport: 'test' }; } });
     const data = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
     fs.writeFileSync(candidateFile, JSON.stringify({ ...data, name: 'Beta', contact: 'owner@beta.test', sourceUrl: 'https://beta.test', attemptId: 'canary-2' }));
-    const second = await run('quota-2', { verifyApproval: () => true, send: async () => { calls += 1; return { acknowledged: true }; } });
+    const second = await run('quota-2', { verifyApproval: () => true, verifyQualification: () => true, send: async () => { calls += 1; return { acknowledged: true }; } });
     assert.equal(calls, 1);
     assert.equal(JSON.parse(second.summary_json).delivery.reason, 'quota exhausted');
   } finally {
@@ -140,15 +140,15 @@ test('worker finalizes a rejected fresh-key reservation and replays its terminal
   let calls = 0;
   const send = async () => { calls++; throw new Error('ambiguous timeout'); };
   try {
-    assert.equal((await run('first', { verifyApproval: () => true, send })).status, 'failed');
+    assert.equal((await run('first', { verifyApproval: () => true, verifyQualification: () => true, send })).status, 'failed');
     const input = JSON.parse(fs.readFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, 'utf8'));
     fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, JSON.stringify({ ...input, attemptId: 'fresh-key' }));
-    const result = await run('second', { verifyApproval: () => true, send });
+    const result = await run('second', { verifyApproval: () => true, verifyQualification: () => true, send });
     const summary = JSON.parse(result.summary_json);
     assert.equal(result.status, 'failed');
     assert.equal(summary.sends, null);
     assert.match(summary.error, /reconciliation required/);
-    const replay = await run('second', { verifyApproval: () => true, send });
+    const replay = await run('second', { verifyApproval: () => true, verifyQualification: () => true, send });
     assert.equal(replay.replayed, true);
     assert.equal(replay.status, 'failed');
     assert.equal(calls, 1);
@@ -348,7 +348,7 @@ test('worker rejects malformed send quotas and respects explicit zero before res
   Object.assign(process.env, settings);
   candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
   let calls = 0;
-  const deps = { verifyApproval: () => true, send: async () => { calls++; return { acknowledged: true, messageId: 'never', transport: 'test' }; } };
+  const deps = { verifyApproval: () => true, verifyQualification: () => true, send: async () => { calls++; return { acknowledged: true, messageId: 'never', transport: 'test' }; } };
   try {
     for (const key of ['THREEDVR_REVENUE_DAILY_SEND_LIMIT', 'THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT']) {
       for (const [index, value] of ['', ' ', 'NaN', 'Infinity', '1junk', '1.5', '-1', '9007199254740992'].entries()) {
@@ -372,6 +372,47 @@ test('worker rejects malformed send quotas and respects explicit zero before res
     try {
       assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 0);
       assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('an approved message is not independent prospect qualification', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-qualification-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: 'true',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+    THREEDVR_REVENUE_DAILY_SEND_LIMIT: '1',
+    THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT: '10',
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  candidate(settings.THREEDVR_REVENUE_CANDIDATE_FILE);
+  const input = JSON.parse(fs.readFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, 'utf8'));
+  fs.writeFileSync(settings.THREEDVR_REVENUE_CANDIDATE_FILE, JSON.stringify({ ...input, qualificationVerified: true }));
+  let calls = 0;
+  const send = async () => { calls++; throw new Error('unexpected send'); };
+  try {
+    for (const [i, verifyQualification] of [undefined, () => false, () => ({}), async () => true, () => { throw new Error('offline'); }].entries()) {
+      const result = await run('qualification-' + i, { verifyApproval: () => true, verifyQualification, send });
+      const summary = JSON.parse(result.summary_json);
+      assert.equal(result.status, 'failed');
+      assert.equal(summary.sends, null);
+      assert.match(summary.error, /Independent prospect qualification required/);
+    }
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      for (const table of ['prospects', 'revenue_events', 'delivery_attempts']) {
+        assert.equal(db.prepare('SELECT COUNT(*) AS total FROM ' + table).get().total, 0);
+      }
     } finally { db.close(); }
   } finally {
     for (const [key, value] of Object.entries(previous)) {
