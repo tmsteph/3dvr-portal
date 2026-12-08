@@ -6,7 +6,8 @@ const PUBLIC_SHARED_MODULES = new Set([
   '/src/operator-runtime/runtime-sidecar.js',
   '/src/kernel/positiveSum.js',
   '/src/analytics/freePage.js',
-  '/src/names/validation.js'
+  '/src/names/validation.js',
+  '/src/operator/app-directory.js'
 ]);
 
 const PRIVATE_PREFIXES = [
