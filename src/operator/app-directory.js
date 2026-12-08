@@ -190,6 +190,10 @@ const ALLOWED_APP_URLS = new Set(OPERATOR_APP_DIRECTORY.map(app => app.url));
 export function normalizeOperatorAppUrl(url) {
   return typeof url === 'string' && ALLOWED_APP_URLS.has(url) ? url : '';
 }
+export function operatorAppTitle(url) {
+  const app = OPERATOR_APP_DIRECTORY.find(entry => entry.url === url);
+  return app ? app.title : '';
+}
 export function buildOperatorAppDirectoryInstruction() {
   return [
     'Use this verified Portal app directory to recommend specific destinations. These are source-verified routes, not proof of a live connection, authenticated data, or completed action.',
