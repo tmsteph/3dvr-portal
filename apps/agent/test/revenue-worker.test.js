@@ -281,3 +281,54 @@ test('no-send worker reports a configured draft without claiming approval or con
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('no-send worker rejects invalid prospect source, field types and missing configured file', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-draft-validation-'));
+  const settings = {
+    THREEDVR_REVENUE_LEDGER_FILE: path.join(tmp, 'ledger.sqlite'),
+    THREEDVR_REVENUE_CANDIDATE_FILE: path.join(tmp, 'candidate.json'),
+    THREEDVR_REVENUE_DELIVERY_ENABLED: '',
+    THREEDVR_CRM_PROJECTION_ENABLED: '',
+    THREEDVR_INBOX_STATE_FILE: path.join(tmp, 'missing-inbox.json'),
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  const file = settings.THREEDVR_REVENUE_CANDIDATE_FILE;
+  candidate(file);
+  const valid = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let calls = 0;
+  const deps = { verifyApproval: () => { calls++; return true; }, send: async () => { calls++; } };
+  try {
+    const invalid = [
+      null, [], { ...valid, name: {} }, { ...valid, contact: [] },
+      { ...valid, subject: 42 }, { ...valid, body: true },
+      { ...valid, attemptId: ' ' }, { ...valid, campaignId: {} },
+      { ...valid, sourceUrl: 'not a URL' },
+      { ...valid, sourceUrl: 'file:///tmp/test' },
+      { ...valid, sourceUrl: 'https://user:pass@example.test' },
+    ];
+    for (const [i, input] of invalid.entries()) {
+      fs.writeFileSync(file, JSON.stringify(input));
+      const result = await run('invalid-draft-' + i, deps);
+      const summary = JSON.parse(result.summary_json);
+      assert.equal(result.status, 'failed');
+      assert.equal(summary.sends, 0);
+      assert.equal(summary.delivery.draft, undefined);
+    }
+    fs.unlinkSync(file);
+    const missing = await run('missing-draft', deps);
+    assert.equal(missing.status, 'failed');
+    assert.equal(JSON.parse(missing.summary_json).sends, 0);
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: settings.THREEDVR_REVENUE_LEDGER_FILE });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
