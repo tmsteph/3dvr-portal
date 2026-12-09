@@ -178,6 +178,12 @@ function claimTask(id, claimToken, workerDeviceId, expiresAt, now, options = {})
         }
       }
       const record = JSON.parse(row.record_json);
+      // The worker's queue snapshot may be stale. Recheck eligibility against
+      // the current row while holding the same transaction as the claim.
+      if (options.claimEligibility && !options.claimEligibility(record)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
       const updated = {
         ...record,
         status: 'running',

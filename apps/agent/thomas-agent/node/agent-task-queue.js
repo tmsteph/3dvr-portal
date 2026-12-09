@@ -353,7 +353,7 @@ async function runQueuedTask(record, options = {}) {
       runnable.profile.workerId,
       now + (options.leaseTtlMs || DEFAULT_LEASE_TTL_MS),
       now,
-      options,
+      { ...options, claimEligibility: current => canWorkerRunTask(current, options).ok },
     );
     if (!claimed) return { ok: false, skipped: true, reason: 'claimed by another worker' };
     claimed.workerCapabilities = normalizeCsv(runnable.profile.capabilities);

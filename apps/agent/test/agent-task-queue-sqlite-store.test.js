@@ -10,6 +10,8 @@ const {
   publicTask,
   readTask,
   runWorkerOnce,
+  runQueuedTask,
+  updateTask,
 } = require('../thomas-agent/node/agent-task-queue');
 const sqliteQueue = require('../thomas-agent/node/task-queue-sqlite-store');
 
@@ -301,4 +303,29 @@ test('private executor admission releases expired claims and leaves unrelated ta
   assert.ok(sqliteQueue.claimTask(a.id, 'a', 'worker', now + 10, now, options));
   assert.ok(sqliteQueue.claimTask(ordinary.id, 'ordinary', 'worker', now + 60000, now, options));
   assert.ok(sqliteQueue.claimTask(b.id, 'b', 'worker', now + 60000, now + 11, options));
+});
+
+test('SQLite claim rechecks current approval after the worker reads a stale snapshot', async (t) => {
+  const options = await queueOptions(t, { gunSync: false, workerCapabilities: 'codex' });
+  let executions = 0;
+  const runAgentTaskImpl = async () => {
+    executions += 1;
+    return { ok: true, result: { stdout: 'fixture only' } };
+  };
+  for (const approvalStatus of ['denied', 'rejected', 'pending', 'required', 'unknown', 'approved', 'not_required']) {
+    const id = 'operator-http-stale-approval-' + approvalStatus;
+    await enqueueTask('synthetic fixture', {
+      ...options, id, backend: 'codex', riskClass: 'draft', approvalStatus: 'approved',
+    });
+    const stale = await readTask(id, options);
+    await updateTask(id, { approvalStatus }, options);
+    const before = executions;
+    const result = await runQueuedTask(stale, { ...options, runAgentTaskImpl });
+    const allowed = ['approved', 'not_required'].includes(approvalStatus);
+    assert.equal(executions - before, Number(allowed), approvalStatus);
+    assert.equal(Boolean(result.skipped), !allowed, approvalStatus);
+    const persisted = await readTask(id, options);
+    assert.equal(persisted.status, allowed ? 'completed' : 'queued', approvalStatus);
+    assert.equal(persisted.approvalStatus, approvalStatus);
+  }
 });
