@@ -39,3 +39,27 @@ test('worker does not count a lost claim or ambiguous executor result as executi
   }
   assert.equal(await runOnce({ ...queue, runQueuedTask: async () => ({ ok: false, error: 'terminal failure' }) }), 1);
 });
+
+test('private worker serves oldest eligible signed task despite new arrivals', async () => {
+  const task = (id, createdAt, patch = {}) => ({
+    id: `operator-http-${id}`, createdAt, updatedAt: createdAt,
+    status: 'queued', backend: 'codex', ...patch
+  });
+  const old = task('old', '2026-12-08T01:00:00Z');
+  const blocked = task('blocked', '2026-12-08T00:00:00Z');
+  const running = task('running', '2026-12-08T00:00:00Z', { status: 'running' });
+  const unsafe = task('unsafe', '2026-12-08T00:00:00Z', { unsafe: true });
+  const newer = task('new', '2026-12-08T02:00:00Z');
+  const latest = task('latest', '2026-12-08T03:00:00Z');
+  const calls = [];
+  const queue = {
+    listTasks: () => [latest, newer, running, old, unsafe, blocked].filter(record => !calls.includes(record.id)),
+    canWorkerRunTask: record => ({ ok: record !== blocked }),
+    runQueuedTask: record => { calls.push(record.id); return { ok: true }; }
+  };
+  assert.equal(await runOnce(queue), 1);
+  assert.equal(await runOnce(queue), 1);
+  assert.equal(await runOnce(queue), 1);
+  assert.equal(await runOnce(queue), 0);
+  assert.deepEqual(calls, [old.id, newer.id, latest.id]);
+});
