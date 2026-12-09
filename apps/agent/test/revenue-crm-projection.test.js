@@ -275,3 +275,17 @@ test('an older payment retry cannot replace a newer acknowledged receipt or bypa
     assert.equal(pendingProjections(db).length, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('empty CRM projection batches never initialize the writer or its transport', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-idle-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const options = {
+      get write() { throw new Error('idle writer accessed'); },
+      get writeOptions() { throw new Error('idle transport accessed'); },
+    };
+    assert.deepEqual(await projectPendingCrm(db, options), {
+      attempted: 0, succeeded: 0, failed: 0, errors: [],
+    });
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
