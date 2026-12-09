@@ -454,6 +454,8 @@ const server = createServer(async (req, res) => {
     const standbyBlocked = new Set([
       '/api/openai-site',
       '/api/calendar/reminder-email',
+      '/api/webhooks/stripe',
+      '/webhooks/stripe',
       '/api/secrets-broker',
       '/api/secret-handoff',
       '/health',
