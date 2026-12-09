@@ -174,3 +174,24 @@ test('draft event touch retains a reported task ID, not a delivery or approval a
     assert.equal(Object.hasOwn(touch, 'approvalRequired'), false);
   }
 });
+
+
+test('verified payments preserve suppression, bounce, and quiet follow-up policy', () => {
+  const event = { id: 'fixture-payment', type: 'payment_succeeded',
+    payload_json: JSON.stringify({ amount_cents: 60000, payment_intent_id: 'pi_fixture' }) };
+  const now = '2026-12-08T00:00:00Z';
+  const options = { verifyPayment: () => true };
+  for (const [state, status] of [['suppressed', 'Closed'], ['bounced', 'Lost'], ['replied', 'Paid Customer']]) {
+    const prospect = { name: 'Fixture', contact: 'fixture@example.invalid', state };
+    const record = recordFor(prospect, event, now, options);
+    assert.equal(record.status, status);
+    assert.equal(record.lastPaymentAmountCents, 60000);
+    assert.equal(record.nextFollowUp, '');
+    if (state !== 'replied') assert.equal(record.nextBestAction, 'Do not contact.');
+    assert.throws(() => recordFor(prospect, event, now, { verifyPayment: () => false }), /verified payment receipt required/);
+  }
+  const { paymentReceiptFor } = require('../thomas-agent/node/revenue-crm-projection');
+  for (const payload_json of ['null', '[]', 'true', '42', '{"payment":[]}']) {
+    assert.equal(paymentReceiptFor({ ...event, payload_json }), null);
+  }
+});
