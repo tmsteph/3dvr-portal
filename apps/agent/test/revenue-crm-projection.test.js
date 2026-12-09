@@ -289,3 +289,86 @@ test('empty CRM projection batches never initialize the writer or its transport'
     });
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+
+test('colliding legacy CRM identities never project or attach touches, even across bounded batches', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-identity-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const add = (name, contact) => createProspect(db, { name, contact }).prospect;
+    const a = add('First fixture', 'a.b@example.invalid');
+    const b = add('Second fixture', 'a+b@example.invalid');
+    const c = add('Unrelated fixture', 'unrelated@example.invalid');
+    assert.notEqual(a.id, b.id);
+    const move = (p, key, state = 'verified') => transitionProspect(db, {
+      prospectId: p.id, toState: state, idempotencyKey: key
+    });
+    move(a, 'identity-a');
+    // B has no queued event yet. A must still be blocked.
+    const payloads = [];
+    const write = async payload => {
+      payloads.push(payload);
+      return { records: 1, touches: 1, errors: [] };
+    };
+    const first = await projectPendingCrm(db, { write, limit: 1 });
+    assert.equal(first.failed, 1);
+    assert.match(first.errors[0], /Ambiguous CRM record identity/);
+    assert.equal(payloads.length, 0);
+    move(b, 'identity-b', 'suppressed');
+    const unrelated = move(c, 'identity-c').event;
+    const batch = await projectPendingCrm(db, { write });
+    assert.equal(batch.failed, 2);
+    assert.equal(batch.succeeded, 1);
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].records[0].id, 'agent-lead-unrelated-example-invalid');
+    assert.equal(payloads[0].touches[0].recordId, payloads[0].records[0].id);
+    assert.equal(payloads[0].touches[0].canonicalEventId, unrelated.id);
+    assert.equal(pendingProjections(db).length, 2);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('a late colliding prospect cannot overwrite a previously acknowledged CRM identity', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-late-identity-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const a = createProspect(db, { name: 'First', contact: 'a-b@example.invalid' }).prospect;
+    transitionProspect(db, { prospectId: a.id, toState: 'verified', idempotencyKey: 'first' });
+    const payloads = [];
+    const write = async payload => {
+      payloads.push(payload);
+      return { records: 1, touches: 1, errors: [] };
+    };
+    assert.equal((await projectPendingCrm(db, { write })).succeeded, 1);
+    const b = createProspect(db, { name: 'Second', contact: 'a.b@example.invalid' }).prospect;
+    transitionProspect(db, { prospectId: b.id, toState: 'verified', idempotencyKey: 'second' });
+    assert.equal((await projectPendingCrm(db, { write })).failed, 1);
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].records[0].name, 'First');
+    assert.equal(pendingProjections(db).length, 1);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('CRM identity guard fails closed above its bounded scan capacity', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-identity-bound-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const { prospect } = createProspect(db, { name: 'First', contact: 'first@example.invalid' });
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'bound' });
+    const insert = db.prepare("INSERT INTO prospects (id, contact_key, name, contact, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'prospect', '', '')");
+    db.exec('BEGIN');
+    for (let i = 0; i < 4096; i++) {
+      const email = 'fixture-' + i + '@example.invalid';
+      insert.run('fixture-' + i, 'contact:' + email, 'Fixture ' + i, email);
+    }
+    db.exec('COMMIT');
+    let writes = 0;
+    const result = await projectPendingCrm(db, { write: async () => {
+      writes++;
+      return { records: 1, touches: 1, errors: [] };
+    } });
+    assert.equal(result.failed, 1);
+    assert.match(result.errors[0], /identity scan exceeds safe bound/);
+    assert.equal(writes, 0);
+    assert.equal(pendingProjections(db).length, 1);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
