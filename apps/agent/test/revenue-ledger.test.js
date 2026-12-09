@@ -174,3 +174,16 @@ test('bounded CRM projection batches rotate failures without dropping retries', 
   finishProjection(db, { id: old.id, status: 'succeeded' });
   assert.equal(pendingProjections(db).length, 0);
 }));
+
+test('successful CRM receipt is terminal even if another worker finishes late', () => withLedger((db) => {
+  const p = createProspect(db, { name: 'Fixture', contact: 'terminal@example.invalid' }).prospect;
+  transitionProspect(db, { prospectId: p.id, toState: 'verified', idempotencyKey: 'terminal:verify' });
+  const id = pendingProjections(db)[0].id;
+  assert.equal(finishProjection(db, { id, status: 'failed', error: 'retryable' }).attempts, 1);
+  const receipt = finishProjection(db, { id, status: 'succeeded' });
+  assert.equal(receipt.attempts, 2);
+  assert.deepEqual(finishProjection(db, { id, status: 'failed', error: 'late failure' }), receipt);
+  assert.deepEqual(finishProjection(db, { id, status: 'succeeded' }), receipt);
+  assert.equal(pendingProjections(db).length, 0);
+  assert.throws(() => finishProjection(db, { id: 'absent', status: 'succeeded' }), /Projection does not exist/);
+}));
