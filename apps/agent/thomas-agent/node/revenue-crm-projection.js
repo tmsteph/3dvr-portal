@@ -22,7 +22,9 @@ function paymentReceiptFor(event = {}) {
   if (event.type !== 'payment_succeeded') return null;
   let payload = {};
   try { payload = JSON.parse(event.payload_json || '{}'); } catch {}
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const payment = payload.payment && typeof payload.payment === 'object' ? payload.payment : payload;
+  if (Array.isArray(payment)) return null;
   const rawAmount = payment.amount_cents ?? payment.amountCents ?? payment.amount_paid ?? payment.amount_total;
   const amountCents = typeof rawAmount === 'number' || (typeof rawAmount === 'string' && /^\d+$/.test(rawAmount)) ? Number(rawAmount) : NaN;
   const currency = String(payment.currency || 'usd').trim().toUpperCase();
@@ -54,12 +56,13 @@ function recordFor(prospect, event, now, options = {}) {
     || options.verifyPayment({ prospect, event, receipt: paymentReceipt }) !== true)) {
     throw new Error('Independently verified payment receipt required for CRM projection');
   }
-  const crmStatus = paymentReceipt ? 'Paid Customer' : ({
+  const doNotContact = ['suppressed', 'bounced'].includes(prospect.state);
+  const crmStatus = doNotContact ? (prospect.state === 'suppressed' ? 'Closed' : 'Lost') : paymentReceipt ? 'Paid Customer' : ({
     prospect: 'Lead', verified: 'Lead', drafted: 'Lead', eligible: 'Lead',
     sent: 'Warm - Waiting', replied: 'Warm - Discovery', bounced: 'Lost',
     failed: 'Lost', suppressed: 'Closed',
   }[prospect.state] || 'Lead');
-  const nextBestAction = paymentReceipt
+  const nextBestAction = doNotContact ? 'Do not contact.' : paymentReceipt
     ? 'Activate the customer, deliver value, and capture proof/outcome. Do not schedule a sales follow-up because payment occurred.'
     : ({
       sent: 'Wait for reply or a genuinely new material reason to contact. Do not schedule an automatic sales follow-up.',
@@ -85,6 +88,7 @@ function recordFor(prospect, event, now, options = {}) {
     created: prospect.created_at,
     updated: now,
     canonicalEventId: event.id,
+    ...((paymentReceipt || doNotContact) ? { nextFollowUp: '' } : {}),
     ...(paymentReceipt ? {
       lastPaymentAmountCents: paymentReceipt.amountCents,
       lastPaymentAmount: paymentReceipt.amount,
