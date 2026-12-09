@@ -266,7 +266,9 @@ function findProspectByContact(db, contact) {
 }
 
 function pendingProjections(db, limit = 100) {
-  return db.prepare("SELECT * FROM projection_outbox WHERE status IN ('pending','failed') ORDER BY created_at, id LIMIT ?")
+  // Rotate attempted rows behind work that has waited longer. A permanently
+  // failing projection must not monopolize every bounded worker batch.
+  return db.prepare("SELECT * FROM projection_outbox WHERE status IN ('pending','failed') ORDER BY updated_at, attempts, created_at, id LIMIT ?")
     .all(Math.max(1, Number(limit) || 100));
 }
 

@@ -152,3 +152,25 @@ test('replay keys bind nested receipt payloads without depending on object key o
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
   assert.deepEqual(JSON.parse(db.prepare('SELECT payload_json FROM revenue_events WHERE id = ?').get(original.event.id).payload_json), draft.payload);
 }));
+
+
+test('bounded CRM projection batches rotate failures without dropping retries', () => withLedger((db) => {
+  const a = createProspect(db, { name: 'Old fixture', contact: 'old@example.invalid' }).prospect;
+  const b = createProspect(db, { name: 'New fixture', contact: 'new@example.invalid' }).prospect;
+  transitionProspect(db, { prospectId: a.id, toState: 'verified', idempotencyKey: 'rotate:old' });
+  transitionProspect(db, { prospectId: b.id, toState: 'verified', idempotencyKey: 'rotate:new' });
+  const old = pendingProjections(db).find(row => row.prospect_id === a.id);
+  const fresh = pendingProjections(db).find(row => row.prospect_id === b.id);
+  const stamp = (id, created, updated) => db.prepare('UPDATE projection_outbox SET created_at = ?, updated_at = ? WHERE id = ?').run(created, updated, id);
+  stamp(old.id, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+  stamp(fresh.id, '2026-12-02T00:00:00.000Z', '2026-12-02T00:00:00.000Z');
+  assert.equal(pendingProjections(db, 1)[0].id, old.id);
+  finishProjection(db, { id: old.id, status: 'failed', error: 'fixture timeout' });
+  stamp(old.id, '2026-12-01T00:00:00.000Z', '2026-12-03T00:00:00.000Z');
+  assert.equal(pendingProjections(db, 1)[0].id, fresh.id);
+  finishProjection(db, { id: fresh.id, status: 'succeeded' });
+  assert.equal(pendingProjections(db, 1)[0].id, old.id);
+  assert.equal(pendingProjections(db, 1)[0].attempts, 1);
+  finishProjection(db, { id: old.id, status: 'succeeded' });
+  assert.equal(pendingProjections(db).length, 0);
+}));
