@@ -156,6 +156,21 @@ function latestPaymentEvent(db, prospect, event) {
     ORDER BY e.rowid DESC LIMIT 1`).get(prospect.id, event.id);
 }
 
+// Legacy slug IDs are not injective. Check all canonical identities, including
+// already acknowledged and not-yet-queued prospects, before any remote write.
+// This is a bounded interim guard, not a migration or remote ownership proof.
+const MAX_IDENTITY_SCAN = 4096;
+function projectionIdentities(db) {
+  const prospects = db.prepare('SELECT id, name, contact, source_url FROM prospects LIMIT ?').all(MAX_IDENTITY_SCAN + 1);
+  if (prospects.length > MAX_IDENTITY_SCAN) return null;
+  const owners = new Map();
+  for (const prospect of prospects) {
+    const id = buildLeadId({ name: prospect.name, contact: prospect.contact, link: prospect.source_url });
+    owners.set(id, owners.has(id) ? null : prospect.id);
+  }
+  return owners;
+}
+
 async function projectPendingCrm(db, options = {}) {
   const rows = pendingProjections(db, options.limit || 100);
   const result = { attempted: rows.length, succeeded: 0, failed: 0, errors: [] };
@@ -163,14 +178,21 @@ async function projectPendingCrm(db, options = {}) {
   // a writer on every empty polling cycle.
   if (!rows.length) return result;
   const write = options.write || writeCrmSync;
-  const writeOptions = options.writeOptions || (options.write ? {} : remoteProjectionRoots());
+  const owners = projectionIdentities(db);
+  let writeOptions = options.writeOptions || (options.write ? {} : null);
   for (const row of rows) {
     const prospect = getProspect(db, row.prospect_id);
     const event = db.prepare('SELECT * FROM revenue_events WHERE id = ?').get(row.event_id);
     try {
       if (!(prospect && event)) throw new Error('Projection references missing canonical data');
+      if (!owners) throw new Error('CRM identity scan exceeds safe bound; reconciliation required');
+      const recordId = buildLeadId({ name: prospect.name, contact: prospect.contact, link: prospect.source_url });
+      if (owners.get(recordId) !== prospect.id) {
+        throw new Error('Ambiguous CRM record identity; reconciliation required');
+      }
       const now = new Date().toISOString();
       const paymentEvent = latestPaymentEvent(db, prospect, event);
+      writeOptions ||= remoteProjectionRoots();
       const response = await write({ records: [recordFor(prospect, event, now, { verifyPayment: options.verifyPayment, paymentEvent })], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
       // A resolved promise alone is not proof that both projection writes completed.
