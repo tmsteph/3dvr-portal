@@ -195,3 +195,83 @@ test('verified payments preserve suppression, bounce, and quiet follow-up policy
     assert.equal(paymentReceiptFor({ ...event, payload_json }), null);
   }
 });
+
+test('historical CRM retries re-verify acknowledged payment history without reviving suppressed contacts', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-paid-history-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const { prospect } = createProspect(db, { name: 'Fixture', contact: 'paid-history@example.invalid' });
+    const move = (toState, type, idempotencyKey, payload = {}) =>
+      transitionProspect(db, { prospectId: prospect.id, toState, type, idempotencyKey, payload }).event;
+    const old = move('verified', 'candidate_verified', 'history-old');
+    const paid = move('drafted', 'payment_succeeded', 'history-paid', { amount_cents: 60000, payment_intent_id: 'pi_history' });
+    const verifyPayment = ({ prospect: p, event, receipt }) =>
+      p.id === prospect.id && event.id === paid.id && receipt.paymentIntentId === 'pi_history' && receipt.amountCents === 60000;
+    const records = new Map();
+    const touches = new Map();
+    let rejectOld = true;
+    const write = async ({ records: rs, touches: ts }) => {
+      if (rejectOld && ts[0].canonicalEventId === old.id) return { records: 0, touches: 0, errors: ['fixture timeout'] };
+      for (const record of rs) records.set(record.id, { ...records.get(record.id), ...record });
+      for (const touch of ts) touches.set(touch.id, touch);
+      return { records: rs.length, touches: ts.length, errors: [] };
+    };
+    const first = await projectPendingCrm(db, { write, verifyPayment });
+    assert.equal(first.failed, 1);
+    assert.equal(first.succeeded, 1);
+    assert.equal([...records.values()][0].status, 'Paid Customer');
+    rejectOld = false;
+    const blocked = await projectPendingCrm(db, { write });
+    assert.equal(blocked.failed, 1);
+    assert.equal(touches.size, 1);
+    assert.equal((await projectPendingCrm(db, { write, verifyPayment })).succeeded, 1);
+    const record = [...records.values()][0];
+    assert.equal(record.status, 'Paid Customer');
+    assert.equal(record.lastPaymentAmountCents, 60000);
+    assert.equal(record.canonicalEventId, old.id);
+    assert.equal(record.nextFollowUp, '');
+    assert.equal(touches.size, 2);
+    move('suppressed', 'unsubscribe_received', 'history-optout');
+    assert.equal((await projectPendingCrm(db, { write })).succeeded, 1);
+    assert.equal([...records.values()][0].status, 'Closed');
+    assert.equal([...records.values()][0].lastPaymentAmountCents, 60000);
+    assert.equal([...records.values()][0].nextFollowUp, '');
+    assert.equal(pendingProjections(db).length, 0);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('an older payment retry cannot replace a newer acknowledged receipt or bypass its own verifier', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-paid-retry-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const { prospect } = createProspect(db, { name: 'Fixture', contact: 'payment-order@example.invalid' });
+    const add = (toState, key, amount) => transitionProspect(db, {
+      prospectId: prospect.id, toState, type: 'payment_succeeded', idempotencyKey: key,
+      payload: { amount_cents: amount, payment_intent_id: key },
+    }).event;
+    const older = add('verified', 'pi_older', 100);
+    const newer = add('drafted', 'pi_newer', 200);
+    const verifyPayment = ({ event, receipt }) =>
+      (event.id === older.id && receipt.amountCents === 100 && receipt.paymentIntentId === 'pi_older') ||
+      (event.id === newer.id && receipt.amountCents === 200 && receipt.paymentIntentId === 'pi_newer');
+    let failOlder = true;
+    let lastRecord;
+    const write = async ({ records, touches }) => {
+      if (failOlder && touches[0].canonicalEventId === older.id) return { records: 0, touches: 0, errors: ['fixture timeout'] };
+      lastRecord = records[0];
+      return { records: 1, touches: 1, errors: [] };
+    };
+    const first = await projectPendingCrm(db, { write, verifyPayment });
+    assert.equal(first.failed, 1);
+    assert.equal(first.succeeded, 1);
+    assert.equal(lastRecord.stripePaymentIntentId, 'pi_newer');
+    failOlder = false;
+    const blocked = await projectPendingCrm(db, { write, verifyPayment: input => input.event.id === newer.id && verifyPayment(input) });
+    assert.equal(blocked.failed, 1);
+    assert.equal((await projectPendingCrm(db, { write, verifyPayment })).succeeded, 1);
+    assert.equal(lastRecord.canonicalEventId, older.id);
+    assert.equal(lastRecord.stripePaymentIntentId, 'pi_newer');
+    assert.equal(lastRecord.lastPaymentAmountCents, 200);
+    assert.equal(pendingProjections(db).length, 0);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
