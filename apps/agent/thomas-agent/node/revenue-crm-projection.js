@@ -157,10 +157,13 @@ function latestPaymentEvent(db, prospect, event) {
 }
 
 async function projectPendingCrm(db, options = {}) {
-  const write = options.write || writeCrmSync;
-  const writeOptions = options.writeOptions || (options.write ? {} : remoteProjectionRoots());
   const rows = pendingProjections(db, options.limit || 100);
   const result = { attempted: rows.length, succeeded: 0, failed: 0, errors: [] };
+  // An idle batch has no remote work; do not start a Gun peer or initialize
+  // a writer on every empty polling cycle.
+  if (!rows.length) return result;
+  const write = options.write || writeCrmSync;
+  const writeOptions = options.writeOptions || (options.write ? {} : remoteProjectionRoots());
   for (const row of rows) {
     const prospect = getProspect(db, row.prospect_id);
     const event = db.prepare('SELECT * FROM revenue_events WHERE id = ?').get(row.event_id);
