@@ -2,7 +2,8 @@ const path = require('node:path');
 
 async function runOnce(queue) {
   const options = { queueStore: 'sqlite', gunSync: false };
-  const tasks = await queue.listTasks(options);
+  // Avoid loading terminal receipts and running tasks on every idle poll.
+  const tasks = await queue.listTasks({ ...options, queuedOnly: true });
   // The store lists newest updates first. Select the oldest eligible enqueue
   // so a steady stream of new requests cannot starve existing signed work.
   let task;

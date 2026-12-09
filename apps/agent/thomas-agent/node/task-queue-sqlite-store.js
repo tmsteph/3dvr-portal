@@ -145,7 +145,7 @@ function readTask(id, options = {}) {
 function listTasks(options = {}) {
   return withDatabase(options, (db) => db.prepare(`
     SELECT record_json, source, claim_expires_at FROM tasks
-    WHERE owner_alias = ?
+    WHERE owner_alias = ? ${options.queuedOnly === true ? "AND status = 'queued'" : ''}
     ORDER BY updated_at DESC, id ASC
   `).all(ownerAlias(options)).map(parseRecord));
 }
