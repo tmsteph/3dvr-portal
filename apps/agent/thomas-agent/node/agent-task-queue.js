@@ -303,7 +303,8 @@ function canWorkerRunTask(record = {}, options = {}) {
     };
   }
 
-  if (record.approvalStatus === 'required') {
+  if (record.approvalStatus !== 'approved'
+    && (record.approvalStatus !== 'not_required' || APPROVAL_REQUIRED_RISKS.has(riskClass))) {
     return {
       ok: false,
       reason: `approval required for ${riskClass}`,
