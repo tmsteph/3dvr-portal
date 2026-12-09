@@ -274,11 +274,14 @@ function pendingProjections(db, limit = 100) {
 
 function finishProjection(db, { id, status, error = '' } = {}) {
   if (!['succeeded', 'failed'].includes(status)) throw new Error('projection status must be succeeded or failed');
-  const result = db.prepare(`UPDATE projection_outbox
-    SET status = ?, attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?`)
+  // An acknowledged receipt is terminal. A stale worker's failure must not
+  // erase it (or make a verified payment disappear from later projections).
+  db.prepare(`UPDATE projection_outbox
+    SET status = ?, attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ? AND status <> 'succeeded'`)
     .run(status, normalize(error), new Date().toISOString(), normalize(id));
-  if (!result.changes) throw new Error('Projection does not exist');
-  return db.prepare('SELECT * FROM projection_outbox WHERE id = ?').get(normalize(id));
+  const row = db.prepare('SELECT * FROM projection_outbox WHERE id = ?').get(normalize(id));
+  if (!row) throw new Error('Projection does not exist');
+  return row;
 }
 
 // Imports are an auditable backfill, not normal lifecycle transitions. A legacy
