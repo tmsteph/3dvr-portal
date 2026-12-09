@@ -327,3 +327,17 @@ test('silent relay reads time out and a late reply cannot trigger an update', as
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(writes, 0);
 });
+
+test('worker fails closed for unknown approval states and requires approval for high-risk tasks', () => {
+  const risks = ['read_only', 'draft', 'workspace_write', 'external_write', 'money', 'credential'];
+  const states = ['approved', 'not_required', 'required', 'denied', 'rejected', 'pending', 'unknown', '', undefined, null];
+  const options = { workerCapabilities: 'codex', workerRiskClasses: risks.join(',') };
+  for (const riskClass of risks) {
+    for (const approvalStatus of states) {
+      const expected = approvalStatus === 'approved'
+        || (approvalStatus === 'not_required' && risks.indexOf(riskClass) < 3);
+      assert.equal(canWorkerRunTask({ backend: 'codex', riskClass, approvalStatus }, options).ok,
+        expected, `${riskClass}: ${String(approvalStatus)}`);
+    }
+  }
+});
