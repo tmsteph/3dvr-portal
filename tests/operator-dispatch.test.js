@@ -74,7 +74,17 @@ test('actual SQLite transport is idempotent and preserves historical and running
   try {
     const input={action:'enqueue',id:record.id,prefix:'operator-http-test-',record};
     assert.equal(invoke(input).status,0);
-    db.prepare('UPDATE tasks SET status=? WHERE id=?').run('running',record.id);
+    // A worker with a reserved writer lock must not prevent signed status polling.
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE tasks SET status=? WHERE id=?').run('running',record.id);
+      const duringWrite=invoke({action:'status',id:record.id,prefix:input.prefix});
+      assert.equal(duringWrite.status,0,duringWrite.stderr);
+      assert.equal(JSON.parse(duringWrite.stdout).record.status,'queued');
+    } finally {db.exec('COMMIT');}
+    const afterWrite=invoke({action:'status',id:record.id,prefix:input.prefix});
+    assert.equal(afterWrite.status,0,afterWrite.stderr);
+    assert.equal(JSON.parse(afterWrite.stdout).record.status,'running');
     const retry=invoke(input);
     assert.equal(retry.status,0,retry.stderr);
     assert.equal(JSON.parse(retry.stdout).record.status,'running');
