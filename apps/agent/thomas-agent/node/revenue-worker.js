@@ -130,6 +130,22 @@ async function sendCandidate() {
   throw new Error('Provider-backed delivery adapter is not configured');
 }
 
+// This worker handles new-prospect delivery; use a trusted, explicit business
+// timezone for every candidate until relationship-specific policy is wired.
+// Never derive the clock or timezone from the candidate payload.
+function businessWindow(options) {
+  try {
+    const zone = options.businessTimeZone;
+    if (typeof zone !== 'string' || !zone.trim()) return null;
+    const now = typeof options.clock === 'function' ? options.clock() : new Date();
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return null;
+    const hour = Number(new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, hour: '2-digit', hourCycle: 'h23'
+    }).formatToParts(now).find(part => part.type === 'hour')?.value);
+    return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour >= 8 && hour < 18 : null;
+  } catch { return null; }
+}
+
 async function deliverCandidate(db, options = {}) {
   if (!enabled(process.env.THREEDVR_REVENUE_DELIVERY_ENABLED)) {
     // A configured candidate can be inspected before delivery is enabled.
@@ -170,6 +186,13 @@ async function deliverCandidate(db, options = {}) {
   if (!approved) {
     return { attempted: 0, sends: 0, error: 'Independent message approval required' };
   }
+  const windowOpen = businessWindow(options);
+  if (windowOpen === null) {
+    return { attempted: 0, sends: 0, error: 'Trusted revenue business timezone and clock required' };
+  }
+  if (!windowOpen) {
+    return { attempted: 0, sends: 0, reason: 'outside revenue business hours' };
+  }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
   const dailyLimit = parseSendLimit(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT, 1);
@@ -189,7 +212,10 @@ async function deliverCandidate(db, options = {}) {
   const result = await deliverProspect(
     db,
     { prospectId: prepared.prospect.id, attemptId: candidate.attemptId, quota: { dailyLimit, campaignLimit } },
-    () => options.send(approvedCandidate),
+    () => {
+      if (businessWindow(options) !== true) throw new Error('Revenue business window closed before sender invocation');
+      return options.send(approvedCandidate);
+    },
   );
   if (result.quotaExhausted) {
     return { attempted: 0, sends: 0, reason: 'quota exhausted', dailySent, dailyLimit, campaignSent, campaignLimit };
