@@ -3,9 +3,21 @@ const path = require('node:path');
 async function runOnce(queue) {
   const options = { queueStore: 'sqlite', gunSync: false };
   const tasks = await queue.listTasks(options);
-  const task = tasks.find(record => record.id?.startsWith('operator-http-')
-    && record.status === 'queued' && record.backend === 'codex' && !record.unsafe
-    && queue.canWorkerRunTask(record, options).ok);
+  // The store lists newest updates first. Select the oldest eligible enqueue
+  // so a steady stream of new requests cannot starve existing signed work.
+  let task;
+  let oldest = Infinity;
+  for (const record of tasks) {
+    if (!record.id?.startsWith('operator-http-') || record.status !== 'queued'
+      || record.backend !== 'codex' || record.unsafe
+      || !queue.canWorkerRunTask(record, options).ok) continue;
+    const timestamp = Date.parse(record.createdAt || record.updatedAt || '');
+    const queuedAt = Number.isFinite(timestamp) ? timestamp : Infinity;
+    if (!task || queuedAt < oldest) {
+      task = record;
+      oldest = queuedAt;
+    }
+  }
   if (!task) return 0;
   // Reuse the existing atomic claim, native executor, and private result storage.
   // Running/uncertain and legacy relay tasks are never replayed by this worker.
