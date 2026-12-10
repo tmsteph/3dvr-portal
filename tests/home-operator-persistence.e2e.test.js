@@ -73,9 +73,12 @@ test('home Operator conversation appears in Past conversations', { timeout: 45_0
     });
 
     await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    const guestStart = page.locator('#guestStart');
+    await guestStart.waitFor({ state: 'visible' });
     await page.locator('#homeOperatorInput').fill(prompt);
     await page.getByRole('button', { name: 'Send to Operator' }).click();
     await page.getByText(responseText).waitFor();
+    await guestStart.waitFor({ state: 'hidden' });
 
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('3dvr.operator.conversations.v2') || 'null'));
     assert.ok(saved, 'home Operator should create the shared conversation store');
