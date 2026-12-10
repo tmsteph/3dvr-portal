@@ -34,6 +34,8 @@ jobs:
           node-version: 22.22.0
           cache: npm
           cache-dependency-path: apps/agent/package-lock.json
+      - name: Run open runner safety tests
+        run: python3 -m unittest discover -s test -p test_open_runner_safety.py -v
       - run: npm ci
       - run: npm audit --omit=dev
       - name: Prepare Operator planner dependency
