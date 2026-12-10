@@ -272,6 +272,9 @@ test('signed dispatch reaches the real private SQLite worker, then a draft-only 
     assert.equal(status.data.record.status, 'completed');
     assert.equal(status.data.record.resultText, receipt);
     assert.equal(status.data.record.workerDeviceId, 'synthetic-test-worker');
+    const times = ['createdAt', 'startedAt', 'updatedAt'].map(key => Date.parse(status.data.record[key]));
+    assert.ok(times.every(Number.isFinite), 'signed status must retain actual execution timestamps');
+    assert.ok(times[0] <= times[1] && times[1] <= times[2]);
     const retry = await request(handler, data);
     assert.equal(retry.data.record.status, 'completed');
     assert.equal(await runOnce(worker), 0);
@@ -282,6 +285,7 @@ test('signed dispatch reaches the real private SQLite worker, then a draft-only 
       assert.equal(rows.length, 1);
       assert.equal(rows[0].status, 'completed');
       assert.equal(JSON.parse(rows[0].record_json).resultText, receipt);
+      assert.equal(JSON.parse(rows[0].record_json).startedAt, status.data.record.startedAt);
       assert.equal(rows[0].claim_token, null);
     } finally { db.close(); }
 
