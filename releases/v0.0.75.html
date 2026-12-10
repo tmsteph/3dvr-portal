@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Weekly Checkpoint v0.0.75 (Week of December 7, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #8b5cf6; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.74.html">Previous checkpoint</a>
+    <span>Current checkpoint</span>
+  </nav>
+  <h1>Weekly Checkpoint v0.0.75</h1>
+  <div class="tag">Week of December 7, 2026</div>
+  <div class="section">
+    <h2>Release cadence</h2>
+    <p><strong>Current weekly checkpoint · validation pending</strong></p>
+    <p>Partial week, recorded December 10, 2026. Weeks use America/Los_Angeles, Monday through Sunday. Development history is distinct from a stable release.</p>
+  </div>
+  <div class="section">
+    <h2>The story this week</h2>
+    <ul>
+      <li><strong>Operator navigation.</strong> The <a href="../operator/">Operator</a> open-app action now navigates instead of merely reporting that an app is ready to open (<a href="https://github.com/tmsteph/3dvr-portal/pull/4153">#4153</a>). This is a merged code change, not proof of end-to-end task execution.</li>
+      <li><strong>World accessibility.</strong> Keyboard navigation improved in Prism Wing and the 3DVR World shell (<a href="https://github.com/tmsteph/3dvr-portal/pull/4155">#4155</a>, <a href="https://github.com/tmsteph/3dvr-portal/pull/4156">#4156</a>).</li>
+      <li><strong>Opt-in sound.</strong> Synthesized game and menu effects and ambience are muted by default, with a user-controlled setting (<a href="https://github.com/tmsteph/3dvr-portal/pull/4157">#4157</a>).</li>
+    </ul>
+  </div>
+  <div class="section">
+    <h2>Validation status</h2>
+    <p>The inspected main commit <a href="https://github.com/tmsteph/3dvr-portal/commit/68231396398f88d53d2b4953cd894c608008a3c5">6823139</a> has successful <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/48189092623">disk maintenance</a>, but <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/48189092707">Playwright</a> and <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/48189092660">production</a> workflows failed. Merges are recorded; deployment and authenticated acceptance are not independently established. Private account onboarding and cross-device execution remain validation goals, not shipped claims.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>Navigation and accessibility improved in the repository. This is a partial-week development checkpoint, not a certified stable release.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+  <script defer src="/issue-launcher.js"></script>
+</body>
+</html>
