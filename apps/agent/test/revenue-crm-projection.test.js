@@ -51,3 +51,25 @@ test('remote projection roots do not initialize a local radata store', () => {
   assert.match(source, /radisk:\s*false/);
   assert.match(source, /stats:\s*false/);
 });
+
+test('CRM projection never treats a quote or incomplete payment as paid', () => {
+  const prospect = { id: 'synthetic', name: 'Synthetic', contact: 'buyer@example.test', state: 'replied' };
+  const receipt = { amount_cents: 150000, currency: 'usd', paid_at: '2026-12-10T00:00:00Z', payment_intent_id: 'pi_fixture' };
+  const cases = [
+    ['proposal_sent', { amount_cents: 150000 }],
+    ['proposal_sent', { payment: receipt }],
+    ['payment_succeeded', { amount_total: 150000 }],
+    ['payment_succeeded', { payment: { ...receipt, payment_intent_id: '', subscription_id: 'sub_fixture' } }],
+    ['payment_succeeded', { payment: { ...receipt, amount_cents: 0 } }],
+    ['payment_succeeded', { payment: { ...receipt, amount_cents: '150000' } }],
+    ['payment_succeeded', { payment: { ...receipt, paid_at: '' } }],
+    ['payment_succeeded', { payment: { ...receipt, paid_at: 'invalid' } }],
+    ['payment_succeeded', null]
+  ];
+  for (const [type, payload] of cases) {
+    const record = recordFor(prospect, { id: 'event', type, created_at: '2026-12-10T00:00:00Z', payload_json: JSON.stringify(payload) }, '2026-12-10T00:01:00Z');
+    assert.equal(record.status, 'Warm - Discovery', type);
+    assert.equal(Object.hasOwn(record, 'lastPaymentAmountCents'), false);
+    assert.doesNotMatch(record.lastSignal, /Successful payment/);
+  }
+});
