@@ -1,6 +1,41 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Capture explicit launch intent before either config load.
+readonly requested_mode_set="${THREEDVR_INBOX_STARTUP_MODE+x}"
+readonly requested_mode="${THREEDVR_INBOX_STARTUP_MODE-}"
+readonly requested_owner="${THREEDVR_INBOX_OBSERVE_OWNER-}"
+readonly recovery_owner=3dvr.tech@gmail.com
+
+require_startup_intent() {
+  local mode="${THREEDVR_INBOX_STARTUP_MODE-live}"
+  if [[ "$mode" != live && "$mode" != observe-only ]]; then
+    echo 'Invalid inbox startup mode; launch refused.' >&2
+    exit 1
+  fi
+  if [[ -n "$requested_mode_set" && "$mode" != "$requested_mode" ]]; then
+    echo 'Inbox startup mode conflicts with caller intent; launch refused.' >&2
+    exit 1
+  fi
+  if [[ "$mode" == observe-only ]]; then
+    if [[ "${THREEDVR_INBOX_OBSERVE_OWNER-}" != "$recovery_owner" ||
+          ( "$requested_mode" == observe-only && "$requested_owner" != "$recovery_owner" ) ]]; then
+      echo 'Inbox observe-only owner is missing or conflicts; launch refused.' >&2
+      exit 1
+    fi
+  fi
+}
+
+# Manual execution bypasses the event-loop fence. Reject non-live modes
+# both before and after config loading (which can overwrite the caller's mode).
+require_live_manual_run() {
+  if [ "${1:-}" = run-now ] && [ "${THREEDVR_INBOX_STARTUP_MODE-live}" != live ]; then
+    echo 'Inbox run-now requires live startup mode; manual processing refused.' >&2
+    exit 1
+  fi
+}
+require_live_manual_run "${1:-}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ -f "$SCRIPT_DIR/lib/platform.sh" ]; then
@@ -13,6 +48,15 @@ if [ -f "$CONFIG_FILE" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG_FILE"
   set +a
+fi
+
+require_live_manual_run "${1:-}"
+if [[ "${1:-}" == start ]]; then
+  require_startup_intent
+  readonly effective_mode="${THREEDVR_INBOX_STARTUP_MODE-live}"
+  readonly effective_owner="${THREEDVR_INBOX_OBSERVE_OWNER-}"
+  export THREEDVR_INBOX_STARTUP_MODE="$effective_mode"
+  export THREEDVR_INBOX_OBSERVE_OWNER="$effective_owner"
 fi
 
 STATE_DIR="${THREEDVR_AUTOPILOT_STATE_DIR:-$ROOT/state}"
@@ -36,6 +80,10 @@ is_running() {
 case "${1:-}" in
   start)
     if is_running; then
+      if [[ "$effective_mode" == observe-only ]]; then
+        echo 'Existing inbox daemon mode unverified; observe-only launch refused.' >&2
+        exit 1
+      fi
       if command -v tmux >/dev/null 2>&1; then
         echo "Inbox daemon already running in tmux session $TMUX_SESSION."
       else
@@ -45,10 +93,27 @@ case "${1:-}" in
     fi
 
     if command -v tmux >/dev/null 2>&1; then
-      # Keep the selected config explicit inside tmux so a restarted worker does
-      # not inherit stale campaign variables from the parent shell.
-      printf -v config_file_q '%q' "$CONFIG_FILE"
-      tmux new-session -d -s "$TMUX_SESSION" "unset THREEDVR_ENV_LOADED; export THREEDVR_CONFIG_FILE=$config_file_q; if [ -f \"\$THREEDVR_CONFIG_FILE\" ]; then set -a; . \"\$THREEDVR_CONFIG_FILE\"; set +a; fi; cd \"$ROOT\" && exec node \"$ROOT/node/inbox-monitor-loop.js\" >>\"$LOG_FILE\" 2>&1"
+      # Pass the effective intent as arguments, not inherited tmux variables.
+      # Re-check it after the child reloads configuration.
+      printf -v launch_q '%q ' bash -c '
+        set -euo pipefail
+        readonly config_file="$1" worker_root="$2" worker_log="$3"
+        readonly expected_mode="$4" expected_owner="$5"
+        exec >>"$worker_log" 2>&1
+        unset THREEDVR_ENV_LOADED
+        export THREEDVR_CONFIG_FILE="$config_file"
+        export THREEDVR_INBOX_STARTUP_MODE="$expected_mode"
+        export THREEDVR_INBOX_OBSERVE_OWNER="$expected_owner"
+        if [ -f "$config_file" ]; then set -a; . "$config_file"; set +a; fi
+        if [[ "${THREEDVR_INBOX_STARTUP_MODE-}" != "$expected_mode" ||
+              ( "$expected_mode" == observe-only && "${THREEDVR_INBOX_OBSERVE_OWNER-}" != "$expected_owner" ) ]]; then
+          echo "Inbox child startup intent conflicts with config; launch refused." >&2
+          exit 1
+        fi
+        cd "$worker_root"
+        exec node "$worker_root/node/inbox-monitor-loop.js"
+      ' bash "$CONFIG_FILE" "$ROOT" "$LOG_FILE" "$effective_mode" "$effective_owner"
+      tmux new-session -d -s "$TMUX_SESSION" "$launch_q"
       echo "Started event-driven inbox daemon in tmux session $TMUX_SESSION. Log: $LOG_FILE"
     else
       setsid node "$ROOT/node/inbox-monitor-loop.js" >>"$LOG_FILE" 2>&1 &
