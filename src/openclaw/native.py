@@ -229,7 +229,9 @@ def run_turn(client, thread_id, request, on_delta, on_activity=None, model=MODEL
             return reply
 
 
-def main(request):
+def main(request, diagnostic=None):
+    diagnostic = {} if diagnostic is None else diagnostic
+    diagnostic['phase'] = 'preflight'
     os.umask(0o077)
     backup = request.get('engine') == 'codex-backup'
     model = BACKUP_MODEL if backup else MODEL
@@ -238,7 +240,9 @@ def main(request):
                          if line.startswith('MemAvailable:'))
         if available < 256 * 1024:
             return {'ok': False, 'error': 'Backup server needs more free memory. Try again later.'}
+    diagnostic['phase'] = 'binary'
     binary = find_binary()
+    diagnostic['phase'] = 'auth_config'
     # Check configuration only; status never consumes a model turn or refreshes auth.
     auth = json.loads((HOME / 'auth.json').read_text())
     if auth.get('auth_mode') != 'chatgpt':
@@ -247,6 +251,7 @@ def main(request):
         return {'ok': True, 'gateway': 'reachable', 'chatEnabled': True, 'engine': 'Codex',
                 'host': 'DigitalOcean' if backup else 'Hetzner',
                 'profile': 'native-agent' if tools_enabled(request) else 'native-chat', 'model': model}
+    diagnostic['phase'] = 'session_state'
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / 'chat.lock').open('a') as lock:
         try:
@@ -273,14 +278,17 @@ def main(request):
             if not (worktree / '.git').exists():
                 return {'ok': False, 'error': 'Helm agent worktree is not set up on this server. See the deployment step in helm/README.md.'}
             workspace = worktree
+        diagnostic['phase'] = 'client_start'
         client = Client(command(binary, task_mode, tools), str(workspace), time.monotonic() + (280 if tools else 85))
         try:
+            diagnostic['phase'] = 'initialize'
             client.rpc('initialize', {'clientInfo': {'name': '3dvr_helm', 'version': '0.1.0'}})
             client.send('initialized', {}, False)
             params = {'model': model, 'cwd': str(workspace), 'approvalPolicy': 'never',
                       'sandbox': 'workspace-write' if tools else 'read-only'}
             # A thread keeps the posture it was created in. Flipping the tools
             # flag starts a fresh conversation instead of resuming across postures.
+            diagnostic['phase'] = 'thread_setup'
             if state.get('threadId') and state.get('tools', False) == tools:
                 params['threadId'] = state['threadId']
                 params['excludeTurns'] = True
@@ -300,6 +308,7 @@ def main(request):
             if expired(request):
                 return {'ok': False, 'stale': True, 'error': 'Message expired before dispatch.'}
             # A lost SSH session cannot allow the next request to unknowingly continue a pending turn.
+            diagnostic['phase'] = 'pending_write'
             write_state(state_file, {'threadId': thread_id, 'pending': True, 'tools': tools})
             def on_delta(text):
                 if request.get('stream'):
@@ -307,11 +316,41 @@ def main(request):
             def on_activity(text):
                 if request.get('stream'):
                     print(json.dumps({'type': 'activity', 'text': text}), flush=True)
+            # Set before sending: even a partial write makes dispatch uncertain.
+            diagnostic['phase'] = 'turn_uncertain'
             reply = run_turn(client, thread_id, request, on_delta, on_activity, model)
+            diagnostic['phase'] = 'completion_write'
             write_state(state_file, {'threadId': thread_id, 'pending': False, 'tools': tools})
+            diagnostic['phase'] = 'cleanup'
             return {'ok': True, 'reply': reply, 'engine': 'Codex', 'session': request['session']}
         finally:
             client.close()
+
+
+GENERIC_FAILURE = 'Native Codex did not complete this request. Check History before resending; use New chat after an uncertain turn.'
+FAILURE_PHASES = frozenset({'preflight', 'binary', 'auth_config', 'session_state',
+                            'client_start', 'initialize', 'thread_setup', 'pending_write',
+                            'turn_uncertain', 'completion_write', 'cleanup'})
+
+
+def execute(request):
+    diagnostic = {}
+    try:
+        return main(request, diagnostic)
+    except Exception as error:
+        message = GENERIC_FAILURE
+        # Task failures already persist stderr in the private queue. Carry only
+        # fixed phase/type labels through that existing path, never exception
+        # text, paths, model replies, or RPC payloads. No retry authorization.
+        if isinstance(request, dict) and request.get('taskMode') is True:
+            phase = diagnostic.get('phase')
+            if phase not in FAILURE_PHASES:
+                phase = 'unknown'
+            kind = ('timeout' if isinstance(error, TimeoutError) else
+                    'io' if isinstance(error, OSError) else
+                    'invalid_data' if isinstance(error, ValueError) else 'failure')
+            message += f' [phase={phase}; kind={kind}]'
+        return {'ok': False, 'error': message}
 
 
 def interrupted(_signum, _frame):
@@ -324,6 +363,6 @@ if __name__ == '__main__':
     try:
         raw = sys.argv[1]
         request = json.loads(base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)))
-        print(json.dumps(main(request)), flush=True)
+        print(json.dumps(execute(request)), flush=True)
     except Exception:
-        print(json.dumps({'ok': False, 'error': 'Native Codex did not complete this request. Check History before resending; use New chat after an uncertain turn.'}), flush=True)
+        print(json.dumps({'ok': False, 'error': GENERIC_FAILURE}), flush=True)
