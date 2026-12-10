@@ -33,6 +33,12 @@ const TRANSITIONS = Object.freeze({
   lost: Object.freeze({})
 });
 
+// Qualification and observed external facts require trusted evidence,
+// not an agent's assertion, intent or draft.
+const OBSERVED_EVENTS = new Set([
+  'qualified', 'outreach_sent', 'follow_up_sent', 'reply_received', 'proposal_sent', 'payment_received'
+]);
+
 function normalizeRelationship(value) {
   return ['fresh', 'known', 'unknown'].includes(value) ? value : 'unknown';
 }
@@ -53,10 +59,10 @@ export function getOutboundDecision({
     return { decision: 'approval', reason: 'Known contacts stay behind a human send checkpoint.' };
   }
   if (relation === 'unknown') {
-    return { decision: 'approval', reason: 'Relationship is unknown; classify it before autonomous outreach.' };
+    return { decision: 'approval', reason: 'Relationship is unknown; classify it before requesting send approval.' };
   }
   if (channel !== 'email') {
-    return { decision: 'approval', reason: 'Autonomous outbound is currently limited to direct email.' };
+    return { decision: 'approval', reason: 'Non-email outbound requires a human send checkpoint.' };
   }
   if (!campaignAllowed) {
     return { decision: 'defer', reason: 'Campaign caps or policy currently block this send.' };
@@ -65,7 +71,8 @@ export function getOutboundDecision({
     return { decision: 'defer', reason: 'Fresh-lead email should wait for the 08:00–18:00 local business window.' };
   }
 
-  return { decision: 'auto', reason: 'Fresh direct-email lead is inside the approved business window.' };
+  // A campaign or business-hours check is not approval of a specific message.
+  return { decision: 'approval', reason: 'Fresh direct-email lead requires explicit human approval of the exact message.' };
 }
 
 export function createRevenueLeadWorkItem(input = {}) {
@@ -108,6 +115,20 @@ export function advanceRevenueLead(item, event, options = {}) {
 
   const transition = TRANSITIONS[stage]?.[event];
   if (!transition) throw new TypeError(`event ${event} is not valid from revenue stage ${stage}`);
+
+  // The trusted runtime must reconcile the receipt with the work item, event
+  // and result before advancing. A model-provided ID or amount alone is not
+  // verification. This callback must be synchronous and supplied by the
+  // receipt authority, never by an untrusted task payload.
+  if (OBSERVED_EVENTS.has(event)) {
+    const receipt = options.evidence;
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)
+      || typeof receipt.id !== 'string' || !receipt.id.trim()
+      || typeof options.verifyEvidence !== 'function'
+      || options.verifyEvidence({ item, event, evidence: receipt, result: options.result }) !== true) {
+      throw new TypeError(`verified evidence required for ${event}`);
+    }
+  }
 
   const [nextStage, nextState] = transition;
   const evidence = [...(item.evidence || [])];

@@ -92,8 +92,13 @@ test('worker registry refuses only explicitly blocked kernel-policy work', () =>
   assert.deepEqual(findEligibleWorkers([worker], blocked), []);
 });
 
-test('fresh email can run in business hours while known or late sends pause', () => {
-  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10 }).decision, 'auto');
+test('all outbound requires explicit human approval; fresh email outside policy is deferred', () => {
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10 }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10, campaignAllowed: true }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 10, campaignAllowed: false }).decision, 'defer');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 8 }).decision, 'approval');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 18 }).decision, 'defer');
+  assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email' }).decision, 'defer');
   assert.equal(getOutboundDecision({ relationship: 'fresh', channel: 'email', localHour: 22 }).decision, 'defer');
   assert.equal(getOutboundDecision({ relationship: 'known', channel: 'email', localHour: 10 }).decision, 'approval');
   assert.equal(getOutboundDecision({ relationship: 'unknown', channel: 'email', localHour: 10 }).decision, 'approval');
@@ -108,23 +113,34 @@ test('revenue workflow carries a lead from research to verified payment', () => 
     now: '2026-09-12T18:00:00.000Z'
   });
 
+  const receipts = new Map([
+    ['qualification-1', 'qualified'],
+    ['msg-1', 'outreach_sent'],
+    ['msg-2', 'reply_received'],
+    ['proposal-1', 'proposal_sent'],
+    ['payment-1', 'payment_received']
+  ]);
+  const verifyEvidence = ({ item, event, evidence, result }) =>
+    item.id === 'lead-1' && receipts.get(evidence.id) === event &&
+    (event !== 'payment_received' || result?.amount === 1200);
+
   assert.equal(revenueStage(item), 'research');
   item = advanceRevenueLead(item, 'research_complete', { now: '2026-09-12T18:01:00.000Z' });
   assert.equal(revenueStage(item), 'qualify');
-  item = advanceRevenueLead(item, 'qualified', { now: '2026-09-12T18:02:00.000Z' });
+  item = advanceRevenueLead(item, 'qualified', { now: '2026-09-12T18:02:00.000Z', evidence: { id: 'qualification-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'outreach');
-  item = advanceRevenueLead(item, 'outreach_sent', { now: '2026-09-12T18:03:00.000Z', evidence: { type: 'email', id: 'msg-1' } });
+  item = advanceRevenueLead(item, 'outreach_sent', { now: '2026-09-12T18:03:00.000Z', evidence: { type: 'email', id: 'msg-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'waiting_reply');
   assert.equal(item.state, 'waiting_external');
-  item = advanceRevenueLead(item, 'reply_received', { now: '2026-09-12T18:04:00.000Z' });
+  item = advanceRevenueLead(item, 'reply_received', { now: '2026-09-12T18:04:00.000Z', evidence: { id: 'msg-2' }, verifyEvidence });
   assert.equal(revenueStage(item), 'proposal');
-  item = advanceRevenueLead(item, 'proposal_sent', { now: '2026-09-12T18:05:00.000Z' });
+  item = advanceRevenueLead(item, 'proposal_sent', { now: '2026-09-12T18:05:00.000Z', evidence: { id: 'proposal-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'payment');
-  item = advanceRevenueLead(item, 'payment_received', { now: '2026-09-12T18:06:00.000Z', result: { amount: 1200 } });
+  item = advanceRevenueLead(item, 'payment_received', { now: '2026-09-12T18:06:00.000Z', result: { amount: 1200 }, evidence: { id: 'payment-1' }, verifyEvidence });
   assert.equal(revenueStage(item), 'won');
   assert.equal(item.state, 'done');
   assert.equal(item.result.amount, 1200);
-  assert.equal(item.evidence.length, 1);
+  assert.equal(item.evidence.length, 5);
 });
 
 test('business team keeps one manager plus bounded functional roles', () => {
@@ -136,4 +152,34 @@ test('business team keeps one manager plus bounded functional roles', () => {
     'operations',
     'engineering'
   ]);
+});
+
+test('qualification and external revenue transitions fail closed without independently verified receipts', () => {
+  const cases = [
+    ['qualify', 'qualified', 'outreach'],
+    ['outreach', 'outreach_sent', 'waiting_reply'],
+    ['follow_up', 'follow_up_sent', 'waiting_reply'],
+    ['waiting_reply', 'reply_received', 'proposal'],
+    ['proposal', 'proposal_sent', 'payment'],
+    ['payment', 'payment_received', 'won']
+  ];
+  for (const [stage, event, nextStage] of cases) {
+    const item = createRevenueLeadWorkItem({ id: 'synthetic-lead', stage });
+    const result = { amount: 1200 };
+    const evidence = { id: 'receipt-' + event };
+    const verifyEvidence = ({ item, event: observed, evidence, result }) =>
+      item.id === 'synthetic-lead' && observed === event &&
+      evidence.id === 'receipt-' + event && result?.amount === 1200;
+    assert.throws(() => advanceRevenueLead(item, event, { result }), /verified evidence required/);
+    assert.throws(() => advanceRevenueLead(item, event, { result, evidence }), /verified evidence required/);
+    assert.throws(() => advanceRevenueLead(item, event, { result, evidence: { id: 'other' }, verifyEvidence }), /verified evidence required/);
+    assert.throws(() => advanceRevenueLead(item, event, { result: { amount: 9999 }, evidence, verifyEvidence }), /verified evidence required/);
+    assert.throws(() => advanceRevenueLead(item, event, { result, evidence, verifyEvidence: async () => true }), /verified evidence required/);
+    assert.throws(() => advanceRevenueLead(item, event, { result, evidence, verifyEvidence: () => { throw new Error('authority unavailable'); } }), /authority unavailable/);
+    assert.equal(revenueStage(item), stage);
+    assert.deepEqual(item.evidence, []);
+    const advanced = advanceRevenueLead(item, event, { result, evidence, verifyEvidence });
+    assert.equal(revenueStage(advanced), nextStage);
+    assert.deepEqual(advanced.evidence, [evidence]);
+  }
 });
