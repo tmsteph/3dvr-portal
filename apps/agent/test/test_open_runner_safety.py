@@ -40,6 +40,31 @@ class JobSafetyTests(unittest.TestCase):
         self.assertEqual("", runner.admission_reason(profile, available_mib=3000, memory_pressure=0))
         self.assertIn("stalls", runner.admission_reason(profile, available_mib=3000, memory_pressure=30))
 
+    def test_admission_checks_sustained_full_memory_pressure(self):
+        from unittest.mock import patch
+        profile = runner.job_profile("hetzner", {})
+        cases = [
+            (13.70, 19, 56.36, "avg300"),
+            (13.07, 19, 55.45, "avg300"),
+            (10, 20.01, 10, "avg60"),
+            (20.01, 10, 10, "avg10"),
+            (20, 20, 20, ""),
+            (0, 0, 0, ""),
+        ]
+        for short, medium, long, expected in cases:
+            with self.subTest(short=short, medium=medium, long=long):
+                psi = (
+                    "some avg10=99.30 avg60=99 avg300=99 total=42\n"
+                    f"full avg10={short} avg60={medium} avg300={long} total=42\n"
+                )
+                with patch.object(Path, "exists", return_value=True), \
+                     patch.object(Path, "read_text", return_value=psi):
+                    reason = runner.admission_reason(profile, available_mib=1280)
+                if expected:
+                    self.assertIn(expected, reason)
+                else:
+                    self.assertEqual("", reason)
+
     def test_recovery_is_bounded_but_not_queued_by_pressure(self):
         profile = runner.job_profile("hetzner", {"priority": "recovery"})
         self.assertEqual(128, profile["memory_mib"])
