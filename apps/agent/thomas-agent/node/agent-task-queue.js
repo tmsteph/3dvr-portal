@@ -148,6 +148,9 @@ function normalizeTaskRecord(record = {}) {
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
+      // Preserve the actual claim timestamp through terminal normalization.
+      // Never synthesize a start time for a task that lacks one.
+      ...(record.startedAt ? { startedAt: normalizeText(record.startedAt) } : {}),
       resultText: String(record.resultText || '').slice(0, 24000),
       resultSummaryTruncated: record.resultSummaryTruncated === true,
       resultTruncated: record.resultTruncated === true,
