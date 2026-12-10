@@ -14,7 +14,6 @@ const {
   resolveBrowserExecutablePath,
   runFormCommand,
 } = require('../thomas-agent/node/contact-form-fill');
-const { readOutreachLog } = require('../thomas-agent/node/outreach-log');
 
 const askFormCli = path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-form');
 
@@ -414,65 +413,29 @@ test('fillContactForm explains when a required phone field has no configured def
   );
 });
 
-test('runFormCommand logs successful submissions', async () => {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-form-log-'));
+test('runFormCommand rejects submit and mark flags before touching a lead or browser', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-form-approval-'));
   const logPath = path.join(tmp, 'outreach-log.ndjson');
-  const leadsPath = path.join(tmp, 'leads.csv');
-  const screenshotPath = path.join(tmp, 'submitted.png');
-  const originalSuppressionDb = process.env.THREEDVR_OUTREACH_SUPPRESSION_DB;
-  process.env.THREEDVR_OUTREACH_SUPPRESSION_DB = path.join(tmp, 'suppression.sqlite');
   const originalLogFile = process.env.THREEDVR_OUTREACH_LOG_FILE;
   const originalLeadsFile = process.env.THREEDVR_LEADS_FILE;
   process.env.THREEDVR_OUTREACH_LOG_FILE = logPath;
-  process.env.THREEDVR_LEADS_FILE = leadsPath;
-
-  writeFileSync(
-    leadsPath,
-    'name,link,contact,status,date,variant\nAcme Studio,https://example.com,https://example.com/contact,new,2026-05-06,route=form\n',
-  );
-
-  const page = makeFakePage([
-    { tag: 'input', type: 'text', labelText: 'Full name', name: 'name' },
-    { tag: 'input', type: 'email', labelText: 'Email address', name: 'email' },
-    { tag: 'input', type: 'text', labelText: 'Company', name: 'company' },
-    { tag: 'textarea', labelText: 'Message', name: 'message' },
-  ]);
-
+  process.env.THREEDVR_LEADS_FILE = path.join(tmp, 'missing.csv');
+  let calls = 0;
   try {
-    const result = await runFormCommand(['--submit', 'Acme Studio'], {
-      page,
-      adapter: {
-        id: 'generic-html-form',
-        async fill() {
-          writeFileSync(screenshotPath, 'submitted');
-          return {
-            adapterId: 'generic-html-form',
-            route: 'form',
-            targetUrl: 'https://example.com/contact',
-            screenshotPath,
-            filled: [{ role: 'message', label: 'Message' }],
-            submitted: true,
-          };
-        },
-      },
-      markLead: false,
-      screenshotPath,
-    });
-
-    const entries = readOutreachLog({ filePath: logPath });
-
-    assert.equal(result.submitted, true);
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].kind, 'form');
-    assert.equal(entries[0].status, 'submitted');
-    assert.equal(entries[0].source, 'template');
-    assert.equal(entries[0].name, 'Acme Studio');
-    assert.equal(entries[0].targetUrl, 'https://example.com/contact');
-    assert.equal(entries[0].submitted, true);
-    assert.equal(entries[0].screenshotPath, screenshotPath);
-    assert.match(entries[0].body, /I'm Thomas with 3dvr\.tech/);
+    for (const args of [
+      ['--submit', 'Acme Studio'],
+      ['Acme Studio', '--submit'],
+      ['--dry-run', '--submit', 'Acme Studio'],
+      ['Acme Studio', '--mark'],
+    ]) {
+      await assert.rejects(runFormCommand(args, {
+        page: { async goto() { calls += 1; } },
+        adapter: { async fill() { calls += 1; } },
+      }), /independent message approval required/);
+    }
+    assert.equal(calls, 0);
+    assert.equal(existsSync(logPath), false);
   } finally {
-    restoreEnv('THREEDVR_OUTREACH_SUPPRESSION_DB', originalSuppressionDb);
     restoreEnv('THREEDVR_OUTREACH_LOG_FILE', originalLogFile);
     restoreEnv('THREEDVR_LEADS_FILE', originalLeadsFile);
     rmSync(tmp, { recursive: true, force: true });
@@ -506,6 +469,9 @@ test('runFormCommand dry-run previews the form route without launching a browser
     assert.match(output.join('\n'), /FORM PREVIEW/);
     assert.match(output.join('\n'), /Mode: preview/);
     assert.match(output.join('\n'), /Filled fields: none/);
+    const defaultResult = await runFormCommand(['Form Lead']);
+    assert.equal(defaultResult.preview, true);
+    assert.equal(defaultResult.submitted, false);
   } finally {
     console.log = originalLog;
     process.env.THREEDVR_LEADS_FILE = originalLeadsFile;
@@ -554,64 +520,19 @@ test('resolveBrowserExecutablePath auto-discovers a local chromium binary', (t) 
   assert.equal(resolveBrowserExecutablePath(), '/usr/bin/chromium');
 });
 
-test('ask-form submit mode can run through a real chromium browser under xvfb', () => {
-  const browserExecutablePath = resolveBrowserExecutablePath();
-  if (!browserExecutablePath) {
-    return;
-  }
-
-  try {
-    require('playwright');
-  } catch {
-    try {
-      require('playwright-core');
-    } catch {
-      return;
-    }
-  }
-
-  const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-form-real-'));
-  const htmlPath = path.join(tmp, 'contact.html');
+test('ask-form CLI denies submission without changing the lead CSV or creating a log', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-form-cli-approval-'));
   const leadsPath = path.join(tmp, 'leads.csv');
-  writeFileSync(
-    htmlPath,
-    `<!doctype html>
-<html>
-  <body>
-    <form onsubmit="document.body.dataset.submitted='yes'; return false;">
-      <label>Full name <input name="name" type="text" /></label>
-      <label>Email address <input name="email" type="email" /></label>
-      <label>Company <input name="company" type="text" /></label>
-      <label>Message <textarea name="message"></textarea></label>
-      <button type="submit">Send</button>
-    </form>
-  </body>
-</html>`,
-  );
-  writeFileSync(
-    leadsPath,
-    `name,link,contact,status,date,variant\nForm Lead,file://${htmlPath},file://${htmlPath},new,2026-05-06,route=form\n`,
-  );
   const logPath = path.join(tmp, 'outreach-log.ndjson');
-
+  const original = 'name,link,contact,status,date,variant\nForm Lead,https://example.invalid,https://example.invalid/contact,new,2026-05-06,route=form\n';
+  writeFileSync(leadsPath, original);
   try {
-    const output = execFileSync('xvfb-run', [
-      '-a',
-      askFormCli,
-      '--submit',
-      'Form Lead',
-    ], {
-      env: {
-        ...process.env,
-        THREEDVR_LEADS_FILE: leadsPath,
-        THREEDVR_OUTREACH_LOG_FILE: logPath,
-      },
+    assert.throws(() => execFileSync(askFormCli, ['Form Lead', '--submit'], {
+      env: { ...process.env, THREEDVR_LEADS_FILE: leadsPath, THREEDVR_OUTREACH_LOG_FILE: logPath },
       encoding: 'utf8',
-    });
-
-    assert.match(output, /FORM READY/);
-    assert.match(output, /Submitted: yes/);
-    assert.match(output, /Adapter: generic-html-form/);
+    }), /independent message approval required/);
+    assert.equal(readFileSync(leadsPath, 'utf8'), original);
+    assert.equal(existsSync(logPath), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

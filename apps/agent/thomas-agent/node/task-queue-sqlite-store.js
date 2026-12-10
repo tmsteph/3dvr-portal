@@ -145,7 +145,7 @@ function readTask(id, options = {}) {
 function listTasks(options = {}) {
   return withDatabase(options, (db) => db.prepare(`
     SELECT record_json, source, claim_expires_at FROM tasks
-    WHERE owner_alias = ?
+    WHERE owner_alias = ? ${options.queuedOnly === true ? "AND status = 'queued'" : ''}
     ORDER BY updated_at DESC, id ASC
   `).all(ownerAlias(options)).map(parseRecord));
 }
@@ -178,6 +178,12 @@ function claimTask(id, claimToken, workerDeviceId, expiresAt, now, options = {})
         }
       }
       const record = JSON.parse(row.record_json);
+      // The worker's queue snapshot may be stale. Recheck eligibility against
+      // the current row while holding the same transaction as the claim.
+      if (options.claimEligibility && !options.claimEligibility(record)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
       const updated = {
         ...record,
         status: 'running',

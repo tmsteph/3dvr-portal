@@ -174,7 +174,7 @@ test('menu option 1 shows the next lead result', async () => {
   }
 });
 
-test('menu accepts direct ask-track commands', async () => {
+test('menu refuses unverified contacted status', async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-cli-'));
   const leads = path.join(tmp, 'leads.csv');
   await writeFile(
@@ -183,13 +183,22 @@ test('menu accepts direct ask-track commands', async () => {
   );
 
   try {
-    const { stdout } = await runCliInteractive('ask-track contact "Casa By Craft"\nq\n', {
+    const before = await readFile(leads, 'utf8');
+    await assert.rejects(runCliInteractive('ask-track contact "Casa By Craft"\nq\n', {
       THREEDVR_LEADS_FILE: leads,
+    }), error => {
+      assert.match(error.stderr, /Independent evidence required/);
+      return true;
     });
-    const leadsText = await readFile(leads, 'utf8');
-
-    assert.match(stdout, /Contacted: Casa By Craft/);
-    assert.match(leadsText, /Casa By Craft,https:\/\/casa\.example,mailto:hello@casa\.example,contacted/);
+    for (const action of ['contact', 'reply', 'failed', 'close']) {
+      await assert.rejects(runCli(['track', action, 'Casa By Craft'], {
+        THREEDVR_LEADS_FILE: leads,
+      }), error => {
+        assert.match(error.stderr, /Independent evidence required/);
+        return true;
+      });
+    }
+    assert.equal(await readFile(leads, 'utf8'), before);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -323,7 +332,7 @@ test('agent status includes the heartbeat section', async () => {
   assert.match(stdout, /Outreach worker/);
 });
 
-test('sent-next marks the last shown lead and advances to the next one', async () => {
+test('sent-next refuses to advance without independent evidence', async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-cli-'));
   const leads = path.join(tmp, 'leads.csv');
   const sessionFile = path.join(tmp, 'session.env');
@@ -334,7 +343,8 @@ test('sent-next marks the last shown lead and advances to the next one', async (
   );
 
   try {
-    const { stdout } = await runCliInteractive('2\n0\nq\n', {
+    const before = await readFile(leads, 'utf8');
+    const { stdout, stderr } = await runCliInteractive('2\n0\nq\n', {
       THREEDVR_LEADS_FILE: leads,
       THREEDVR_SESSION_FILE: sessionFile,
       THREEDVR_OPEN_URL_LOG: openLog,
@@ -342,10 +352,9 @@ test('sent-next marks the last shown lead and advances to the next one', async (
     const leadsText = await readFile(leads, 'utf8');
 
     assert.match(stdout, /Lead: Alpha Studio \| status: new \| score: 20/);
-    assert.match(stdout, /Contacted: Alpha Studio/);
-    assert.match(stdout, /Lead: Beta Studio \| status: new \| score: 10/);
-    assert.match(leadsText, /Alpha Studio,https:\/\/alpha\.example,mailto:alpha@example\.com,contacted/);
-    assert.match(leadsText, /Beta Studio,https:\/\/beta\.example,mailto:beta@example\.com,new/);
+    assert.match(stderr, /Independent evidence required/);
+    assert.doesNotMatch(stdout, /Contacted: Alpha Studio/);
+    assert.equal(leadsText, before);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -415,7 +424,7 @@ test('ask-next treats phone-only leads as manual outreach', async () => {
     assert.match(stdout, /Call or text this number/);
     assert.match(stdout, /\+18643602659/);
     assert.doesNotMatch(stdout, /open_url "\+18643602659"/);
-    assert.match(stdout, /manual outreach first, then ask-track contact "Call Me LLC"/);
+    assert.match(stdout, /manual outreach requires approval and independent delivery evidence/);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -485,12 +494,34 @@ test('inbox daemon reloads its selected campaign config inside tmux', async () =
   assert.match(daemonSource, /export THREEDVR_CONFIG_FILE=\$config_file_q/);
 });
 
-test('sales loop propagates dry-run to CRM sync and skips publishing', async () => {
-  const source = await readFile(
-    path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-sales'),
-    'utf8'
-  );
-
-  assert.match(source, /ask-crm-sync" --dry-run/);
-  assert.match(source, /\[ "\$dry_run" = "yes" \]/);
+test('sales loop previews historical CRM claims and never publishes automatically', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-sales-loop-'));
+  try {
+    const scripts = path.join(tmp, 'scripts');
+    await mkdir(path.join(scripts, 'lib'), { recursive: true });
+    await mkdir(path.join(tmp, 'node'));
+    await writeFile(path.join(scripts, 'lib', 'platform.sh'), '');
+    const source = await readFile(path.join(__dirname, '..', 'thomas-agent', 'scripts', 'ask-sales'), 'utf8');
+    const script = path.join(scripts, 'ask-sales');
+    await writeFile(script, source);
+    await chmod(script, 0o755);
+    for (const name of ['ask-autopilot', 'ask-crm-sync']) {
+      const file = path.join(scripts, name);
+      await writeFile(file, '#!/usr/bin/env bash\nprintf "%s:%s\\n" "$(basename "$0")" "$*"\n');
+      await chmod(file, 0o755);
+    }
+    await writeFile(path.join(tmp, 'node', 'sales-summary.js'), 'console.log("summary:" + process.argv.slice(2).join(" "));\n');
+    for (const args of [[], ['--dry-run']]) {
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(script, ['loop', ...args], (error, stdout) => error ? reject(error) : resolve(stdout));
+      });
+      assert.deepEqual(stdout.trimEnd().split('\n'), [
+        'ask-autopilot:' + args.join(' '),
+        'ask-crm-sync:--dry-run',
+        'summary:',
+      ]);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

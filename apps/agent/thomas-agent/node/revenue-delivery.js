@@ -4,7 +4,10 @@ async function deliverProspect(db, input = {}, send) {
   if (typeof send !== 'function') throw new Error('send function is required');
   const attemptId = String(input.attemptId || '').trim();
   if (!attemptId) throw new Error('attemptId is required');
-  const reserved = reserveDeliveryAttempt(db, { attemptId, prospectId: input.prospectId });
+  const reserved = reserveDeliveryAttempt(db, { attemptId, prospectId: input.prospectId, quota: input.quota });
+  if (reserved.quotaExhausted) {
+    return { prospect: getProspect(db, input.prospectId), replayed: false, quotaExhausted: true };
+  }
   if (reserved.replayed) {
     const error = reserved.attempt.status === 'in_flight'
       ? 'Delivery attempt is ambiguous after interruption; refusing to resend'
@@ -16,10 +19,22 @@ async function deliverProspect(db, input = {}, send) {
       attempt: reserved.attempt,
     };
   }
+  // Re-read eligibility after reserving: a competing suppression may have
+  // committed since the worker selected this prospect.
+  const current = getProspect(db, input.prospectId);
+  if (!current || current.state !== 'eligible') {
+    const error = 'Delivery blocked: prospect is not eligible';
+    const attempt = finishDeliveryAttempt(db, { attemptId, status: 'failed', error });
+    return { prospect: current, replayed: false, error, attempt };
+  }
   let receipt;
   try {
     receipt = await send();
     if (!receipt || receipt.acknowledged !== true) throw new Error('Sender did not return an acknowledgement');
+    if (typeof receipt.messageId !== 'string' || !receipt.messageId.trim()
+        || typeof receipt.transport !== 'string' || !receipt.transport.trim()) {
+      throw new Error('Sender acknowledgement lacks message ID or transport; reconciliation required');
+    }
   } catch (error) {
     const failed = transitionProspect(db, {
       prospectId: input.prospectId,

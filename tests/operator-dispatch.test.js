@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
 import SEA from 'gun/sea.js';
 import { createOperatorDispatchHandler, REMOTE_QUEUE_SCRIPT } from '../src/operator-runtime/dispatch.js';
 import { createForkRecord, revokeFork } from '../src/agents/fork-contract.js';
@@ -72,7 +74,17 @@ test('actual SQLite transport is idempotent and preserves historical and running
   try {
     const input={action:'enqueue',id:record.id,prefix:'operator-http-test-',record};
     assert.equal(invoke(input).status,0);
-    db.prepare('UPDATE tasks SET status=? WHERE id=?').run('running',record.id);
+    // A worker with a reserved writer lock must not prevent signed status polling.
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE tasks SET status=? WHERE id=?').run('running',record.id);
+      const duringWrite=invoke({action:'status',id:record.id,prefix:input.prefix});
+      assert.equal(duringWrite.status,0,duringWrite.stderr);
+      assert.equal(JSON.parse(duringWrite.stdout).record.status,'queued');
+    } finally {db.exec('COMMIT');}
+    const afterWrite=invoke({action:'status',id:record.id,prefix:input.prefix});
+    assert.equal(afterWrite.status,0,afterWrite.stderr);
+    assert.equal(JSON.parse(afterWrite.stdout).record.status,'running');
     const retry=invoke(input);
     assert.equal(retry.status,0,retry.stderr);
     assert.equal(JSON.parse(retry.stdout).record.status,'running');
@@ -205,4 +217,160 @@ test('a forked admin keeps dispatch access only while its fork is active and gra
 
   // The owner is not a fork child and is unaffected by fork records.
   assert.equal((await request(revoked.handler, enqueue)).statusCode, 202);
+});
+
+test('signed dispatch reaches the real private SQLite worker, then a draft-only CRM fixture persists exactly once', { timeout: 90000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'operator-signed-worker-'));
+  const dbPath = join(dir, 'queue.sqlite');
+  const require = createRequire(import.meta.url);
+  const queue = require('../apps/agent/thomas-agent/node/agent-task-queue.js');
+  const { runOnce } = require('../scripts/ops/operator-private-worker.cjs');
+  const options = { queueDb: dbPath, ownerAlias: '3dvr-managed', workerCapabilities: 'codex,node',
+    workerRiskClasses: 'read_only,draft,workspace_write', deviceId: 'synthetic-test-worker' };
+  const script = REMOTE_QUEUE_SCRIPT.replace(/if \[ -f .*?fi\n/, '')
+    .replace('cd "$HOME/.3dvr/portal/apps/agent"', 'cd "$TEST_QUEUE_DIR"')
+    .replace('/opt/node-v22/bin/node', '"$TEST_NODE"');
+  let executions = 0;
+  const text = 'Synthetic prospect draft only; no outreach or external changes.';
+  const prospectId = 'synthetic-qualified-prospect';
+  const candidate = { name: 'Synthetic signed worker prospect', contact: 'signed-worker@example.test',
+    sourceUrl: 'https://example.test/signed-worker', campaignId: 'market-research',
+    subject: 'Synthetic draft', body: 'Synthetic only; never deliver.', attemptId: 'synthetic-draft-1' };
+  const fingerprint = createHash('sha256').update(JSON.stringify(candidate)).digest('hex');
+  const receipt = JSON.stringify({ kind: 'operator_draft_prepared', prospectId, fingerprint, approvalRequired: true });
+  const handler = createOperatorDispatchHandler({ config, run: async input => {
+    const child = spawnSync('bash', ['-s', '--', Buffer.from(JSON.stringify(input)).toString('base64url')], {
+      input: script, encoding: 'utf8', env: { ...process.env, TEST_QUEUE_DIR: dir, TEST_NODE: process.execPath,
+        THREEDVR_AGENT_QUEUE_STORE: 'sqlite', THREEDVR_AGENT_OWNER_ALIAS: '3dvr-managed',
+        THREEDVR_AGENT_WORKER_CAPABILITIES: 'codex,node', THREEDVR_AGENT_QUEUE_DB: dbPath }
+    });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  } });
+  const worker = {
+    listTasks: opts => queue.listTasks({ ...opts, ...options }),
+    canWorkerRunTask: (record, opts) => queue.canWorkerRunTask(record, { ...opts, ...options }),
+    runQueuedTask: (record, opts) => queue.runQueuedTask(record, { ...opts, ...options,
+      runAgentTaskImpl: async args => {
+        executions++;
+        assert.ok(args.at(-1).startsWith(`Operator delegated task: ${text}\n`));
+        assert.match(args.at(-1), /Do not send messages, spend money/);
+        return { ok: true, backend: 'codex', result: { stdout: receipt } };
+      }
+    })
+  };
+  try {
+    assert.deepEqual(worker.listTasks({ queueStore: 'sqlite', gunSync: false }), []);
+    const data = { action: 'enqueue', requestId: 'synthetic-signed-worker-123', text, title: 'Synthetic draft' };
+    const queued = await request(handler, data);
+    assert.equal(queued.statusCode, 202);
+    assert.equal(queued.data.record.status, 'queued');
+    assert.equal(await runOnce(worker), 1);
+    const status = await request(handler, { action: 'status', requestId: data.requestId });
+    assert.equal(status.statusCode, 200);
+    assert.equal(status.data.record.id, queued.data.record.id);
+    assert.equal(status.data.record.status, 'completed');
+    assert.equal(status.data.record.resultText, receipt);
+    assert.equal(status.data.record.workerDeviceId, 'synthetic-test-worker');
+    const times = ['createdAt', 'startedAt', 'updatedAt'].map(key => Date.parse(status.data.record[key]));
+    assert.ok(times.every(Number.isFinite), 'signed status must retain actual execution timestamps');
+    assert.ok(times[0] <= times[1] && times[1] <= times[2]);
+    const retry = await request(handler, data);
+    assert.equal(retry.data.record.status, 'completed');
+    assert.equal(await runOnce(worker), 0);
+    assert.equal(executions, 1);
+    const db = new DatabaseSync(dbPath);
+    try {
+      const rows = db.prepare('SELECT status,record_json,claim_token FROM tasks WHERE owner_alias=?').all('3dvr-managed');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, 'completed');
+      assert.equal(JSON.parse(rows[0].record_json).resultText, receipt);
+      assert.equal(JSON.parse(rows[0].record_json).startedAt, status.data.record.startedAt);
+      assert.equal(rows[0].claim_token, null);
+    } finally { db.close(); }
+
+    // Exercise the draft-only ledger bridge using signed status readback.
+    // Qualification is seeded independently; the worker may not approve or send.
+    const { createProspect, openLedger, transitionProspect, pendingProjections } =
+      require('../apps/agent/thomas-agent/node/revenue-ledger.js');
+    const { projectPendingCrm } = require('../apps/agent/thomas-agent/node/revenue-crm-projection.js');
+    const { recordOperatorDraft } = require('../apps/agent/thomas-agent/node/revenue-worker.js');
+    const ledger = openLedger({ filePath: join(dir, 'revenue.sqlite') });
+    const taskId = status.data.record.id;
+    const childCode = ` 
+const [mode, file, gunPath, writerPath, raw] = process.argv.slice(1);
+const input = JSON.parse(raw);
+const gun = require(gunPath)({ peers: [], file, radisk: true, rad: true,
+  axe: false, multicast: false, localStorage: false, stats: false });
+const crmRoot = gun.get('fixture-crm'), touchRoot = gun.get('fixture-touches');
+const read = (root, id) => new Promise(resolve => root.get(id).once(value => resolve(value ?? null)));
+(async () => {
+  const value = mode === 'write'
+    ? await require(writerPath).writeCrmSync(input, { crmRoot, touchRoot, timeoutMs: 5000 })
+    : { record: await read(crmRoot, input.recordId), touches: await Promise.all(input.touchIds.map(id => read(touchRoot, id))) };
+  process.stdout.write('FIXTURE_RESULT=' + JSON.stringify(value) + '\\n', () => process.exit(0));
+})().catch(error => { console.error(error); process.exit(1); });
+`;
+    const gunChild = (mode, input) => {
+      const child = spawnSync(process.execPath, ['-e', childCode, mode, join(dir, 'crm-disk'),
+        require.resolve('gun'), require.resolve('../apps/agent/thomas-agent/node/crm-sync.js'), JSON.stringify(input)], {
+        cwd: dir, encoding: 'utf8', timeout: 15000,
+        env: { PATH: process.env.PATH || '', HOME: dir, TMPDIR: dir, NODE_ENV: 'test' }
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 0, child.stderr + '\n' + child.stdout);
+      const line = child.stdout.split(/\r?\n/).find(value => value.startsWith('FIXTURE_RESULT='));
+      assert.ok(line, child.stdout);
+      return JSON.parse(line.slice('FIXTURE_RESULT='.length));
+    };
+    try {
+      const { prospect } = createProspect(ledger, { ...candidate, id: prospectId });
+      const readTask = async id => {
+        const response = await request(handler, { action: 'status', requestId: data.requestId });
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.data.record.id, id);
+        return response.data.record;
+      };
+      const input = { prospectId: prospect.id, taskId, candidate };
+      await assert.rejects(recordOperatorDraft(ledger, input, { readTask }), /qualified prospect/);
+      const verified = transitionProspect(ledger, { prospectId: prospect.id, toState: 'verified',
+        idempotencyKey: taskId + ':verified', payload: { sourceUrl: candidate.sourceUrl } });
+      await assert.rejects(recordOperatorDraft(ledger, input), /Trusted Operator task readback/);
+      await assert.rejects(recordOperatorDraft(ledger, input, {
+        readTask: async () => ({ ...status.data.record, status: 'queued' })
+      }), /Completed attributable/);
+      await assert.rejects(recordOperatorDraft(ledger, { ...input, candidate: { ...candidate, body: 'changed' } }, { readTask }), /exact draft/);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 1);
+      const drafted = await recordOperatorDraft(ledger, input, { readTask });
+      const result = await projectPendingCrm(ledger, { write: async payload => gunChild('write', payload) });
+      assert.equal(result.succeeded, 2, JSON.stringify(result));
+      assert.equal(pendingProjections(ledger).length, 0);
+      const recordId = 'agent-lead-signed-worker-example-test';
+      const touchIds = [verified.event.id, drafted.event.id].map(id => 'revenue-event-' + id);
+      const readback = gunChild('read', { recordId, touchIds });
+      assert.equal(readback.record?.id, recordId);
+      assert.equal(readback.record.canonicalState, 'drafted');
+      assert.equal(readback.record.status, 'Lead');
+      assert.equal(Object.hasOwn(readback.record, 'lastPaymentAmountCents'), false);
+      for (const [i, touch] of readback.touches.entries()) {
+        assert.equal(touch?.id, touchIds[i]);
+        assert.equal(touch.recordId, recordId);
+        assert.equal(touch.canonicalEventId, [verified.event.id, drafted.event.id][i]);
+      }
+      assert.equal(Object.hasOwn(readback.touches[0], 'reportedOperatorTaskId'), false);
+      assert.equal(readback.touches[1].reportedOperatorTaskId, taskId);
+      assert.equal(readback.touches[1].approvalRequired, true);
+      assert.equal(Object.hasOwn(readback.touches[1], 'approvalVerified'), false);
+      assert.equal(JSON.parse(drafted.event.payload_json).taskId, taskId);
+      assert.equal(JSON.parse(drafted.event.payload_json).draft.fingerprint, fingerprint);
+      assert.equal(JSON.parse(drafted.event.payload_json).workerDeviceId, 'synthetic-test-worker');
+      const replay = await recordOperatorDraft(ledger, input, { readTask });
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.event.id, drafted.event.id);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 1);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 2);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+      assert.equal((await projectPendingCrm(ledger, { write: async () => assert.fail('unexpected replay write') })).attempted, 0);
+    } finally { ledger.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

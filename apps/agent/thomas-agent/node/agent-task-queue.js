@@ -148,6 +148,9 @@ function normalizeTaskRecord(record = {}) {
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
+      // Preserve the actual claim timestamp through terminal normalization.
+      // Never synthesize a start time for a task that lacks one.
+      ...(record.startedAt ? { startedAt: normalizeText(record.startedAt) } : {}),
       resultText: String(record.resultText || '').slice(0, 24000),
       resultSummaryTruncated: record.resultSummaryTruncated === true,
       resultTruncated: record.resultTruncated === true,
@@ -303,7 +306,8 @@ function canWorkerRunTask(record = {}, options = {}) {
     };
   }
 
-  if (record.approvalStatus === 'required') {
+  if (record.approvalStatus !== 'approved'
+    && (record.approvalStatus !== 'not_required' || APPROVAL_REQUIRED_RISKS.has(riskClass))) {
     return {
       ok: false,
       reason: `approval required for ${riskClass}`,
@@ -352,7 +356,7 @@ async function runQueuedTask(record, options = {}) {
       runnable.profile.workerId,
       now + (options.leaseTtlMs || DEFAULT_LEASE_TTL_MS),
       now,
-      options,
+      { ...options, claimEligibility: current => canWorkerRunTask(current, options).ok },
     );
     if (!claimed) return { ok: false, skipped: true, reason: 'claimed by another worker' };
     claimed.workerCapabilities = normalizeCsv(runnable.profile.capabilities);

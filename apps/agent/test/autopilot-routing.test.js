@@ -157,3 +157,17 @@ test('normalizeCrawlSource defaults invalid values to search', () => {
   assert.equal(normalizeCrawlSource('bogus'), 'search');
   assert.equal(normalizeCrawlSource(''), 'search');
 });
+
+test('ready drafts awaiting approval are surfaced without counting as sent or failed', () => {
+  const summary = {
+    counts: { new: 1, contacted: 0, nurture: 0, replied: 0, closed: 0 },
+    topNew: ['Draft Lead'], topReplied: [], topForm: [], topPhone: [], topPageOnly: [],
+    routeCounts: { emailReady: 1, formReady: 0, phoneReady: 0, pageOnly: 0, unenriched: 0 },
+    autoSent: [{ name: 'Draft Lead', ok: false, status: 'awaiting_approval' }],
+    openAiCosts: { available: false }, codex: { mode: 'off' }, errors: [], followups: { eligible: 0 },
+  };
+  const actions = buildActionItems(summary).join('\n');
+  assert.match(actions, /Human outreach approval required for Draft Lead/);
+  assert.doesNotMatch(actions, /Auto-sent first outreach/);
+  assert.deepEqual(buildAlertItems(summary), []);
+});

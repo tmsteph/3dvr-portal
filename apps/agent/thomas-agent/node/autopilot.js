@@ -154,7 +154,7 @@ Environment:
   THREEDVR_AUTOPILOT_EMAIL_MODE          action | always | never
   THREEDVR_AUTOPILOT_EMAIL_COOLDOWN_HOURS dedupe window for repeated emails
   THREEDVR_AUTOPILOT_EMAIL_TRANSPORT     portal | auto | gmail
-  THREEDVR_AUTOPILOT_AUTO_SEND           true to send first-touch email automatically for mailto leads
+  THREEDVR_AUTOPILOT_AUTO_SEND           true to qualify first-touch email candidates for human approval (no automatic sends)
   THREEDVR_AUTOPILOT_FRESH_DISCOVERY_ONLY true (default) limits autonomous sends to crawler-discovered leads
   THREEDVR_AUTOPILOT_AUTO_SEND_LIMIT     max automated outreach sends per run
   THREEDVR_AUTOPILOT_DAILY_SEND_LIMIT    max successful outreach sends across all runs per UTC day
@@ -713,7 +713,11 @@ function buildActionItems(summary) {
   if (Array.isArray(summary.autoSent) && summary.autoSent.length > 0) {
     const delivered = summary.autoSent.filter((entry) => entry.ok).map((entry) => entry.name);
     const queued = summary.autoSent.filter((entry) => entry.status === 'queued').map((entry) => entry.name);
+    const awaitingApproval = summary.autoSent.filter((entry) => entry.status === 'awaiting_approval').map((entry) => entry.name);
     const excluded = summary.autoSent.filter((entry) => entry.status === 'quality_blocked').map((entry) => entry.name);
+    if (awaitingApproval.length) {
+      actions.push(`Human outreach approval required for ${awaitingApproval.join(', ')}`);
+    }
     if (delivered.length) {
       actions.push(`Auto-sent first outreach to ${delivered.join(', ')}`);
     }
@@ -1162,36 +1166,20 @@ async function main() {
           continue;
         }
       }
-      const sendResult = await runScript('ask-send', ['--auto', '--mark', candidate.name], {
-        env: {
-          THREEDVR_OUTREACH_EXPERIMENT_ID: DEFAULT_CAMPAIGN_ID,
-          THREEDVR_OUTREACH_VARIANT: experimentDecision.variant,
-          ...(queuedDraft ? {
-            THREEDVR_OUTREACH_MESSAGE_MODE: 'queue',
-            THREEDVR_OUTREACH_DRAFT_REQUEST_ID: queuedDraft.id,
-            THREEDVR_OUTREACH_PREVIEW_URL: queuedDraft.preview.url,
-            THREEDVR_OUTREACH_RECIPIENT_ID: queuedDraft.preview.recipientId,
-          } : {}),
-        },
-      });
+      // Draft readiness is not send approval. Keep the existing queue and
+      // never call the legacy transport from this unattended loop.
       autoSent.push({
         name: candidate.name,
-        status: sendResult.ok ? 'sent' : 'send_failed',
+        status: 'awaiting_approval',
         variant: experimentDecision.variant,
         experimentPhase: experimentDecision.phase,
         draftRequestId: queuedDraft?.id || '',
         previewUrl: queuedDraft?.preview?.url || '',
         quality,
-        ok: sendResult.ok,
-        command: sendResult.command,
-        stdout: (sendResult.stdout || '').trim(),
-        stderr: (sendResult.stderr || '').trim(),
-        error: sendResult.ok ? '' : (sendResult.error || sendResult.stderr || 'automatic outreach failed'),
+        ok: false,
+        error: '',
       });
-      commands.push(`ask-send --auto --mark "${candidate.name}"`);
-      if (!sendResult.ok) {
-        errors.push(`auto-send failed for ${candidate.name}: ${sendResult.error || sendResult.stderr || 'unknown error'}`);
-      }
+      commands.push(queuedDraft ? 'ask-draft-queue pending' : 'ask-next');
     }
   }
 
@@ -1237,7 +1225,7 @@ async function main() {
   }
   if (counts.new > 0) {
     commands.push('ask-next');
-    commands.push('ask-send --enrich --mark "Lead Name"');
+    commands.push('ask-send --enrich --dry-run "Lead Name"');
   }
   if (followups.eligible > 0) {
     commands.push('ask-track followup');

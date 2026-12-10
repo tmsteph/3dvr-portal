@@ -419,3 +419,48 @@ test('ask-send prints form routes and opens the contact page', async () => {
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('legacy ask-send rejects unapproved sends and draft marking before reading leads', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), '3dvr-approval-'));
+  try {
+    const env = {
+      THREEDVR_CONFIG_FILE: path.join(tmp, 'missing-env'),
+      THREEDVR_LEADS_FILE: path.join(tmp, 'missing-leads.csv'),
+      THREEDVR_OPEN_URL_LOG: path.join(tmp, 'open.log'),
+      THREEDVR_CLIPBOARD_LOG: path.join(tmp, 'clipboard.txt'),
+    };
+    for (const args of [['--auto'], ['--auto', '--mark'], ['--mark'], ['--form', '--mark']]) {
+      await assert.rejects(run(askSend, args, env), error => {
+        assert.equal(error.code, 1);
+        assert.match(error.stderr, /Outreach blocked: (authenticated human approval required|opening a draft is not evidence of contact)/);
+        assert.doesNotMatch(error.stdout, /No leads file found|OUTREACH READY/);
+        return true;
+      });
+    }
+    await assert.rejects(readFile(env.THREEDVR_OPEN_URL_LOG), { code: 'ENOENT' });
+    await assert.rejects(readFile(env.THREEDVR_CLIPBOARD_LOG), { code: 'ENOENT' });
+    await assert.rejects(run(askSend, ['--auto', '--mark', '--dry-run'], env), error => {
+      assert.match(error.stdout, /No leads file found/);
+      return true;
+    });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('direct outreach email CLI refuses unapproved delivery before DNS or transport', async () => {
+  const script = path.join(root, 'thomas-agent', 'node', 'send-outreach-email.js');
+  await assert.rejects(
+    run(process.execPath, [script, '--to', 'owner@example.invalid', '--subject', 'Synthetic test', '--text', 'Synthetic draft'], {
+      THREEDVR_OUTREACH_EMAIL_TRANSPORT: 'portal',
+      THREEDVR_OUTREACH_EMAIL_ENDPOINT: 'http://127.0.0.1:1',
+      THREEDVR_OUTREACH_EMAIL_TOKEN: 'synthetic-test-token',
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Direct outreach email disabled: independent message approval required/);
+      assert.doesNotMatch(error.stdout, /Sent outreach email/);
+      return true;
+    },
+  );
+});

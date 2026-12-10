@@ -24,15 +24,24 @@ try {
       return route.fulfill({ contentType: 'text/html', body: '<h1>Standalone app</h1>' });
     });
     await page.goto(`${origin}/operator/`);
-    // Confirm modules have loaded, including the search UI.
-    await page.locator('#operator-input').fill('helm');
-    await page.locator('.app-search-result[data-top-result]').waitFor();
+    // Explicit launch intent opens search; ordinary chat text does not.
+    const composer = page.locator('#operator-input');
+    const results = page.locator('#app-search-results');
+    const topResult = page.locator('.app-search-result[data-top-result]');
+    await composer.fill('open helm');
+    await topResult.waitFor();
+    assert.equal(await topResult.getAttribute('href'), '/helm/');
+    await composer.fill('helm');
+    await results.waitFor({ state: 'hidden' });
+    await composer.fill('/helm');
+    await topResult.waitFor();
+    assert.equal(await topResult.getAttribute('href'), '/helm/');
     for (const selector of ['.header-actions a[href="/helm/"]', '.app-search-result[data-top-result]']) {
       await page.locator(selector).click();
       await page.waitForURL(`${origin}/helm/`);
       assert.equal(page.frames().length, 1, 'Helm is the top-level page');
       await page.goBack();
-      await page.locator('#operator-input').fill('helm');
+      await composer.fill('open helm');
       await page.locator('.app-search-result[data-top-result]').waitFor();
     }
     await page.locator('#app-search-close').click();

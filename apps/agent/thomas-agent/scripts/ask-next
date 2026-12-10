@@ -176,7 +176,7 @@ case "$action" in
     ;;
   review|unreachable)
     if [ "$open_kind" = "phone" ]; then
-      echo "manual outreach first, then ask-track contact \"$name\""
+      echo "manual outreach requires approval and independent delivery evidence"
     else
       echo "ask-send --enrich \"$name\""
     fi
@@ -190,8 +190,7 @@ echo
 echo "STEP 5: If you create a custom draft and screenshots, hand them to the portal"
 echo "ask-artifact open \"$name\" --draft path/to/draft.txt --file path/to/screenshot.png"
 echo
-echo "STEP 6: After sending manually, run this"
-echo "ask-track contact \"$name\""
+echo "STEP 6: Reconcile independent delivery evidence before marking contacted"
 echo
 echo "STEP 7: Then get the next lead"
 echo "ask-next"

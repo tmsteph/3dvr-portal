@@ -235,6 +235,12 @@ async function main() {
     process.exit(1);
   }
 
+  // CLI arguments are not authenticated approval. Retain DNS-only probes, but
+  // keep direct delivery disabled until a trusted per-message approval adapter exists.
+  if (!options.probeOnly) {
+    throw new Error('Direct outreach email disabled: independent message approval required.');
+  }
+
   const sendWindow = businessHoursStatus();
   if (!options.probeOnly && !sendWindow.allowed) {
     throw new Error(

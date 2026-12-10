@@ -155,3 +155,23 @@ test('admin shared defaults preserve saved provider keys when fields are blank',
   assert.doesNotMatch(html, /vercelToken: vercelToken \|\| null/);
   assert.doesNotMatch(html, /githubToken: githubToken \|\| null/);
 });
+
+test('admin sales rendering ignores stale and unverified Gun values', async () => {
+  const html = await readFile(new URL('../admin/index.html', import.meta.url), 'utf8');
+  const start = html.indexOf('  function renderAgentSales(');
+  const end = html.indexOf('  function renderAgentRuntime(', start);
+  assert.ok(start >= 0 && end > start);
+  const names = ['agentSalesStatus', 'agentSalesGenerated', 'agentSalesNew', 'agentSalesContacted',
+    'agentSalesReplied', 'agentSalesFailed', 'agentSalesToday', 'agentSalesManual',
+    'agentSalesRecent', 'agentSalesFailures'];
+  const elements = names.map(() => ({ innerText: 'stale' }));
+  const render = new Function(...names, 'setAgentSalesValue', 'renderSalesEntryList',
+    html.slice(start, end) + '\nreturn renderAgentSales;')(
+    ...elements, (element, value) => { element.innerText = value ?? '--'; },
+    (element, entries) => { element.innerText = String(entries.length); });
+  render({ generatedAt: 'now', evidenceStatus: 'verified',
+    leads: { statusCounts: { contacted: 42, replied: 12 } }, outreach: { contactedToday: 99, recent: [{}] } });
+  assert.match(elements[0].innerText, /evidence unavailable/i);
+  for (const element of elements.slice(1, 8)) assert.equal(element.innerText, '--');
+  for (const element of elements.slice(8)) assert.equal(element.innerText, '0');
+});

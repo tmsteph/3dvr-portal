@@ -20,13 +20,15 @@ const input = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString());
 if (process.env.THREEDVR_AGENT_QUEUE_STORE !== 'sqlite' || process.env.THREEDVR_AGENT_OWNER_ALIAS !== '3dvr-managed') throw Error('Managed queue configuration mismatch');
 const capabilities = (process.env.THREEDVR_AGENT_WORKER_CAPABILITIES || '').split(',');
 if (!capabilities.includes('codex')) throw Error('Codex worker is not configured');
-const db = new DatabaseSync(process.env.THREEDVR_AGENT_QUEUE_DB || join(homedir(), '.3dvr', 'task-queue.sqlite'));
+const enqueue = input.action === 'enqueue';
+const db = new DatabaseSync(process.env.THREEDVR_AGENT_QUEUE_DB || join(homedir(), '.3dvr', 'task-queue.sqlite'), { readOnly: !enqueue });
 db.exec('PRAGMA busy_timeout=5000');
 try {
-  db.exec('BEGIN IMMEDIATE');
+  // Status polling needs only a committed snapshot, not a writer reservation.
+  if (enqueue) db.exec('BEGIN IMMEDIATE');
   const owner = '3dvr-managed';
   let row = db.prepare('SELECT status,record_json FROM tasks WHERE owner_alias=? AND id=?').get(owner,input.id);
-  if (input.action === 'enqueue') {
+  if (enqueue) {
     if (row && JSON.parse(row.record_json).task !== input.record.task) throw Error('Task identity conflict');
     if (!row) {
       const count = db.prepare("SELECT count(*) AS n FROM tasks WHERE owner_alias=? AND id LIKE ? AND status IN ('queued','running')").get(owner,input.prefix+'%').n;
@@ -36,7 +38,7 @@ try {
       row = { status:'queued', record_json:JSON.stringify(record) };
     }
   }
-  db.exec('COMMIT');
+  if (enqueue) db.exec('COMMIT');
   if (!row) console.log(JSON.stringify({ok:false,missing:true,error:'Task not found.'}));
   else {
     const record = JSON.parse(row.record_json);
