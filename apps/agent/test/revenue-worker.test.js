@@ -646,3 +646,44 @@ test('worker requires trusted business hours before any candidate mutation or se
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+
+test('Operator draft bridge requires complete ordered worker timestamps and an untruncated result', async () => {
+  const { createHash } = require('node:crypto');
+  const { recordOperatorDraft } = require('../thomas-agent/node/revenue-worker');
+  const { createProspect, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-draft-receipt-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const draft = { name: 'Synthetic', contact: 'fixture@example.invalid', sourceUrl: 'https://example.invalid', campaignId: 'market-research', subject: 'Draft', body: 'Synthetic only', attemptId: 'draft-test' };
+    const { prospect } = createProspect(db, draft);
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'fixture-verified' });
+    const taskId = 'operator-http-fixture';
+    const input = { prospectId: prospect.id, taskId, candidate: draft };
+    const terminal = {
+      id: taskId, status: 'completed', workerDeviceId: 'fixture-worker',
+      createdAt: '2026-12-09T00:00:00Z', startedAt: '2026-12-09T00:00:01Z', updatedAt: '2026-12-09T00:00:02Z',
+      resultText: JSON.stringify({ kind: 'operator_draft_prepared', prospectId: prospect.id,
+        fingerprint: createHash('sha256').update(JSON.stringify(draft)).digest('hex'), approvalRequired: true }),
+    };
+    for (const override of [
+      { createdAt: undefined }, { startedAt: undefined }, { updatedAt: undefined },
+      { startedAt: 'invalid' }, { startedAt: '2026-12-08T00:00:00Z' },
+      { updatedAt: '2026-12-09T00:00:00Z' }, { resultTruncated: true },
+      { workerDeviceId: '' }, { status: 'running' }, { resultText: '{}' },
+    ]) {
+      await assert.rejects(recordOperatorDraft(db, input, { readTask: async () => ({ ...terminal, ...override }) }));
+      assert.equal(db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect.id).state, 'verified');
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'operator_draft_prepared'").get().n, 0);
+    }
+    const result = await recordOperatorDraft(db, input, { readTask: async () => terminal });
+    assert.equal(result.prospect.state, 'drafted');
+    assert.equal(JSON.parse(result.event.payload_json).approvalRequired, true);
+    assert.equal((await recordOperatorDraft(db, input, { readTask: async () => terminal })).replayed, true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_events WHERE type = 'operator_draft_prepared'").get().n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM delivery_attempts').get().n, 0);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
