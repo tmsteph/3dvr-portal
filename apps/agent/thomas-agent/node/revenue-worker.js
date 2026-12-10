@@ -64,7 +64,14 @@ async function recordOperatorDraft(db, { prospectId, taskId, candidate } = {}, {
   const terminal = await readTask(taskId);
   if (terminal?.id !== taskId || terminal.status !== 'completed'
     || typeof terminal.workerDeviceId !== 'string' || !terminal.workerDeviceId.trim()
-    || typeof terminal.resultText !== 'string') throw new Error('Completed attributable Operator task required');
+    || typeof terminal.resultText !== 'string' || terminal.resultTruncated === true) throw new Error('Completed attributable Operator task required');
+  // The signed status response exposes updatedAt as the terminal snapshot time.
+  // Require attributable chronology before advancing the canonical ledger.
+  const times = ['createdAt', 'startedAt', 'updatedAt'].map(key =>
+    typeof terminal[key] === 'string' && terminal[key].trim() ? Date.parse(terminal[key]) : NaN);
+  if (!times.every(Number.isFinite) || times[0] > times[1] || times[1] > times[2]) {
+    throw new Error('Completed Operator task requires ordered execution timestamps');
+  }
   let receipt;
   try { receipt = JSON.parse(terminal.resultText); } catch {}
   if (receipt?.kind !== 'operator_draft_prepared' || receipt.prospectId !== prospectId
