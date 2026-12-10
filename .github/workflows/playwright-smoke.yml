@@ -68,6 +68,9 @@ jobs:
       - name: Run Cell privacy regression tests
         run: node --test tests/cell-private-store.test.js tests/cell-network.test.js tests/cell-cross-app.test.js tests/cell-invitations.test.js
 
+      - name: Run isolated Stripe fulfillment regression tests
+        run: node --test tests/fulfillment-claims.test.js tests/fulfillment-claims-process.test.mjs tests/stripe-standby-routing.test.mjs
+
       - name: Run Playwright checks
         run: npm run playwright:verify:linux
 
