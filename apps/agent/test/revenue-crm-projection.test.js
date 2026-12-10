@@ -73,3 +73,61 @@ test('CRM projection never treats a quote or incomplete payment as paid', () => 
     assert.doesNotMatch(record.lastSignal, /Successful payment/);
   }
 });
+
+test('revenue outbox stays pending if the real CRM writer receives no positive Gun acknowledgement', async () => {
+  const { writeCrmSync } = require('../thomas-agent/node/crm-sync');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-unacked-projection-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  const rootWithAck = (ack) => ({
+    get() { return { put(_record, callback) { callback(ack); } }; }
+  });
+  try {
+    const prospect = createProspect(db, {
+      name: 'Synthetic No-Send Prospect',
+      contact: 'synthetic@example.test',
+      sourceUrl: 'https://example.test'
+    }).prospect;
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'synthetic-verify' });
+
+    const unacknowledgedRoot = rootWithAck({});
+    const writeWithoutReceipt = payload => writeCrmSync(payload, {
+      crmRoot: unacknowledgedRoot, touchRoot: unacknowledgedRoot, timeoutMs: 25
+    });
+    const failed = await projectPendingCrm(db, { write: writeWithoutReceipt });
+    assert.equal(failed.succeeded, 0);
+    assert.equal(failed.failed, 1);
+    assert.equal(pendingProjections(db).length, 1, 'an unacknowledged write must remain retryable');
+
+    const acknowledgedRoot = rootWithAck({ ok: true });
+    const accepted = await projectPendingCrm(db, {
+      write: payload => writeCrmSync(payload, {
+        crmRoot: acknowledgedRoot, touchRoot: acknowledgedRoot, timeoutMs: 25
+      })
+    });
+    assert.equal(accepted.succeeded, 1);
+    assert.equal(accepted.failed, 0);
+    assert.equal(pendingProjections(db).length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
+test('CRM projection rejects incomplete write counts even with no reported errors', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-partial-projection-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic partial receipt', contact: 'partial@example.test' }).prospect;
+    transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'partial-verify' });
+    for (const response of [undefined, {}, { records: 1, touches: 0, errors: [] }, { records: 0, touches: 1, errors: [] }]) {
+      const result = await projectPendingCrm(db, { write: async () => response });
+      assert.equal(result.succeeded, 0);
+      assert.equal(result.failed, 1);
+      assert.equal(pendingProjections(db).length, 1);
+    }
+    const complete = await projectPendingCrm(db, { write: async () => ({ records: 1, touches: 1, errors: [] }) });
+    assert.equal(complete.succeeded, 1);
+    assert.equal(pendingProjections(db).length, 0);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
