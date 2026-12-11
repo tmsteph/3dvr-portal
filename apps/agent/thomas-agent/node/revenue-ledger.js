@@ -93,7 +93,10 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
   const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
-  if (existing) return { attempt: existing, replayed: true };
+  if (existing) {
+    if (existing.prospect_id !== prospect) throw new Error('Delivery attempt key conflict');
+    return { attempt: existing, replayed: true };
+  }
   const now = new Date().toISOString();
   const attempt = {
     id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
@@ -161,7 +164,13 @@ function transitionProspect(db, input = {}) {
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
   const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) return { event: replay, replayed: true, prospect: getProspect(db, id) };
+  if (replay) {
+    if (replay.prospect_id !== id || replay.to_state !== toState ||
+        replay.type !== (normalize(input.type) || 'state_transition')) {
+      throw new Error('Revenue event idempotency key conflict');
+    }
+    return { event: replay, replayed: true, prospect: getProspect(db, id) };
+  }
   const prospect = getProspect(db, id);
   if (!prospect) throw new Error(`Unknown prospect: ${id}`);
   if (!TRANSITIONS[prospect.state].has(toState)) throw new Error(`Invalid transition: ${prospect.state} -> ${toState}`);
@@ -228,7 +237,12 @@ function importProspectState(db, input = {}) {
   const idempotencyKey = normalize(input.idempotencyKey);
   if (!id || !STATES.has(toState) || !idempotencyKey) throw new Error('prospectId, valid toState, and idempotencyKey are required');
   const replay = db.prepare('SELECT * FROM revenue_events WHERE idempotency_key = ?').get(idempotencyKey);
-  if (replay) return { event: replay, replayed: true, prospect: getProspect(db, id) };
+  if (replay) {
+    if (replay.prospect_id !== id || replay.to_state !== toState || replay.type !== 'legacy_import') {
+      throw new Error('Revenue event idempotency key conflict');
+    }
+    return { event: replay, replayed: true, prospect: getProspect(db, id) };
+  }
   const prospect = getProspect(db, id);
   if (!prospect) throw new Error(`Unknown prospect: ${id}`);
   if (prospect.state !== 'prospect' && prospect.state !== toState) throw new Error(`Cannot import ${toState} over existing ${prospect.state} state`);
