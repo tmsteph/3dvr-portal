@@ -1,11 +1,20 @@
 const path = require('node:path');
 
-async function runOnce(queue) {
+async function runOnce(queue, config = process.env) {
   const options = { queueStore: 'sqlite', gunSync: false };
   const tasks = await queue.listTasks(options);
-  const task = tasks.find(record => record.id?.startsWith('operator-http-')
-    && record.status === 'queued' && record.backend === 'codex' && !record.unsafe
-    && queue.canWorkerRunTask(record, options).ok);
+  const task = tasks.find(record => {
+    if (!record.id?.startsWith('operator-http-') || record.status !== 'queued' || record.unsafe) return false;
+    if (record.id.startsWith('operator-http-health-')) {
+      if (config.THREEDVR_OPERATOR_HEALTH_ENABLED !== '1'
+        || !/^operator-http-health-[0-9a-f]{24}-[a-zA-Z0-9_-]{12,100}$/.test(record.id)
+        || record.queueSource !== 'operator-http' || record.backend !== 'health'
+        || record.task !== 'operator-health-v1' || record.tenantAlias !== 'operator-owner'
+        || record.approvalStatus !== 'not_required' || record.requiredCapabilities
+        || record.maxRuntimeMs !== 1000) return false;
+    } else if (record.backend !== 'codex') return false;
+    return queue.canWorkerRunTask(record, options).ok;
+  });
   if (!task) return 0;
   // Reuse the existing atomic claim, native executor, and private result storage.
   // Running/uncertain and legacy relay tasks are never replayed by this worker.
