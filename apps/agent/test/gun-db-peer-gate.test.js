@@ -39,6 +39,33 @@ test('peer gate resolves when a peer wire is open', () => {
   assert.equal(out, 'resolved');
 });
 
+test('delayed verification enforces the 60s post-exit floor', () => {
+  const out = runChild(`
+    const db = require(${JSON.stringify(gunDbModule)});
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const file = path.join(os.tmpdir(), 'gun-delayed-verify-test-' + process.pid + '.log');
+    const scheduled = db.verifyDelayed(
+      [{ path: ['3dvr-crm', 'diag-canary-test'], field: 'canaryToken', equals: 'x' }],
+      { waitMs: 1000, resultFile: file }
+    );
+    console.log(JSON.stringify({ waitMs: scheduled.waitMs, min: db.DELAYED_VERIFY_MIN_WAIT_MS, file: scheduled.resultFile === file }));
+    process.exit(0);
+  `);
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.min, 60000);
+  assert.equal(parsed.waitMs, 60000);
+  assert.equal(parsed.file, true);
+});
+
+test('gun-delete-node rejects bad usage without touching the relay', () => {
+  const { spawnSync } = require('node:child_process');
+  const deleteCli = path.join(__dirname, '..', 'thomas-agent', 'node', 'gun-delete-node.js');
+  const result = spawnSync(process.execPath, [deleteCli, '{}'], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(result.status, 2);
+});
+
 test('peer gate rejects loudly when no peer connects', () => {
   const out = runChild(`
     const db = require(${JSON.stringify(gunDbModule)});
