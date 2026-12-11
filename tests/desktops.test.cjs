@@ -276,3 +276,51 @@ test('one-tap UX: top-bar + button, always-visible dots, drag-to-reorder wiring'
   assert.match(h, /\.desktop-card\.dragging/); // the lifted-card style ships
   assert.match(h, /touch-action:none/); // the title row gives its gestures to the drag, not the scroll
 });
+
+test('front create: addDesktopAtFront inserts at the beginning, active untouched', () => {
+  const s = seed(); // Main, Work, Comms, Main active
+  const d = M.addDesktopAtFront(s, 'Lobby', 'd-lobby');
+  assert.equal(s.desktops.length, 4);
+  assert.equal(s.desktops[0].id, 'd-lobby');
+  assert.deepEqual(s.desktops.map(x => x.name), ['Lobby', 'Main', 'Work', 'Comms']);
+  assert.equal(s.activeId, s.desktops[1].id); // still Main, now second
+  assert.equal(M.adjacentId(s, -1), 'd-lobby'); // left from Main is the new front desktop
+  assert.equal(M.adjacentId(s, 1), s.desktops[2].id);
+  assert.ok(M.isValid(s));
+});
+
+test('front create: createAndActivateAtFront lands on the new first desktop', () => {
+  const s = seed();
+  const d = M.createAndActivateAtFront(s, 'Desktop ' + s.desktops.length);
+  assert.equal(s.desktops[0].id, d.id);
+  assert.equal(d.name, 'Desktop 3'); // the same naming pattern as the top-bar +
+  assert.equal(s.activeId, d.id); // one step lands on it
+  assert.equal(M.adjacentId(s, -1), null); // it is the front: nothing beyond it
+  assert.equal(M.adjacentId(s, 1), s.desktops[1].id); // right is the old first desktop
+  const back = M.deserialize(M.serialize(s), null);
+  assert.deepEqual(back.desktops.map(x => x.name), ['Desktop 3', 'Main', 'Work', 'Comms']); // order persists
+  assert.equal(back.activeId, d.id);
+});
+
+test('blank rule: hasWindows follows assignments, so a blank front cannot stack', () => {
+  const s = seed();
+  const [main, work] = s.desktops.map(d => d.id);
+  assert.equal(M.hasWindows(s, main), false); // nothing assigned yet: blank
+  M.assignWindow(s, 'files', main);
+  assert.equal(M.hasWindows(s, main), true);
+  assert.equal(M.hasWindows(s, work), false);
+  assert.equal(M.hasWindows(s, 'no-such-id'), false);
+  // Removing the desktop hands its windows to a neighbour, so blankness moves with them.
+  assert.equal(M.removeDesktop(s, main), true);
+  assert.equal(M.hasWindows(s, work), true);
+});
+
+test('left-create wiring: stepping left past the first desktop creates at the front, once', () => {
+  const d = fs.readFileSync('3dvr-os/desktops.js', 'utf8');
+  const h = fs.readFileSync('3dvr-os/index.html', 'utf8');
+  assert.match(d, /addDesktopAtFront\(state, 'Desktop ' \+ state\.desktops\.length\)/); // the step creates through the model
+  assert.match(d, /hasWindows\(state, state\.activeId\)/); // the blank-spare guard gates plain steps
+  assert.match(d, /'First desktop'/); // a blank first desktop still just stops
+  assert.match(d, /a fresh desktop at the front/); // creation is announced, not silent
+  assert.match(h, /Ctrl\+Alt\+← from the first desktop starts a fresh one at the front/); // the view teaches it
+});
