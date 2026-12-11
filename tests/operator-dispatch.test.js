@@ -382,3 +382,88 @@ test('signed Operator request runs real private worker and independently reads s
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test('signed Operator request runs real private worker health diagnostic without model execution', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'operator-health-'));
+  const dbPath = join(dir, 'queue.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec("CREATE TABLE tasks(owner_alias TEXT NOT NULL,id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,record_json TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'sqlite',claim_token TEXT,claim_expires_at INTEGER,PRIMARY KEY(owner_alias,id)) WITHOUT ROWID");
+  const script = REMOTE_QUEUE_SCRIPT
+    .replace(/if \[ -f .*?fi\n/, '')
+    .replace('cd "$HOME/.3dvr/portal/apps/agent"', `cd '${dir}'`)
+    .replace('/opt/node-v22/bin/node', process.execPath);
+  const admin = await SEA.pair();
+  const enabled = {...config, THREEDVR_OPERATOR_HEALTH_ENABLED:'1',
+    THREEDVR_OPERATOR_ADMIN_BINDINGS:JSON.stringify({'agent@3dvr':admin.pub})};
+  let calls = 0;
+  const run = async input => {
+    calls++;
+    const out = spawnSync('bash',['-s','--',Buffer.from(JSON.stringify(input)).toString('base64url')],{
+      input:script,encoding:'utf8',timeout:15000,env:{...isolatedEnv(dir),
+        THREEDVR_AGENT_QUEUE_STORE:'sqlite',THREEDVR_AGENT_OWNER_ALIAS:'3dvr-managed',
+        THREEDVR_AGENT_WORKER_CAPABILITIES:'node',THREEDVR_AGENT_QUEUE_DB:dbPath}
+    });
+    assert.equal(out.status,0,out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  const health = {action:'health-enqueue',requestId:'diagnostic-request-123'};
+  const status = {...health,action:'health-status'};
+  const handler = createOperatorDispatchHandler({config:enabled,run});
+  const disabled = createOperatorDispatchHandler({config,run});
+  try {
+    assert.equal((await request(disabled,health)).statusCode,403);
+    assert.equal((await request(handler,health,admin)).statusCode,403);
+    assert.equal((await request(handler,status,admin)).statusCode,403);
+    assert.equal((await request(handler,health,pair,{authProof:''})).statusCode,401);
+    assert.equal((await request(handler,health,pair,{action:'health-status'})).statusCode,403);
+    assert.equal((await request(handler,{...health,text:'arbitrary model prompt'})).statusCode,400);
+    assert.equal(calls,0);
+    const accepted = await request(handler,health);
+    assert.equal(accepted.statusCode,202);
+    const id = accepted.data.record.id;
+    assert.match(id,/^operator-http-health-[0-9a-f]{24}-diagnostic-request-123$/);
+    assert.equal((await request(handler,health)).data.record.id,id);
+    const normal = createOperatorDispatchHandler({config:enabled,run:async input=>({ok:true,record:input.record})});
+    assert.notEqual((await request(normal,enqueue)).data.record.id,id);
+    assert.equal(db.prepare('SELECT count(*) n FROM tasks').get().n,1);
+    const row = db.prepare('SELECT record_json FROM tasks WHERE id=?').get(id);
+    const record = JSON.parse(row.record_json);
+    const opts = {queueDb:dbPath,ownerAlias:'3dvr-managed',gunSync:false,
+      deviceId:'ci-isolated-health-worker',workerCapabilities:'node',workerRiskClasses:'draft'};
+    let modelCalls = 0;
+    let lifeEvents = 0;
+    const queue = {
+      listTasks: options=>workerQueue.listTasks({...options,...opts}),
+      canWorkerRunTask:(record,options)=>workerQueue.canWorkerRunTask(record,{...options,...opts}),
+      runQueuedTask:(record,options)=>workerQueue.runQueuedTask(record,{...options,...opts,
+        runAgentTaskImpl:async()=>{modelCalls++;throw Error('Unexpected model call');},
+        recordLifeEventImpl:async()=>{lifeEvents++;throw Error('Unexpected life event');}})
+    };
+    assert.equal(await runPrivateWorkerOnce(queue,{}),0);
+    db.prepare('UPDATE tasks SET source=? WHERE id=?').run('sqlite',id);
+    assert.equal(await runPrivateWorkerOnce(queue,enabled),0);
+    db.prepare('UPDATE tasks SET source=?,record_json=? WHERE id=?').run('operator-http',JSON.stringify({...record,backend:'codex'}),id);
+    assert.equal(await runPrivateWorkerOnce(queue,enabled),0);
+    // Even if a stale selection races a changed row, the claim path must not invoke a model.
+    await queue.runQueuedTask({...record,queueSource:'operator-http'},{queueStore:'sqlite'});
+    assert.equal(modelCalls,0);
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(id).status,'failed');
+    // Use a fresh signed request rather than replaying a terminal diagnostic.
+    const second = {...health,requestId:'diagnostic-request-456'};
+    const fresh = await request(handler,second);
+    assert.equal(fresh.statusCode,202);
+    assert.equal(await runPrivateWorkerOnce(queue,enabled),1);
+    const done = await request(handler,{...second,action:'health-status'});
+    assert.equal(done.statusCode,200);
+    assert.equal(done.data.record.status,'completed');
+    assert.equal(done.data.record.workerDeviceId,'ci-isolated-health-worker');
+    assert.match(done.data.record.resultText,/3dvr-worker-ok/);
+    assert.equal(await runPrivateWorkerOnce(queue,enabled),0);
+    assert.equal((await request(handler,{...second,action:'health-enqueue'})).data.record.status,'completed');
+    assert.equal(modelCalls,0);
+    assert.equal(lifeEvents,0);
+    assert.equal(db.prepare('SELECT count(*) n FROM tasks').get().n,2);
+    t.diagnostic('ISOLATED_HEALTH_RECEIPT='+JSON.stringify({id:done.data.record.id,status:done.data.record.status,worker:done.data.record.workerDeviceId,modelCalls,lifeEvents}));
+  } finally {db.close();await rm(dir,{recursive:true,force:true});}
+});
