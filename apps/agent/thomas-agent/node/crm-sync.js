@@ -391,23 +391,76 @@ function putGun(node, payload, timeoutMs = DEFAULT_WRITE_TIMEOUT_MS) {
 
 async function writeCrmSync(payload, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_WRITE_TIMEOUT_MS;
-  const roots = options.crmRoot && options.touchRoot
+  const hasInjectedRoots = Boolean(options.crmRoot && options.touchRoot);
+  const roots = hasInjectedRoots
     ? options
     : require('./gun-db');
   const crmRoot = options.crmRoot || roots.portalCrmNode();
   const touchRoot = options.touchRoot || roots.portalCrmTouchLogNode();
   const results = { records: 0, touches: 0, errors: [] };
 
+  // Peer gate (2026-12-11 Gun writer audit): never write into a graph no
+  // relay peer is connected to. A local put ack is not delivery; without a
+  // connected peer the write would be a phantom write reported as success.
+  // Injected fake roots (unit tests) skip the gate unless the caller
+  // supplies its own peerGate (revenue-crm-projection does).
+  const peerGate = options.peerGate || (!hasInjectedRoots ? roots.waitForPeer : null);
+  if (peerGate) await peerGate(options.peerTimeoutMs);
+
+  const writtenRecords = [];
+  const writtenTouches = [];
+
   for (const record of payload.records || []) {
     const ack = await putGun(crmRoot.get(record.id), record, timeoutMs);
     if (ack?.err) results.errors.push(`record ${record.id}: ${ack.err}`);
-    else results.records += 1;
+    else writtenRecords.push(record);
   }
 
   for (const touch of payload.touches || []) {
     const ack = await putGun(touchRoot.get(touch.id), touch, timeoutMs);
     if (ack?.err) results.errors.push(`touch ${touch.id}: ${ack.err}`);
-    else results.touches += 1;
+    else writtenTouches.push(touch);
+  }
+
+  // Cross-process verification: "wrote N" only counts records a separate
+  // client can read back from the relay. Unverified writes are errors,
+  // not successes.
+  const verify = options.verify || (!hasInjectedRoots ? roots.verifyOnWire : null);
+  if (verify) {
+    const portalRoot = roots.PORTAL_ROOT || process.env.THREEDVR_GUN_PORTAL_ROOT || '3dvr-portal';
+    const checks = [
+      ...writtenRecords.map((record) => ({
+        kind: 'record',
+        id: record.id,
+        path: ['3dvr-crm', record.id],
+        field: 'updated',
+        equals: record.updated,
+      })),
+      ...writtenTouches.map((touch) => ({
+        kind: 'touch',
+        id: touch.id,
+        path: [portalRoot, 'crm-touch-log', touch.id],
+        field: 'updated',
+        equals: touch.updated,
+      })),
+    ];
+    if (checks.length) {
+      const outcome = await verify(checks.map(({ kind, id, ...check }) => check));
+      checks.forEach((check, index) => {
+        const result = outcome.results && outcome.results[index];
+        const verified = Boolean(outcome.ok) || Boolean(result && result.match);
+        if (!verified) {
+          results.errors.push(`${check.kind} ${check.id}: not verified on the relay (cross-process read-back)`);
+        } else if (check.kind === 'record') {
+          results.records += 1;
+        } else {
+          results.touches += 1;
+        }
+      });
+    }
+  } else {
+    results.records = writtenRecords.length;
+    results.touches = writtenTouches.length;
   }
 
   return results;
@@ -496,8 +549,9 @@ portal CRM stays useful. Use --include-all for a full import.`);
   if (result.errors.length) {
     console.warn(`CRM sync completed with ${result.errors.length} warning(s).`);
     result.errors.slice(0, 5).forEach((error) => console.warn(`- ${error}`));
+    throw new Error(`CRM sync failed: ${result.errors.length} write(s) were not delivered or not verified on the relay.`);
   }
-  console.log(`CRM sync wrote ${result.records} record(s) and ${result.touches} touch log item(s).`);
+  console.log(`CRM sync wrote ${result.records} record(s) and ${result.touches} touch log item(s) (verified on the relay).`);
 }
 
 module.exports = {

@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { outreachArtifactsNode, slugify } = require('./gun-db');
+const { outreachArtifactsNode, slugify, waitForPeer, verifyOnWire, outreachArtifactPath } = require('./gun-db');
 
 function usage() {
   console.error(
@@ -154,8 +154,15 @@ async function saveArtifact({ name, draft, files }) {
     createdAt: existing && existing.createdAt ? existing.createdAt : now,
   };
 
+  // Peer gate + cross-process read-back (2026-12-11 Gun writer audit):
+  // a local put ack is not delivery. This replaces the old fixed sleep,
+  // which only made the phantom-write window feel verified.
+  await waitForPeer();
   await putGun(node, artifact);
-  await sleep(1500);
+  const outcome = await verifyOnWire([{ path: outreachArtifactPath(id), field: 'updatedAt', equals: artifact.updatedAt }]);
+  if (!outcome.ok) {
+    throw new Error(`outreach artifact ${id} was not verified on the relay (cross-process read-back failed)`);
+  }
 
   console.log(`Saved outreach artifact: ${name} (${id})`);
   console.log(`Gun path: 3dvr/crm/outreach-artifacts/${id}`);
@@ -196,4 +203,4 @@ main()
 setTimeout(() => {
   console.error('Timed out writing outreach artifact');
   process.exit(1);
-}, 10000);
+}, 45000);

@@ -66,6 +66,12 @@ function listForgeRequests(options = {}) {
 }
 
 async function updateForgeRequest(id, patch, options = {}) {
+  // Peer gate (2026-12-11 Gun writer audit): with the real relay-backed
+  // gun, refuse to write unconnected; a local put ack is not delivery.
+  // Injected rootNode (unit tests) skips the gate.
+  if (!options.rootNode) {
+    await require('./gun-db').waitForPeer(options.peerTimeoutMs);
+  }
   const node = forgeRequestsNode(options).get(id);
   await putGun(node, {
     ...patch,
