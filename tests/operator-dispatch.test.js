@@ -299,10 +299,15 @@ test('signed Operator request runs real private worker and independently reads s
     assert.equal(row.owner_alias, '3dvr-managed');
     assert.equal(JSON.parse(row.record_json).unsafe, false);
 
-    const status = await request(handler, { action: 'status', requestId: enqueue.requestId });
-    assert.equal(status.statusCode, 200);
-    assert.equal(status.data.record.id, id);
-    assert.equal(status.data.record.status, 'queued');
+    // A status poll is a read, even while the private worker holds a write lock.
+    db.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE');
+    try {
+      db.prepare("UPDATE tasks SET status='running' WHERE id=?").run(id);
+      const status = await request(handler, { action: 'status', requestId: enqueue.requestId });
+      assert.equal(status.statusCode, 200);
+      assert.equal(status.data.record.id, id);
+      assert.equal(status.data.record.status, 'queued', 'only committed state is visible');
+    } finally { db.exec('ROLLBACK'); }
 
     const replay = await request(handler, enqueue);
     assert.equal(replay.statusCode, 202);
