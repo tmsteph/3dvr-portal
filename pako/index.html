@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e1116">
   <title>Your Potential Clients · 3DVR</title>
-  <meta name="description" content="A living list of potential clients we are lining up for Pako. We keep adding to it.">
+  <meta name="description" content="A living list of potential clients we are lining up for Pakk Camacho of Creatives Workshop. We keep adding to it.">
   <meta name="robots" content="noindex">
   <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
   <script src="../gun-init.js"></script>
@@ -41,11 +41,11 @@
 <body>
   <main>
     <h1>Your potential clients</h1>
-    <p class="sub">Hi Pako — this is your list. We research local businesses that fit your Instagram and TikTok offer and keep adding them here, so this page grows over time. No account, no login: just open the link and look.</p>
-    <div class="offer"><strong>Want us to contact them for you?</strong> Say the word and we will reach out to these businesses for you, in your name. You just approve — we handle the rest and watch for replies.</div>
+    <p class="sub">Hi Pakk, this is your list. We research local businesses that fit your Instagram and TikTok offer and keep adding them here, so this page grows over time. No account, no login: just open the link and look.</p>
+    <div class="offer"><strong>Want us to contact them for you?</strong> Say the word and we will reach out to these businesses for you, in your name. You just approve. We handle the rest and watch for replies.</div>
     <p id="status">Loading your list…</p>
     <div id="list"></div>
-    <footer>List kept current by 3DVR for Pako. Contact details are the businesses' own public listings. Last checked <span id="checked"></span>.</footer>
+    <footer>List kept current by 3DVR for Pakk Camacho, Creatives Workshop. Contact details are the businesses' own public listings. Last checked <span id="checked"></span>.</footer>
   </main>
   <script>
     (function () {
@@ -85,7 +85,7 @@
           .filter(function (r) { return r && r.recordType === 'person' && r.groupId === GROUP_ID && r.name; })
           .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
         if (!leads.length) {
-          statusEl.textContent = 'Your list is being prepared — check back shortly.';
+          statusEl.textContent = 'Your list is being prepared. Check back shortly.';
           listEl.innerHTML = '';
           return;
         }
@@ -120,7 +120,7 @@
         });
         setTimeout(function () {
           if (!Object.keys(records).length) {
-            statusEl.textContent = 'Still loading — the list lives on our sync network and can take a few seconds.';
+            statusEl.textContent = 'Still loading. The list lives on our sync network and can take a few seconds.';
           }
         }, 6000);
       } catch (err) {
