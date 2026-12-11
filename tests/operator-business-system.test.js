@@ -209,3 +209,35 @@ test('revenue reminders can be cancelled and cannot survive a terminal outcome',
   assert.equal(won.metadata.nextFollowUpAt, null);
   assert.equal(won.state, 'done');
 });
+
+test('scheduled follow-ups fail closed until due and consume the reminder', () => {
+  const due = '2026-12-12T12:00:00.000Z';
+  const early = '2026-12-12T11:59:59.999Z';
+  const after = '2026-12-12T12:00:00.001Z';
+  const lead = createRevenueLeadWorkItem({
+    id: 'scheduled-lead', stage: 'waiting_reply', state: 'waiting_external', nextFollowUpAt: due
+  });
+  assert.throws(() => advanceRevenueLead(lead, 'follow_up_due', { now: early, nextFollowUpAt: early }), /not due/);
+  for (const invalid of [null, '', 'invalid', '2026-02-30T12:00:00.000Z', '2026-12-12', 0]) {
+    const unscheduled = createRevenueLeadWorkItem({ stage: 'waiting_reply', state: 'waiting_external', nextFollowUpAt: invalid });
+    assert.throws(() => advanceRevenueLead(unscheduled, 'follow_up_due', { now: after }), /not due/);
+  }
+  assert.throws(() => advanceRevenueLead(lead, 'follow_up_due', { now: 'invalid' }), /not due/);
+  assert.throws(() => advanceRevenueLead({ ...lead, state: 'cancelled' }, 'follow_up_due', { now: after }), /not due/);
+  for (const now of [due, after]) {
+    const advanced = advanceRevenueLead(lead, 'follow_up_due', { now, nextFollowUpAt: after });
+    assert.equal(revenueStage(advanced), 'follow_up');
+    assert.equal(advanced.state, 'ready');
+    assert.equal(advanced.metadata.nextFollowUpAt, null);
+    assert.equal(advanced.metadata.lastTransitionAt, now);
+    assert.throws(() => advanceRevenueLead(advanced, 'follow_up_due', { now }), /not valid/);
+    const sent = advanceRevenueLead(advanced, 'follow_up_sent', {
+      now, evidence: { id: 'synthetic-follow-up' }, verifyEvidence: ({ item, event, evidence }) =>
+        item.id === 'scheduled-lead' && event === 'follow_up_sent' && evidence.id === 'synthetic-follow-up'
+    });
+    assert.equal(sent.metadata.nextFollowUpAt, null);
+    assert.throws(() => advanceRevenueLead(sent, 'follow_up_due', { now: after }), /not due/);
+  }
+  assert.equal(lead.metadata.nextFollowUpAt, due);
+  assert.equal(lead.state, 'waiting_external');
+});
