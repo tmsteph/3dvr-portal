@@ -306,7 +306,7 @@ function chainForPath(pathSegments) {
   return node;
 }
 
-function loadNode(pathSegments, timeoutMs = 10000) {
+function loadNodeOnce(pathSegments, timeoutMs) {
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -321,6 +321,23 @@ function loadNode(pathSegments, timeoutMs = 10000) {
       resolve(data);
     });
   });
+}
+
+async function loadNode(pathSegments, timeoutMs = 10000) {
+  // Poll until the node shows up or the budget runs out: a cold client's
+  // first .once can answer undefined from its own empty graph before the
+  // relay's response lands (observed live against the stuck canary
+  // record: first read undefined, every later read returned all fields).
+  // A single-shot load would conclude "absent" for a node that exists —
+  // fatal for load-then-null, which would then delete nothing and call
+  // it verified.
+  const started = Date.now();
+  let data = await loadNodeOnce(pathSegments, Math.min(2000, timeoutMs));
+  while ((data === undefined || data === null) && Date.now() - started < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    data = await loadNodeOnce(pathSegments, 2000);
+  }
+  return data;
 }
 
 // Gate, put, then verify the write from a separate process. Throws on any
