@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -213,11 +213,51 @@ test('a forked admin keeps dispatch access only while its fork is active and gra
 });
 
 
-test('signed Operator request persists to the isolated managed SQLite queue and signed status reads it back', async () => {
-  // Unlike the mocked dispatch tests, this calls the unchanged REMOTE_QUEUE_SCRIPT
-  // through a local Bash/Node process and reads its temporary SQLite DB directly.
-  // It does NOT claim a worker completed work or that Gun CRM was persisted.
+// Separate processes are essential: an in-process Gun read may return the
+// writer's memory cache rather than data actually held by the isolated relay.
+const relayProgram = "\nconst http = require('node:http');\nconst Gun = require('gun');\nconst server = http.createServer();\nGun({ web: server, peers: [], file: process.argv[1], axe: false, multicast: false, stats: false });\nserver.listen(0, '127.0.0.1', () => console.log('TEST_RELAY_PORT=' + server.address().port));\n";
+const crmProgram = "\nconst assert = require('node:assert/strict');\nconst Gun = require('gun');\nconst { openLedger, createProspect, transitionProspect, pendingProjections } = require('./apps/agent/thomas-agent/node/revenue-ledger');\nconst { projectPendingCrm } = require('./apps/agent/thomas-agent/node/revenue-crm-projection');\nconst { buildLeadId } = require('./apps/agent/thomas-agent/node/crm-sync');\nconst { port, mode, dir, taskId, eventId } = JSON.parse(process.argv[1]);\nassert.ok(Number.isInteger(port) && port > 0 && port < 65536);\nconst gun = Gun({ peers: ['http://127.0.0.1:' + port + '/gun'], axe: false, multicast: false, rad: false, radisk: false, localStorage: false, stats: false });\nconst crmRoot = gun.get('isolated-test-crm');\nconst touchRoot = gun.get('isolated-test-touches');\nconst input = { name: 'Synthetic CRM prospect', contact: taskId + '@example.test', sourceUrl: 'https://example.test' };\nconst recordId = buildLeadId({ name: input.name, contact: input.contact, link: input.sourceUrl });\nasync function main() {\n  if (mode === 'write') {\n    const db = openLedger({ filePath: require('node:path').join(dir, 'isolated-revenue.sqlite') });\n    try {\n      const first = createProspect(db, input);\n      assert.equal(first.created, true);\n      const change = transitionProspect(db, { prospectId: first.prospect.id, toState: 'verified', idempotencyKey: taskId, payload: { synthetic: true } });\n      const replay = createProspect(db, input);\n      assert.equal(replay.created, false);\n      assert.equal(replay.prospect.id, first.prospect.id);\n      const sameEvent = transitionProspect(db, { prospectId: first.prospect.id, toState: 'verified', idempotencyKey: taskId });\n      assert.equal(sameEvent.replayed, true);\n      assert.equal(sameEvent.event.id, change.event.id);\n      const receipt = await projectPendingCrm(db, { writeOptions: { crmRoot, touchRoot, timeoutMs: 8000 } });\n      assert.deepEqual(receipt, { attempted: 1, succeeded: 1, failed: 0, errors: [] });\n      assert.equal(pendingProjections(db).length, 0);\n      assert.equal((await projectPendingCrm(db, { writeOptions: { crmRoot, touchRoot } })).attempted, 0);\n      for (const table of ['prospects','revenue_events','projection_outbox']) assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 1);\n      assert.equal(db.prepare('SELECT count(*) n FROM delivery_attempts').get().n, 0);\n      return { eventId: change.event.id, recordId };\n    } finally { db.close(); }\n  }\n  assert.equal(mode, 'read');\n  // No ledger is opened in this process; it can only read over loopback.\n  const read = (node, predicate) => new Promise((resolve, reject) => {\n    const timer = setTimeout(() => reject(new Error('independent relay read timed out')), 8000);\n    node.on((value, key, msg, event) => {\n      if (!value || !predicate(value)) return;\n      clearTimeout(timer);\n      event?.off?.();\n      resolve(value);\n    });\n  });\n  const [record, touch] = await Promise.all([\n    read(crmRoot.get(recordId), value => value.canonicalEventId === eventId && value.canonicalState === 'verified' && !!value.nextBestAction),\n    read(touchRoot.get('revenue-event-' + eventId), value => value.recordId === recordId && value.type === 'note' && !!value.summary)\n  ]);\n  assert.equal(record.id, recordId);\n  assert.equal(record.email, input.contact);\n  assert.equal(record.status, 'Lead');\n  assert.equal(record.nextBestAction, 'Follow the canonical revenue state machine.');\n  assert.equal(touch.id, 'revenue-event-' + eventId);\n  assert.equal(touch.summary, 'prospect -> verified');\n  return { eventId, recordId, status: record.status, nextBestAction: record.nextBestAction };\n}\nmain().then(value => { console.log('TEST_CRM_RESULT=' + JSON.stringify(value)); setTimeout(() => process.exit(0), 100); },\n  error => { console.error(error); process.exit(1); });\n";
+function isolatedEnv(dir) {
+  // Never pass production relay credentials or agent configuration to Gun.
+  return { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, NODE_ENV: 'test' };
+}
+async function startIsolatedRelay(dir) {
+  const child = spawn(process.execPath, ['-e', relayProgram, join(dir, 'relay-data')], {
+    env: isolatedEnv(dir), stdio: ['ignore', 'pipe', 'pipe']
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let output = '';
+      let errors = '';
+      const timer = setTimeout(() => reject(new Error('isolated relay startup timeout: ' + errors)), 10000);
+      child.stderr.on('data', chunk => { errors += chunk; });
+      child.stdout.on('data', chunk => {
+        output += chunk;
+        const match = output.match(/TEST_RELAY_PORT=(\d+)\n/);
+        if (match) { clearTimeout(timer); resolve(Number(match[1])); }
+      });
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+      child.once('exit', code => { clearTimeout(timer); reject(new Error('relay exited: ' + code + ' ' + errors)); });
+    });
+    return { child, port };
+  } catch (error) { child.kill(); throw error; }
+}
+function runIsolatedCrm(dir, port, mode, taskId, eventId) {
+  const result = spawnSync(process.execPath, ['-e', crmProgram, JSON.stringify({ dir, port, mode, taskId, eventId })], {
+    env: isolatedEnv(dir), encoding: 'utf8', timeout: 25000
+  });
+  assert.equal(result.status, 0, result.error?.message || result.stderr || result.stdout);
+  const line = result.stdout.split('\n').find(value => value.startsWith('TEST_CRM_RESULT='));
+  assert.ok(line, 'CRM subprocess must emit a receipt');
+  return JSON.parse(line.slice('TEST_CRM_RESULT='.length));
+}
+
+test('signed Operator request runs real private worker and independently reads synthetic CRM projection from loopback relay', async () => {
+  // Model inference is stubbed; the queue, worker, revenue ledger, projection writer
+  // and loopback Gun read are real. Nothing targets production.
+  const enqueue = { action: 'enqueue', requestId: 'diagnostic-request-123', title: 'Synthetic CRM', text: 'Record one fictional example.test prospect in the isolated test ledger. Do not send anything.' };
   const dir = await mkdtemp(join(tmpdir(), 'operator-signed-sqlite-'));
+  let relay;
   const dbPath = join(dir, 'isolated-queue.sqlite');
   const db = new DatabaseSync(dbPath);
   db.exec("CREATE TABLE tasks(owner_alias TEXT NOT NULL,id TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,record_json TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'sqlite',claim_token TEXT,claim_expires_at INTEGER,PRIMARY KEY(owner_alias,id)) WITHOUT ROWID");
@@ -272,8 +312,10 @@ test('signed Operator request persists to the isolated managed SQLite queue and 
     assert.equal(transportCalls, 3, 'one enqueue, one status and one idempotent retry');
 
     // Invoke the real private-worker selection, SQLite claim, and result-writing
-    // code with only the model executor stubbed. No Codex, Gun, SSH or network.
+    // code with only the model executor stubbed. No hosted inference or SSH.
+    relay = await startIsolatedRelay(dir);
     let syntheticExecutions = 0;
+    let receipt;
     const workerOptions = {
       queueDb: dbPath, ownerAlias: '3dvr-managed', gunSync: false,
       deviceId: 'ci-isolated-private-worker', workerCapabilities: 'codex,node',
@@ -287,7 +329,8 @@ test('signed Operator request persists to the isolated managed SQLite queue and 
         ...options, ...workerOptions,
         runAgentTaskImpl: async () => {
           syntheticExecutions++;
-          return { ok: true, result: { stdout: '42 (synthetic executor)' } };
+          receipt = runIsolatedCrm(dir, relay.port, 'write', id);
+          return { ok: true, result: { stdout: 'Synthetic CRM event ' + receipt.eventId } };
         },
       }),
     };
@@ -298,14 +341,25 @@ test('signed Operator request persists to the isolated managed SQLite queue and 
     assert.equal(completed.statusCode, 200);
     assert.equal(completed.data.record.status, 'completed');
     assert.equal(completed.data.record.workerDeviceId, 'ci-isolated-private-worker');
-    assert.equal(completed.data.record.resultSummary, '42 (synthetic executor)');
-    assert.equal(completed.data.record.resultText, '42 (synthetic executor)');
+    assert.ok(receipt?.eventId);
+    assert.equal(completed.data.record.resultSummary, 'Synthetic CRM event ' + receipt.eventId);
+    assert.equal(completed.data.record.resultText, 'Synthetic CRM event ' + receipt.eventId);
+    assert.ok(Number.isFinite(Date.parse(completed.data.record.startedAt)));
+    assert.ok(Number.isFinite(Date.parse(completed.data.record.completedAt)));
+    const readback = runIsolatedCrm(dir, relay.port, 'read', id, receipt.eventId);
+    assert.equal(readback.recordId, receipt.recordId);
+    assert.equal(readback.eventId, receipt.eventId);
     assert.equal(await runPrivateWorkerOnce(isolatedWorkerQueue), 0,
       'completed task is not replayed');
     assert.equal(syntheticExecutions, 1, 'model executor is invoked only once');
     assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
 
   } finally {
+    if (relay?.child && relay.child.exitCode === null && relay.child.signalCode === null) {
+      const stopped = new Promise(resolve => relay.child.once('exit', resolve));
+      relay.child.kill('SIGKILL');
+      await stopped;
+    }
     db.close();
     await rm(dir, { recursive: true, force: true });
   }
