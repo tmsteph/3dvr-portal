@@ -109,12 +109,31 @@ export function createRevenueLeadWorkItem(input = {}) {
   });
 }
 
+// Only canonical UTC timestamps from the trusted runtime are accepted.
+// Round-trip validation also rejects normalized invalid calendar dates.
+function utcTimestamp(value) {
+  if (typeof value !== 'string') return NaN;
+  const millis = Date.parse(value);
+  return Number.isFinite(millis) && new Date(millis).toISOString() === value ? millis : NaN;
+}
+
 export function advanceRevenueLead(item, event, options = {}) {
   const stage = item?.metadata?.stage;
   if (!REVENUE_STAGES.includes(stage)) throw new TypeError(`unknown revenue stage: ${stage || 'missing'}`);
 
   const transition = TRANSITIONS[stage]?.[event];
   if (!transition) throw new TypeError(`event ${event} is not valid from revenue stage ${stage}`);
+
+  // This clock is a runtime input, never a model-supplied task field.
+  const now = options.now ?? new Date().toISOString();
+  if (event === 'follow_up_due') {
+    const dueAt = utcTimestamp(item.metadata?.nextFollowUpAt);
+    const checkedAt = utcTimestamp(now);
+    if (item.state !== 'waiting_external' || !Number.isFinite(dueAt)
+      || !Number.isFinite(checkedAt) || checkedAt < dueAt) {
+      throw new TypeError('scheduled follow-up is not due');
+    }
+  }
 
   // The trusted runtime must reconcile the receipt with the work item, event
   // and result before advancing. A model-provided ID or amount alone is not
@@ -135,7 +154,7 @@ export function advanceRevenueLead(item, event, options = {}) {
   if (options.evidence) evidence.push(options.evidence);
 
   return transitionWorkItem(item, nextState, {
-    now: options.now,
+    now,
     evidence,
     result: options.result ?? item.result,
     humanCheckpoint: options.humanCheckpoint ?? item.humanCheckpoint,
@@ -143,13 +162,14 @@ export function advanceRevenueLead(item, event, options = {}) {
       stage: nextStage,
       lastEvent: event,
       // Closed opportunities must never retain a pending sales reminder.
+      // Consume a due reminder once; a new follow-up must be scheduled explicitly.
       // An explicit null cancels a reminder; undefined preserves it.
-      nextFollowUpAt: nextStage === 'won' || nextStage === 'lost'
+      nextFollowUpAt: nextStage === 'won' || nextStage === 'lost' || event === 'follow_up_due'
         ? null
         : options.nextFollowUpAt === undefined
           ? item.metadata?.nextFollowUpAt ?? null
           : options.nextFollowUpAt,
-      lastTransitionAt: options.now || new Date().toISOString()
+      lastTransitionAt: now
     }
   });
 }
