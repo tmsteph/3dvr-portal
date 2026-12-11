@@ -142,7 +142,13 @@ export function advanceRevenueLead(item, event, options = {}) {
     metadata: {
       stage: nextStage,
       lastEvent: event,
-      nextFollowUpAt: options.nextFollowUpAt ?? item.metadata?.nextFollowUpAt ?? null,
+      // Closed opportunities must never retain a pending sales reminder.
+      // An explicit null cancels a reminder; undefined preserves it.
+      nextFollowUpAt: nextStage === 'won' || nextStage === 'lost'
+        ? null
+        : options.nextFollowUpAt === undefined
+          ? item.metadata?.nextFollowUpAt ?? null
+          : options.nextFollowUpAt,
       lastTransitionAt: options.now || new Date().toISOString()
     }
   });
