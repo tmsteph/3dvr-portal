@@ -183,3 +183,29 @@ test('qualification and external revenue transitions fail closed without indepen
     assert.deepEqual(advanced.evidence, [evidence]);
   }
 });
+
+test('revenue reminders can be cancelled and cannot survive a terminal outcome', () => {
+  const due = '2026-12-12T12:00:00.000Z';
+  const later = '2026-12-13T12:00:00.000Z';
+  const lead = createRevenueLeadWorkItem({ id: 'reminder-test', stage: 'outreach', nextFollowUpAt: due });
+  const receipt = { evidence: { id: 'synthetic-delivery' }, verifyEvidence: ({ item, event, evidence }) =>
+    item.id === 'reminder-test' && event === 'outreach_sent' && evidence.id === 'synthetic-delivery' };
+  assert.equal(advanceRevenueLead(lead, 'outreach_sent', receipt).metadata.nextFollowUpAt, due);
+  assert.equal(advanceRevenueLead(lead, 'outreach_sent', { ...receipt, nextFollowUpAt: null }).metadata.nextFollowUpAt, null);
+  assert.equal(advanceRevenueLead(lead, 'outreach_sent', { ...receipt, nextFollowUpAt: later }).metadata.nextFollowUpAt, later);
+  assert.equal(lead.metadata.nextFollowUpAt, due);
+  for (const stage of ['outreach', 'waiting_reply', 'follow_up', 'proposal', 'payment']) {
+    const open = createRevenueLeadWorkItem({ stage, nextFollowUpAt: due });
+    const lost = advanceRevenueLead(open, 'closed_lost', { nextFollowUpAt: later });
+    assert.equal(lost.metadata.nextFollowUpAt, null);
+    assert.equal(lost.state, 'done');
+  }
+  const payment = createRevenueLeadWorkItem({ id: 'paid-test', stage: 'payment', nextFollowUpAt: due });
+  const won = advanceRevenueLead(payment, 'payment_received', {
+    nextFollowUpAt: later,
+    evidence: { id: 'synthetic-payment' },
+    verifyEvidence: ({ item, event, evidence }) => item.id === 'paid-test' && event === 'payment_received' && evidence.id === 'synthetic-payment'
+  });
+  assert.equal(won.metadata.nextFollowUpAt, null);
+  assert.equal(won.state, 'done');
+});
