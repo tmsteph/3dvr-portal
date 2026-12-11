@@ -19,7 +19,7 @@ const { join } = require('node:path');
 const input = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString());
 if (process.env.THREEDVR_AGENT_QUEUE_STORE !== 'sqlite' || process.env.THREEDVR_AGENT_OWNER_ALIAS !== '3dvr-managed') throw Error('Managed queue configuration mismatch');
 const capabilities = (process.env.THREEDVR_AGENT_WORKER_CAPABILITIES || '').split(',');
-if (!capabilities.includes('codex')) throw Error('Codex worker is not configured');
+if (!input.id.startsWith('operator-http-health-') && !capabilities.includes('codex')) throw Error('Codex worker is not configured');
 const enqueue = input.action === 'enqueue';
 // Status polling must not reserve the SQLite writer or create a missing queue.
 const db = new DatabaseSync(process.env.THREEDVR_AGENT_QUEUE_DB || join(homedir(), '.3dvr', 'task-queue.sqlite'), { readOnly: !enqueue });
@@ -90,7 +90,8 @@ export function createOperatorDispatchHandler(options = {}) {
     const body = req.body || {};
     if (Buffer.byteLength(JSON.stringify(body)) > 24000) return reply(res, 400, {ok:false,error:'Request too large.'});
     const {action, requestId, text, title} = body;
-    if (!['enqueue','status'].includes(action) || !/^[a-zA-Z0-9_-]{12,100}$/.test(requestId || '')
+    const health = action === 'health-enqueue' || action === 'health-status';
+    if (!['enqueue','status','health-enqueue','health-status'].includes(action) || !/^[a-zA-Z0-9_-]{12,100}$/.test(requestId || '')
       || (action === 'enqueue' && (typeof text !== 'string' || !text.trim() || text.length > 6000 || typeof title !== 'string' || title.length > 160))) {
       return reply(res, 400, {ok:false,error:'Invalid task request.'});
     }
@@ -130,21 +131,32 @@ export function createOperatorDispatchHandler(options = {}) {
         return reply(res, 403, {ok:false,error:'This forked account is not approved for operator task submission.'});
       }
     }
+    if (health && (!ownerAlias || config.THREEDVR_OPERATOR_HEALTH_ENABLED !== '1')) {
+      return reply(res, 403, {ok:false,error:'Owner health diagnostic is not enabled.'});
+    }
     const signed = auth.verified;
+    if (health && [body, signed].some(payload =>
+      ['text','title','backend','model','repo','unsafe'].some(key => Object.hasOwn(payload,key)))) {
+      return reply(res, 400, {ok:false,error:'Health diagnostics accept only a fixed action and request identity.'});
+    }
     if (signed.action !== action || signed.requestId !== requestId
       || (action === 'enqueue' && (signed.text !== text || signed.title !== title))) {
       return reply(res, 403, {ok:false,error:'Task does not match its signature.'});
     }
-    const prefix = `operator-http-${createHash('sha256').update(auth.identity.pub).digest('hex').slice(0,24)}-`;
+    const prefix = `operator-http-${health ? 'health-' : ''}${createHash('sha256').update(auth.identity.pub).digest('hex').slice(0,24)}-`;
     const id = prefix + requestId;
-    const input = {action,id,prefix};
+    const input = {action:health ? (action === 'health-enqueue' ? 'enqueue' : 'status') : action,id,prefix};
     if (action === 'enqueue') {
       const built = buildOperatorDelegatedTask({text,title}, {id,tenantAlias:ownerAlias ? 'operator-owner' : adminAlias});
       input.record = {...built.record, backend:'codex', requiredCapabilities:'codex', unsafe:false};
     }
+    if (action === 'health-enqueue') {
+      const built = buildOperatorDelegatedTask({text:'Fixed worker health diagnostic',title:'Worker health'}, {id,tenantAlias:'operator-owner'});
+      input.record = {...built.record, task:'operator-health-v1', backend:'health', requiredCapabilities:'', unsafe:false, maxRuntimeMs:1000};
+    }
     try {
       const result = await run(input);
-      return reply(res, result.ok ? action === 'enqueue' ? 202 : 200 : result.missing ? 404 : 503, {...result,requestId});
+      return reply(res, result.ok ? input.action === 'enqueue' ? 202 : 200 : result.missing ? 404 : 503, {...result,requestId});
     } catch {
       return reply(res, 503, {ok:false,requestId,error:'Task delivery is not confirmed. Check this task before submitting it again.'});
     }
