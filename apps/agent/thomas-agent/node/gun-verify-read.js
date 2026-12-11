@@ -20,7 +20,13 @@
 //
 // A check passes when the node at `path` is readable from the relay and,
 // when `field` is given, that field is present (and equal to `equals`
-// when provided). Prints exactly one JSON line on stdout:
+// when provided). A check with `"absent": true` passes instead when the
+// node reads back as gone (undefined, or metadata-only / all-null fields
+// after a tombstone). `"waitMs"` in the config delays the read by that
+// many milliseconds before connecting: gun-db's delayed post-exit
+// verification launches this verifier detached with a wait so the read
+// happens after the writer process has fully exited (see gun-db.js).
+// Prints exactly one JSON line on stdout:
 //   { "ok": bool, "results": [{ "path": [...], "found": bool, "match": bool }] }
 // Exit codes: 0 = every check passed, 4 = some check failed,
 //             3 = no peer connection, 2 = bad usage.
@@ -43,6 +49,7 @@ if (!config || !config.relay || !Array.isArray(config.checks) || !config.checks.
 }
 
 const timeoutMs = Number(config.timeoutMs) > 0 ? Number(config.timeoutMs) : 15000;
+const waitMs = Number(config.waitMs) > 0 ? Number(config.waitMs) : 0;
 const peers = [config.relay];
 if (config.relay.startsWith('wss://')) peers.push(`https://${config.relay.slice('wss://'.length)}`);
 if (config.relay.startsWith('ws://')) peers.push(`http://${config.relay.slice('ws://'.length)}`);
@@ -58,7 +65,7 @@ const gun = Gun(gunOptions);
 const hardTimer = setTimeout(() => {
   console.log(JSON.stringify({ ok: false, results: [], error: 'hard timeout' }));
   process.exit(4);
-}, timeoutMs + 15000);
+}, waitMs + timeoutMs + 15000);
 
 function peerConnected() {
   // Only the configured relay's own wire counts. Gun's multicast discovery
@@ -126,7 +133,21 @@ function readOnce(pathSegments, ms) {
   });
 }
 
+function nodeIsAbsent(data) {
+  if (data === undefined || data === null) return true;
+  if (typeof data !== 'object') return false;
+  // A tombstoned node reads back as metadata only, or with every field
+  // null. Either counts as absent.
+  return Object.keys(data).every(
+    (key) => key === '_' || data[key] === null || data[key] === undefined
+  );
+}
+
 function evaluate(check, data) {
+  if (check.absent) {
+    const absent = nodeIsAbsent(data);
+    return { path: check.path, found: !absent, match: absent, absent: true };
+  }
   let found = data !== undefined && data !== null;
   let value;
   if (found && check.field) {
@@ -151,16 +172,23 @@ function sleep(ms) {
 // until the check matches or the per-check budget runs out.
 async function readCheck(check, budgetMs) {
   const started = Date.now();
-  let result = evaluate(check, undefined);
-  while (!result.match && Date.now() - started < budgetMs) {
+  let result;
+  // Always perform at least one real read: evaluating "no data yet" would
+  // trivially satisfy an absent check without touching the relay.
+  do {
     const data = await readOnce(check.path, 1500);
     result = evaluate(check, data);
     if (!result.match) await sleep(600);
-  }
+  } while (!result.match && Date.now() - started < budgetMs);
   return result;
 }
 
 (async () => {
+  // Delayed post-exit verification: the caller (gun-db verifyDelayed)
+  // launches this process detached and exits; the wait guarantees the
+  // writer is fully gone before the read, so the answer can only come
+  // from the relay and other peers, never the writer's own graph.
+  if (waitMs > 0) await sleep(waitMs);
   const connected = await waitForPeer(timeoutMs);
   if (!connected) {
     clearTimeout(hardTimer);
