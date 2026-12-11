@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createProspect, finishProjection, openLedger, pendingProjections, startRun, finishRun, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
+const { createProspect, finishProjection, getProspect, importProspectState, openLedger, pendingProjections, reserveDeliveryAttempt, startRun, finishRun, transitionProspect } = require('../thomas-agent/node/revenue-ledger');
 
 function withLedger(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-ledger-'));
@@ -55,4 +55,37 @@ test('prospect creation deduplicates bare email and mailto in both directions', 
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 2);
   assert.equal(createProspect(db, { name: 'Distinct synthetic', contact: 'other@example.test' }).created, true);
+}));
+
+test('revenue replay keys bind to prospect, target and event type without extra projections', () => withLedger((db) => {
+  const a = createProspect(db, { name: 'A', contact: 'a@example.test' }).prospect;
+  const b = createProspect(db, { name: 'B', contact: 'b@example.test' }).prospect;
+  const input = { prospectId: a.id, toState: 'verified', idempotencyKey: 'shared-event' };
+  const first = transitionProspect(db, input);
+  assert.equal(transitionProspect(db, input).event.id, first.event.id);
+  for (const change of [{ prospectId: b.id }, { toState: 'eligible' }, { type: 'other' }]) {
+    assert.throws(() => transitionProspect(db, { ...input, ...change }), /idempotency key conflict/);
+  }
+  assert.throws(() => importProspectState(db, input), /idempotency key conflict/);
+  const imported = { prospectId: b.id, toState: 'verified', idempotencyKey: 'import-event' };
+  const backfill = importProspectState(db, imported);
+  assert.equal(importProspectState(db, imported).event.id, backfill.event.id);
+  assert.throws(() => importProspectState(db, { ...imported, prospectId: a.id }), /idempotency key conflict/);
+  assert.throws(() => importProspectState(db, { ...imported, toState: 'sent' }), /idempotency key conflict/);
+  assert.throws(() => transitionProspect(db, imported), /idempotency key conflict/);
+  assert.equal(getProspect(db, a.id).state, 'verified');
+  assert.equal(getProspect(db, b.id).state, 'verified');
+  assert.equal(pendingProjections(db).length, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events').get().total, 2);
+}));
+
+test('delivery attempt replay cannot be attributed to another prospect', () => withLedger((db) => {
+  const a = createProspect(db, { name: 'A', contact: 'a@example.test' }).prospect;
+  const b = createProspect(db, { name: 'B', contact: 'b@example.test' }).prospect;
+  const input = { prospectId: a.id, attemptId: 'shared-attempt' };
+  const first = reserveDeliveryAttempt(db, input);
+  assert.equal(reserveDeliveryAttempt(db, input).attempt.id, first.attempt.id);
+  assert.throws(() => reserveDeliveryAttempt(db, { ...input, prospectId: b.id }), /Delivery attempt key conflict/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+  assert.equal(getProspect(db, b.id).state, 'prospect');
 }));
