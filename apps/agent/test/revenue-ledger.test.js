@@ -40,3 +40,19 @@ test('ledger prevents invalid send transitions and records one run per trigger',
   assert.equal(startRun(db, { triggerId: 'cron:123', releaseSha: 'abc123' }).replayed, true);
   assert.equal(finishRun(db, { runId: run.run.id, status: 'succeeded', summary: { sends: 0 } }).status, 'succeeded');
 }));
+
+test('prospect creation deduplicates bare email and mailto in both directions', () => withLedger((db) => {
+  for (const [firstContact, secondContact] of [
+    ['mailto:First@example.test', 'first@example.test'],
+    ['second@example.test', 'MAILTO:SECOND@example.test']
+  ]) {
+    const first = createProspect(db, { name: 'Synthetic prospect', contact: firstContact });
+    const alias = createProspect(db, { name: 'Synthetic rediscovery', contact: secondContact });
+    assert.equal(first.created, true);
+    assert.equal(alias.created, false);
+    assert.equal(alias.prospect.id, first.prospect.id);
+    assert.equal(alias.prospect.contact_key, first.prospect.contact_key);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM prospects').get().total, 2);
+  assert.equal(createProspect(db, { name: 'Distinct synthetic', contact: 'other@example.test' }).created, true);
+}));
