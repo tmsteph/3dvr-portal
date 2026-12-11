@@ -140,7 +140,10 @@ function getProspect(db, id) {
 function createProspect(db, input = {}) {
   const now = new Date().toISOString();
   const key = contactKey(input);
-  const existing = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key);
+  // Preserve existing contact keys, but recognize the bare-email/mailto alias
+  // before inserting another prospect for the same address.
+  const existing = db.prepare('SELECT * FROM prospects WHERE contact_key = ?').get(key)
+    || (normalize(input.contact) ? findProspectByContact(db, input.contact) : null);
   if (existing) return { prospect: existing, created: false };
   const prospect = {
     id: normalize(input.id) || randomUUID(), contact_key: key, name: normalize(input.name) || 'Unknown',
