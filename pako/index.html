@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1116">
+  <title>Your Potential Clients · 3DVR</title>
+  <meta name="description" content="A living list of potential clients we are lining up for Pako. We keep adding to it.">
+  <meta name="robots" content="noindex">
+  <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+  <script src="../gun-init.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0e1116;
+      color: #eef2ff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: radial-gradient(60rem 30rem at 50% -10%, rgba(56,189,248,.14), transparent), #0e1116; }
+    main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+    .sub { color: #a5b4cf; margin: 0 0 1.25rem; line-height: 1.45; }
+    .offer { background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.35); border-radius: .9rem; padding: .9rem 1rem; line-height: 1.45; margin-bottom: 1.5rem; }
+    .offer strong { color: #7dd3fc; }
+    .card { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); border-radius: 1rem; padding: 1rem 1.1rem; margin-bottom: .9rem; }
+    .card h2 { font-size: 1.1rem; margin: 0 0 .15rem; }
+    .meta { color: #a5b4cf; font-size: .9rem; margin: 0 0 .5rem; }
+    .why { margin: 0 0 .7rem; line-height: 1.45; }
+    .links { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .links a { color: #0b1220; background: #7dd3fc; text-decoration: none; font-weight: 600; font-size: .9rem; padding: .45rem .8rem; border-radius: 999px; }
+    .links a.secondary { background: rgba(255,255,255,.1); color: #eef2ff; border: 1px solid rgba(255,255,255,.18); }
+    .pill { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #0b1220; background: #86efac; border-radius: 999px; padding: .15rem .55rem; vertical-align: middle; margin-left: .5rem; }
+    .pill.contacted { background: #fcd34d; }
+    .pill.replied { background: #7dd3fc; }
+    .pill.won { background: #f0abfc; }
+    #status { color: #a5b4cf; }
+    footer { color: #64748b; font-size: .85rem; margin-top: 2rem; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Your potential clients</h1>
+    <p class="sub">Hi Pako — this is your list. We research local businesses that fit your Instagram and TikTok offer and keep adding them here, so this page grows over time. No account, no login: just open the link and look.</p>
+    <div class="offer"><strong>Want us to contact them for you?</strong> Say the word and we will reach out to these businesses for you, in your name. You just approve — we handle the rest and watch for replies.</div>
+    <p id="status">Loading your list…</p>
+    <div id="list"></div>
+    <footer>List kept current by 3DVR for Pako. Contact details are the businesses' own public listings. Last checked <span id="checked"></span>.</footer>
+  </main>
+  <script>
+    (function () {
+      var GROUP_ID = 'group-pako-pipeline';
+      var statusEl = document.getElementById('status');
+      var listEl = document.getElementById('list');
+      document.getElementById('checked').textContent = new Date().toLocaleDateString();
+
+      function esc(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function noteLine(notes, label) {
+        var lines = String(notes || '').split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].indexOf(label + ':') === 0) return lines[i].slice(label.length + 1).trim();
+        }
+        return '';
+      }
+
+      function pill(status) {
+        var s = String(status || '').trim();
+        if (s === 'Lead') return '<span class="pill">New</span>';
+        if (s === 'Warm - Awareness' || s === 'Prospect') return '<span class="pill contacted">Contacted</span>';
+        if (s === 'Warm - Discovery') return '<span class="pill replied">Replied</span>';
+        if (s === 'Warm - Follow-up') return '<span class="pill contacted">In follow-up</span>';
+        if (s === 'Won') return '<span class="pill won">Client</span>';
+        if (s === 'Lost') return '';
+        return s ? '<span class="pill contacted">' + esc(s) + '</span>' : '';
+      }
+
+      var records = {};
+      function render() {
+        var leads = Object.keys(records).map(function (k) { return records[k]; })
+          .filter(function (r) { return r && r.recordType === 'person' && r.groupId === GROUP_ID && r.name; })
+          .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+        if (!leads.length) {
+          statusEl.textContent = 'Your list is being prepared — check back shortly.';
+          listEl.innerHTML = '';
+          return;
+        }
+        statusEl.textContent = leads.length + ' potential clients so far:';
+        listEl.innerHTML = leads.map(function (r) {
+          var where = noteLine(r.notes, 'Where');
+          var ig = noteLine(r.notes, 'Instagram');
+          var igHandle = ig ? ig.split(' ')[0] : '';
+          var links = '';
+          if (r.phone) links += '<a href="tel:' + esc(r.phone.replace(/[^0-9+]/g, '')) + '">Call ' + esc(r.phone) + '</a>';
+          if (r.email) links += '<a class="secondary" href="mailto:' + esc(r.email) + '">Email</a>';
+          if (igHandle && igHandle.charAt(0) === '@') links += '<a class="secondary" href="https://instagram.com/' + esc(igHandle.slice(1)) + '" target="_blank" rel="noopener">Instagram ' + esc(igHandle) + '</a>';
+          var meta = [r.role, where].filter(Boolean).join(' · ');
+          return '<article class="card"><h2>' + esc(r.name) + pill(r.status) + '</h2>' +
+            (meta ? '<p class="meta">' + esc(meta) + '</p>' : '') +
+            (r.primaryPain ? '<p class="why">' + esc(r.primaryPain) + '.</p>' : '') +
+            (links ? '<div class="links">' + links + '</div>' : '') +
+            '</article>';
+        }).join('');
+      }
+
+      try {
+        var gun = Gun(window.__GUN_PEERS__ || ['wss://portal.3dvr.tech/gun-relay', 'https://portal.3dvr.tech/gun-relay']);
+        gun.get('3dvr-crm').map().on(function (data, key) {
+          if (data && typeof data === 'object') {
+            var clean = {};
+            Object.keys(data).forEach(function (k) { if (k !== '_') clean[k] = data[k]; });
+            if (!clean.id) clean.id = key;
+            records[key] = clean;
+            render();
+          }
+        });
+        setTimeout(function () {
+          if (!Object.keys(records).length) {
+            statusEl.textContent = 'Still loading — the list lives on our sync network and can take a few seconds.';
+          }
+        }, 6000);
+      } catch (err) {
+        statusEl.textContent = 'The list could not load just now. Please reopen the link in a moment.';
+      }
+    })();
+  </script>
+</body>
+</html>
