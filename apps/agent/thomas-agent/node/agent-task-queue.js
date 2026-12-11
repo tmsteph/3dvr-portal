@@ -397,6 +397,14 @@ async function runQueuedTask(record, options = {}) {
   }
   try {
     let result;
+    // A health namespace must never fall through to paid/model execution,
+    // even if a row changes between worker selection and the atomic claim.
+    if (claimed.id?.startsWith('operator-http-health-') && (
+      claimed.backend !== 'health' || claimed.task !== 'operator-health-v1'
+      || claimed.queueSource !== 'operator-http' || claimed.unsafe
+      || claimed.tenantAlias !== 'operator-owner' || claimed.approvalStatus !== 'not_required'
+      || claimed.requiredCapabilities || claimed.maxRuntimeMs !== 1000
+    )) throw new Error('Invalid fixed Operator health diagnostic.');
     if (normalizeText(claimed.backend).toLowerCase() === 'health') {
       result = {
         ok: true,
