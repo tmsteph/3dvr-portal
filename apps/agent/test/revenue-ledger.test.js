@@ -8,7 +8,7 @@ const { createProspect, finishProjection, getProspect, importProspectState, open
 function withLedger(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-ledger-'));
   const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
-  try { fn(db); } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  try { fn(db, path.join(tmp, 'ledger.sqlite')); } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 test('ledger deduplicates prospects and idempotent transitions', () => withLedger((db) => {
@@ -88,4 +88,36 @@ test('delivery attempt replay cannot be attributed to another prospect', () => w
   assert.throws(() => reserveDeliveryAttempt(db, { ...input, prospectId: b.id }), /Delivery attempt key conflict/);
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
   assert.equal(getProspect(db, b.id).state, 'prospect');
+}));
+
+
+test('stale transition and import cannot overwrite a concurrent suppression', () => withLedger((db, filePath) => {
+  const other = openLedger({ filePath });
+  try {
+    for (const [name, write] of [['transition', transitionProspect], ['import', importProspectState]]) {
+      const prospect = createProspect(db, { name, contact: name + '@example.test' }).prospect;
+      // Force a real second-connection write between the first connection's
+      // state read and its transaction. No timing or scheduling assumptions.
+      let interleaved = false;
+      const stale = {
+        prepare: db.prepare.bind(db),
+        exec(sql) {
+          if (sql === 'BEGIN IMMEDIATE' && !interleaved) {
+            interleaved = true;
+            transitionProspect(other, {
+              prospectId: prospect.id, toState: 'suppressed', idempotencyKey: name + ':suppress'
+            });
+          }
+          return db.exec(sql);
+        }
+      };
+      assert.throws(() => write(stale, {
+        prospectId: prospect.id, toState: 'verified', idempotencyKey: name + ':stale'
+      }), /Prospect state changed concurrently/);
+      assert.equal(interleaved, true);
+      assert.equal(getProspect(db, prospect.id).state, 'suppressed');
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_events WHERE prospect_id = ?').get(prospect.id).total, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM projection_outbox WHERE prospect_id = ?').get(prospect.id).total, 1);
+    }
+  } finally { other.close(); }
 }));
