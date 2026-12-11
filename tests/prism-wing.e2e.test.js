@@ -117,9 +117,13 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
     await strafePage.keyboard.down('KeyD');
-    await strafePage.waitForTimeout(750);
-    await strafePage.keyboard.up('KeyD');
+    // Like the throttle test, wait for simulated movement rather than wall-clock
+    // time: slow CI rendering can advance fewer physics frames in 750 ms.
+    await strafePage.waitForFunction(startX =>
+      Math.abs(window.__prismWingDebug.getState().position.x - startX) > .45,
+      strafeStart.position.x, { timeout: 8_000 });
     const strafed = await state(strafePage);
+    await strafePage.keyboard.up('KeyD');
     assert.ok(Math.abs(strafed.position.x-strafeStart.position.x) > .45, 'D should move the ship sideways');
     await strafePage.close();
 
