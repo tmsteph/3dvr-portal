@@ -148,6 +148,9 @@ function normalizeTaskRecord(record = {}) {
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
+      // Keep claim and completion evidence when normalizing the terminal row.
+      ...(record.startedAt ? { startedAt: normalizeText(record.startedAt) } : {}),
+      ...(record.completedAt ? { completedAt: normalizeText(record.completedAt) } : {}),
       resultText: String(record.resultText || '').slice(0, 24000),
       resultSummaryTruncated: record.resultSummaryTruncated === true,
       resultTruncated: record.resultTruncated === true,
