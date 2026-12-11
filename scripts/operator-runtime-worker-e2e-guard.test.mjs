@@ -35,13 +35,44 @@ const queueInstrumented = source.replace(
   "const Gun = () => { const node = { get() { return this; }, on() { return this; }, put() { throw new Error('MOCK_QUEUE_PUT_ATTEMPT'); } }; return node; };"
 );
 assert.notEqual(queueInstrumented, source, 'expected queue transport interception');
-// Fail closed if a future workflow edit makes the legacy direct-Gun job runnable
-// on a PR, push, or manual dispatch. This is a static write-free safety check.
+// The legacy direct-Gun job was replaced, not enabled. Keep the existing
+// transport and queue spies, and allow only the known isolated CI commands.
 const workflow = readFileSync(new URL('../.github/workflows/operator-runtime-worker-e2e.yml', import.meta.url), 'utf8');
-const workerJob = workflow.split(/\n  runtime-worker:\s*\n/)[1]?.split(/\n  [\w-]+:\s*\n/)[0];
-assert.ok(workerJob, 'expected runtime-worker job');
-assert.match(workerJob, /^\s*if:\s*\$\{\{\s*false\s*\}\}\s*$/m,
-  'workflow must keep direct-Gun worker disabled on every event');
+const signedCommand = "node --test --test-name-pattern='signed Operator request runs real private worker' tests/operator-dispatch.test.js";
+function assertIsolatedWorkflow(text) {
+  const executable = text.split(/\r?\n/).filter(line => !/^\s*#/.test(line)).join('\n');
+  const jobs = executable.split(/^jobs:[ \t]*$/m);
+  assert.equal(jobs.length, 2, 'expected one jobs section');
+  assert.deepEqual([...jobs[1].matchAll(/^  ([\w-]+):[ \t]*$/gm)].map(match => match[1]),
+    ['relay-guard', 'runtime-worker'], 'unexpected workflow job');
+  const workerJob = jobs[1].split(/^  runtime-worker:[ \t]*$/m)[1];
+  assert.ok(workerJob, 'expected runtime-worker job');
+  assert.deepEqual(workerJob.split('\n').map(line => line.trim()).filter(Boolean), [
+    'runs-on: ubuntu-latest',
+    'timeout-minutes: 8',
+    'steps:',
+    '- uses: actions/checkout@v4',
+    '- uses: actions/setup-node@v4',
+    'with:',
+    "node-version: '22.22.0'",
+    'cache: npm',
+    '- name: Install dependencies',
+    'run: npm ci --ignore-scripts',
+    '- name: Verify signed worker execution and independent CRM readback',
+    'run: ' + signedCommand
+  ], 'runtime job must only run the isolated signed fixture');
+  assert.deepEqual([...executable.matchAll(/^[ \t]*run:[ \t]*(.+)$/gm)].map(match => match[1]),
+    ['npm ci --ignore-scripts', 'node scripts/operator-runtime-worker-e2e-guard.test.mjs',
+      'npm ci --ignore-scripts', signedCommand], 'unexpected workflow command');
+  assert.doesNotMatch(executable, /\$\{\{|^[ \t]*(?:env|secrets|environment):/m,
+    'isolated workflow must not receive hosted credentials or environment overrides');
+}
+assertIsolatedWorkflow(workflow);
+assert.throws(() => assertIsolatedWorkflow(workflow.replace(signedCommand,
+  'node scripts/operator-runtime-worker-e2e.mjs')));
+assert.throws(() => assertIsolatedWorkflow(workflow.replace('timeout-minutes: 8',
+  'timeout-minutes: 8\n    env:\n      THREEDVR_GUN_PEERS: https://relay.3dvr.tech/gun')));
+console.log('PASS workflow only executes the isolated signed fixture');
 
 const cases = [
   { name: 'missing relay', peers: '', expected: 'no default relay is permitted' },
