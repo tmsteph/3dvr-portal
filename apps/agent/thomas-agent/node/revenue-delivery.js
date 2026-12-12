@@ -44,20 +44,24 @@ async function deliverProspect(db, input = {}, send) {
     };
   }
   try {
+    let finalized;
     const sent = transitionProspect(db, {
       prospectId: input.prospectId,
       toState: 'sent',
       type: 'delivery_acknowledged',
       idempotencyKey: `delivery:${attemptId}:sent`,
       payload: { messageId: String(receipt.messageId || ''), transport: String(receipt.transport || '') },
+    }, () => {
+      // Commit the receipt, lifecycle state and CRM outbox together.
+      finalized = finishDeliveryAttempt(db, {
+        attemptId,
+        status: 'acknowledged',
+        messageId: receipt.messageId,
+        transport: receipt.transport,
+      });
     });
-    finishDeliveryAttempt(db, {
-      attemptId,
-      status: 'acknowledged',
-      messageId: receipt.messageId,
-      transport: receipt.transport,
-    });
-    return { ...sent, attempt: reserved.attempt };
+    if (!finalized) throw new Error('Delivery receipt was not finalized');
+    return { ...sent, attempt: finalized };
   } catch (error) {
     return {
       prospect: getProspect(db, input.prospectId),

@@ -92,7 +92,8 @@ async function deliverCandidate(db, options = {}) {
   );
   return {
     attempted: 1,
-    sends: result.prospect.state === 'sent' && !result.replayed ? 1 : 0,
+    sends: !result.error && !result.replayed && result.attempt?.status === 'acknowledged' &&
+      result.attempt.message_id && result.attempt.transport ? 1 : 0,
     prospectId: prepared.prospect.id,
     state: result.prospect.state,
     error: result.error || '',

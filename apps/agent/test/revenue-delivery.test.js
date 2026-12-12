@@ -20,6 +20,8 @@ test('sender acknowledgement is required before sent state', async () => {
   try {
     const result = await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'a1' }, async () => ({ acknowledged: true, messageId: 'm1', transport: 'test' }));
     assert.equal(result.prospect.state, 'sent');
+    assert.equal(result.attempt.status, 'acknowledged');
+    assert.equal(result.attempt.message_id, 'm1');
   } finally { value.close(); }
 });
 
@@ -138,4 +140,24 @@ test('new delivery keys cannot dispatch for sent, suppressed or unqualified pros
     assert.equal(calls, 1);
     assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
   } finally { other.close(); value.close(); }
+});
+
+
+test('receipt persistence failure rolls back sent state and CRM event, quarantining delivery', async () => {
+  const value = fixture();
+  try {
+    value.db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON delivery_attempts BEGIN SELECT RAISE(ABORT, 'mock receipt storage failure'); END;");
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true, messageId: 'mock-receipt', transport: 'test' }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'receipt-failure' };
+    const result = await deliverProspect(value.db, input, send);
+    assert.match(result.error, /finalization failed/);
+    assert.equal(result.prospect.state, 'eligible');
+    assert.equal(value.db.prepare("SELECT status FROM delivery_attempts").get().status, 'in_flight');
+    assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type = 'delivery_acknowledged'").get().total, 0);
+    assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM projection_outbox WHERE json_extract(payload_json, '$.state') = 'sent'").get().total, 0);
+    const retry = await deliverProspect(value.db, { ...input, attemptId: 'replacement' }, send);
+    assert.equal(retry.replayed, true);
+    assert.equal(calls, 1);
+  } finally { value.close(); }
 });

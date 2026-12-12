@@ -170,7 +170,7 @@ function createProspect(db, input = {}) {
   return { prospect, created: true };
 }
 
-function transitionProspect(db, input = {}) {
+function transitionProspect(db, input = {}, beforeCommit) {
   const id = normalize(input.prospectId);
   const toState = normalize(input.toState);
   const idempotencyKey = normalize(input.idempotencyKey);
@@ -197,6 +197,7 @@ function transitionProspect(db, input = {}) {
     db.prepare(`INSERT INTO projection_outbox (id, idempotency_key, prospect_id, event_id, destination, payload_json, status, attempts, last_error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'crm', ?, 'pending', 0, '', ?, ?)`)
       .run(randomUUID(), `crm:${idempotencyKey}`, id, event.id, JSON.stringify({ prospectId: id, state: toState, eventId: event.id }), now, now);
+    if (beforeCommit) beforeCommit();
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
   return { event, replayed: false, prospect: getProspect(db, id) };
