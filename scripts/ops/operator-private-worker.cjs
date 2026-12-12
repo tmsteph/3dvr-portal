@@ -12,7 +12,7 @@ async function runOnce(queue, config = process.env) {
         || record.task !== 'operator-health-v1' || record.tenantAlias !== 'operator-owner'
         || record.approvalStatus !== 'not_required' || record.requiredCapabilities
         || record.maxRuntimeMs !== 1000) return false;
-    } else if (record.backend !== 'codex') return false;
+    } else if (record.backend !== 'codex' || record.queueSource !== 'operator-http') return false;
     return queue.canWorkerRunTask(record, options).ok;
   });
   if (!task) return 0;

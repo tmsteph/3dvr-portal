@@ -339,6 +339,13 @@ test('signed Operator request runs real private worker and independently reads s
         },
       }),
     };
+    // The authoritative source is the SQLite column, not a caller-controlled
+    // queueSource property embedded in record_json.
+    db.prepare('UPDATE tasks SET source=?,record_json=? WHERE id=?').run(
+      'sqlite', JSON.stringify({...JSON.parse(row.record_json),queueSource:'operator-http'}), id);
+    assert.equal(await runPrivateWorkerOnce(isolatedWorkerQueue), 0);
+    assert.equal(syntheticExecutions, 0);
+    db.prepare('UPDATE tasks SET source=?,record_json=? WHERE id=?').run('operator-http',row.record_json,id);
     assert.equal(await runPrivateWorkerOnce(isolatedWorkerQueue), 1,
       'private worker must select and claim the signed task');
     assert.equal(syntheticExecutions, 1);
@@ -371,6 +378,22 @@ test('signed Operator request runs real private worker and independently reads s
       nextBestAction: readback.nextBestAction, queueRecords, syntheticExecutions,
       deliveryAttempts: receipt.deliveryAttempts, executor: 'synthetic',
     }));
+
+    // Separate fresh fixture: change the authoritative origin after a
+    // previously valid selection, before atomic claim. No model or CRM call.
+    const raceRequest = {...enqueue,requestId:'diagnostic-request-race'};
+    const race = await request(handler,raceRequest);
+    assert.equal(race.statusCode,202);
+    const raceId = race.data.record.id;
+    const selected = (await isolatedWorkerQueue.listTasks({queueStore:'sqlite'})).find(task=>task.id===raceId);
+    assert.equal(selected.queueSource,'operator-http');
+    db.prepare('UPDATE tasks SET source=? WHERE id=?').run('sqlite',raceId);
+    const rejected = await isolatedWorkerQueue.runQueuedTask(selected,{queueStore:'sqlite',gunSync:false});
+    assert.equal(rejected.ok,false);
+    assert.match(rejected.error,/Invalid signed Operator task after claim/);
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(raceId).status,'failed');
+    assert.equal(syntheticExecutions,1,'changed source must never invoke the synthetic executor');
+    t.diagnostic('ISOLATED_ORIGIN_GUARD=wrong source rejected at selection and after claim');
 
   } finally {
     if (relay?.child && relay.child.exitCode === null && relay.child.signalCode === null) {

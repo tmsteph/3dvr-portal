@@ -405,6 +405,13 @@ async function runQueuedTask(record, options = {}) {
       || claimed.tenantAlias !== 'operator-owner' || claimed.approvalStatus !== 'not_required'
       || claimed.requiredCapabilities || claimed.maxRuntimeMs !== 1000
     )) throw new Error('Invalid fixed Operator health diagnostic.');
+    // Normal signed tasks must also retain the authoritative SQLite source
+    // after claim. A stale selection must not execute a replaced row.
+    if (claimed.id?.startsWith('operator-http-') && !claimed.id.startsWith('operator-http-health-')
+      && (claimed.queueSource !== 'operator-http' || claimed.backend !== 'codex' || claimed.unsafe
+        || !canWorkerRunTask(claimed, options).ok)) {
+      throw new Error('Invalid signed Operator task after claim.');
+    }
     if (normalizeText(claimed.backend).toLowerCase() === 'health') {
       result = {
         ok: true,
