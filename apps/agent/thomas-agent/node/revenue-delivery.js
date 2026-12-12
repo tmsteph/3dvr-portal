@@ -31,6 +31,18 @@ async function deliverProspect(db, input = {}, send) {
     finishDeliveryAttempt(db, { attemptId, status: 'failed', error: String(error?.message || error) });
     return { ...failed, error: String(error?.message || error) };
   }
+  // An acknowledgement without an attributable receipt is an uncertain send,
+  // not a successful delivery or a safe retry. Keep the reservation in flight
+  // so the same attempt key cannot dispatch again.
+  if (typeof receipt.messageId !== 'string' || !receipt.messageId.trim() ||
+      typeof receipt.transport !== 'string' || !receipt.transport.trim()) {
+    return {
+      prospect: getProspect(db, input.prospectId),
+      replayed: false,
+      error: 'Delivery acknowledgement lacks an attributable receipt; attempt remains ambiguous',
+      attempt: reserved.attempt,
+    };
+  }
   try {
     const sent = transitionProspect(db, {
       prospectId: input.prospectId,

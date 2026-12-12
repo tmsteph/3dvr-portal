@@ -46,3 +46,30 @@ test('restart with an in-flight attempt quarantines ambiguity without resending'
     assert.match(result.error, /ambiguous/);
   } finally { value.close(); }
 });
+
+test('incomplete sender acknowledgement cannot mark sent or replay delivery', async () => {
+  for (const receipt of [
+    { acknowledged: true },
+    { acknowledged: true, messageId: '', transport: 'test' },
+    { acknowledged: true, messageId: '   ', transport: 'test' },
+    { acknowledged: true, messageId: {}, transport: 'test' },
+    { acknowledged: true, messageId: 'm1', transport: '' },
+    { acknowledged: true, messageId: 'm1', transport: ['test'] },
+  ]) {
+    const value = fixture();
+    try {
+      let calls = 0;
+      const input = { prospectId: value.prospect.id, attemptId: 'incomplete' };
+      const send = async () => { calls += 1; return receipt; };
+      const result = await deliverProspect(value.db, input, send);
+      assert.equal(result.prospect.state, 'eligible');
+      assert.match(result.error, /attributable receipt/);
+      assert.equal(value.db.prepare('SELECT status FROM delivery_attempts').get().status, 'in_flight');
+      assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type = 'delivery_acknowledged'").get().total, 0);
+      const replay = await deliverProspect(value.db, input, send);
+      assert.equal(replay.replayed, true);
+      assert.match(replay.error, /ambiguous/);
+      assert.equal(calls, 1);
+    } finally { value.close(); }
+  }
+});
