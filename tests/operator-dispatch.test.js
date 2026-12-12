@@ -428,6 +428,36 @@ test('signed Operator request runs real private worker without counting a lost c
   }
 });
 
+test('signed Operator request runs real private worker only for pinned recovery diagnostic', async () => {
+  const normal = {id:'operator-http-0123456789abcdef01234567-test-request-123',
+    status:'queued',backend:'codex',queueSource:'operator-http',unsafe:false};
+  const health = {...normal,id:'operator-http-health-0123456789abcdef01234567-test-request-123',
+    backend:'health',task:'operator-health-v1',tenantAlias:'operator-owner',
+    approvalStatus:'not_required',requiredCapabilities:'',maxRuntimeMs:1000};
+  const other = {...health,id:health.id.replace('123','456')};
+  const mode = {THREEDVR_OPERATOR_HEALTH_ONLY:'1',THREEDVR_OPERATOR_HEALTH_ENABLED:'1',
+    THREEDVR_OPERATOR_HEALTH_TASK_ID:health.id};
+  for (const [config,rows,expected] of [
+    [mode,[normal,other,health],health.id],
+    [mode,[normal,other],null],
+    [{...mode,THREEDVR_OPERATOR_HEALTH_TASK_ID:''},[normal,health],null],
+    [{...mode,THREEDVR_OPERATOR_HEALTH_TASK_ID:normal.id},[normal,health],null],
+    [{...mode,THREEDVR_OPERATOR_HEALTH_ENABLED:'0'},[normal,health],null],
+    [mode,[normal,{...health,backend:'codex'}],null],
+    [mode,[normal,{...health,status:'completed'}],null],
+    [{},[normal,health],normal.id],
+  ]) {
+    const selected = [];
+    const count = await runPrivateWorkerOnce({
+      listTasks:async()=>rows,
+      canWorkerRunTask:()=>({ok:true}),
+      runQueuedTask:async task=>{selected.push(task.id);return {ok:true};},
+    },config);
+    assert.deepEqual(selected,expected?[expected]:[]);
+    assert.equal(count,expected?1:0);
+  }
+});
+
 test('signed Operator request runs real private worker health diagnostic without model execution', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'operator-health-'));
   const dbPath = join(dir, 'queue.sqlite');
