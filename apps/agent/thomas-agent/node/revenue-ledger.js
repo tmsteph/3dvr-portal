@@ -92,20 +92,28 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
   const key = normalize(attemptId);
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
-  const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
-  if (existing) {
-    if (existing.prospect_id !== prospect) throw new Error('Delivery attempt key conflict');
-    return { attempt: existing, replayed: true };
-  }
-  const now = new Date().toISOString();
-  const attempt = {
-    id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
-    message_id: '', transport: '', error: '', created_at: now, updated_at: now,
-  };
-  db.prepare(`INSERT INTO delivery_attempts
-    (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
-  return { attempt, replayed: false };
+  // Serialize the lookup and reservation across worker connections. An uncertain
+  // send is quarantined by prospect, not just by the caller's attempt key.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare('SELECT * FROM delivery_attempts WHERE attempt_key = ?').get(key);
+    if (existing && existing.prospect_id !== prospect) throw new Error('Delivery attempt key conflict');
+    const pending = existing || db.prepare("SELECT * FROM delivery_attempts WHERE prospect_id = ? AND status = 'in_flight' ORDER BY created_at, id LIMIT 1").get(prospect);
+    if (pending) {
+      db.exec('COMMIT');
+      return { attempt: pending, replayed: true };
+    }
+    const now = new Date().toISOString();
+    const attempt = {
+      id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',
+      message_id: '', transport: '', error: '', created_at: now, updated_at: now,
+    };
+    db.prepare(`INSERT INTO delivery_attempts
+      (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
+    db.exec('COMMIT');
+    return { attempt, replayed: false };
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
 function finishDeliveryAttempt(db, { attemptId, status, messageId = '', transport = '', error = '' } = {}) {

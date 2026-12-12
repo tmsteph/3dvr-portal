@@ -73,3 +73,25 @@ test('incomplete sender acknowledgement cannot mark sent or replay delivery', as
     } finally { value.close(); }
   }
 });
+
+test('ambiguous delivery quarantines different attempt keys across worker connections', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'original-key' };
+    const first = await deliverProspect(value.db, input, send);
+    assert.match(first.error, /ambiguous/);
+    const second = await deliverProspect(other, { ...input, attemptId: 'new-key' }, send);
+    assert.equal(second.replayed, true);
+    assert.match(second.error, /ambiguous/);
+    assert.equal(second.attempt.attempt_key, 'original-key');
+    assert.equal(second.prospect.state, 'eligible');
+    assert.equal(calls, 1);
+    assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+    const distinct = createProspect(other, { name: 'Other', contact: 'other@example.test' }).prospect;
+    assert.equal(reserveDeliveryAttempt(other, { prospectId: distinct.id, attemptId: 'other-key' }).replayed, false);
+  } finally { other.close(); value.close(); }
+});
