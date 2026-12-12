@@ -8,7 +8,10 @@ async function runOnce(queue, config = process.env) {
   const healthId = config.THREEDVR_OPERATOR_HEALTH_TASK_ID || '';
   if (healthOnly && (config.THREEDVR_OPERATOR_HEALTH_ENABLED !== '1'
     || !/^operator-http-health-[0-9a-f]{24}-[a-zA-Z0-9_-]{12,100}$/.test(healthId))) return 0;
-  const tasks = await queue.listTasks(options);
+  // A recovery canary needs only one indexed SQLite lookup, not a scan and
+  // JSON decode of every task on a memory-constrained host.
+  const tasks = healthOnly ? [await queue.readTask(healthId, options)].filter(Boolean)
+    : await queue.listTasks(options);
   const task = tasks.find(record => {
     if (healthOnly && record.id !== healthId) return false;
     if (!record.id?.startsWith('operator-http-') || record.status !== 'queued' || record.unsafe) return false;

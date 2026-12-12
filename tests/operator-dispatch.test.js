@@ -448,13 +448,21 @@ test('signed Operator request runs real private worker only for pinned recovery 
     [{},[normal,health],normal.id],
   ]) {
     const selected = [];
+    let scans = 0;
+    const reads = [];
     const count = await runPrivateWorkerOnce({
-      listTasks:async()=>rows,
+      listTasks:async()=>{scans++;return rows;},
+      readTask:async id=>{reads.push(id);return rows.find(row=>row.id===id) || null;},
       canWorkerRunTask:()=>({ok:true}),
       runQueuedTask:async task=>{selected.push(task.id);return {ok:true};},
     },config);
     assert.deepEqual(selected,expected?[expected]:[]);
     assert.equal(count,expected?1:0);
+    const pinned = config.THREEDVR_OPERATOR_HEALTH_ONLY === '1';
+    const validPin = pinned && config.THREEDVR_OPERATOR_HEALTH_ENABLED === '1'
+      && config.THREEDVR_OPERATOR_HEALTH_TASK_ID === health.id;
+    assert.equal(scans,pinned?0:1,'recovery mode must never scan the backlog');
+    assert.deepEqual(reads,validPin?[health.id]:[],'only a valid pin may trigger a point lookup');
   }
 });
 
@@ -509,6 +517,7 @@ test('signed Operator request runs real private worker health diagnostic without
     let lifeEvents = 0;
     const queue = {
       listTasks: options=>workerQueue.listTasks({...options,...opts}),
+      readTask: (id,options)=>workerQueue.readTask(id,{...options,...opts}),
       canWorkerRunTask:(record,options)=>workerQueue.canWorkerRunTask(record,{...options,...opts}),
       runQueuedTask:(record,options)=>workerQueue.runQueuedTask(record,{...options,...opts,
         runAgentTaskImpl:async()=>{modelCalls++;throw Error('Unexpected model call');},
@@ -527,7 +536,8 @@ test('signed Operator request runs real private worker health diagnostic without
     const second = {...health,requestId:'diagnostic-request-456'};
     const fresh = await request(handler,second);
     assert.equal(fresh.statusCode,202);
-    assert.equal(await runPrivateWorkerOnce(queue,enabled),1);
+    assert.equal(await runPrivateWorkerOnce(queue,{...enabled,THREEDVR_OPERATOR_HEALTH_ONLY:'1',
+      THREEDVR_OPERATOR_HEALTH_TASK_ID:fresh.data.record.id}),1);
     const done = await request(handler,{...second,action:'health-status'});
     assert.equal(done.statusCode,200);
     assert.equal(done.data.record.status,'completed');
