@@ -407,6 +407,27 @@ test('signed Operator request runs real private worker and independently reads s
 });
 
 
+test('signed Operator request runs real private worker without counting a lost claim as execution', async () => {
+  const task = {
+    id: 'operator-http-0123456789abcdef01234567-test-request-123',
+    status: 'queued', backend: 'codex', queueSource: 'operator-http', unsafe: false,
+  };
+  for (const [result, expected] of [
+    [{ ok: false, skipped: true, reason: 'claimed by another worker' }, 0],
+    [{ ok: true }, 1],
+    [{ ok: false, error: 'synthetic terminal failure' }, 1],
+  ]) {
+    let calls = 0;
+    const count = await runPrivateWorkerOnce({
+      listTasks: async () => [task],
+      canWorkerRunTask: () => ({ ok: true }),
+      runQueuedTask: async () => { calls++; return result; },
+    }, {});
+    assert.equal(count, expected);
+    assert.equal(calls, 1, 'must not retry a lost claim');
+  }
+});
+
 test('signed Operator request runs real private worker health diagnostic without model execution', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'operator-health-'));
   const dbPath = join(dir, 'queue.sqlite');
