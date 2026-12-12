@@ -110,7 +110,7 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
     };
     db.prepare(`INSERT INTO delivery_attempts
       (id, attempt_key, prospect_id, status, message_id, transport, error, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...Object.values(attempt));
     db.exec('COMMIT');
     return { attempt, replayed: false };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
