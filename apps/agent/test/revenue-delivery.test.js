@@ -20,16 +20,39 @@ test('sender acknowledgement is required before sent state', async () => {
   try {
     const result = await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'a1' }, async () => ({ acknowledged: true, messageId: 'm1', transport: 'test' }));
     assert.equal(result.prospect.state, 'sent');
+    assert.equal(result.attempt.status, 'acknowledged');
+    assert.equal(result.attempt.message_id, 'm1');
   } finally { value.close(); }
 });
 
-test('sender timeout deterministically records failed without claiming sent', async () => {
-  const value = fixture();
-  try {
-    const result = await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'a2' }, async () => { throw new Error('sender timeout'); });
-    assert.equal(result.prospect.state, 'failed');
-    assert.match(result.error, /timeout/);
-  } finally { value.close(); }
+test('sender exception or missing acknowledgement quarantines delivery across keys and connections', async () => {
+  for (const behavior of [
+    async () => { throw new Error('sender timeout'); },
+    async () => { throw new Error('connection reset'); },
+    async () => undefined,
+    async () => ({ acknowledged: false }),
+  ]) {
+    const value = fixture();
+    const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+    const other = openLedger({ filePath });
+    try {
+      let calls = 0;
+      const send = async () => { calls += 1; return behavior(); };
+      const input = { prospectId: value.prospect.id, attemptId: 'original' };
+      const first = await deliverProspect(value.db, input, send);
+      assert.equal(first.prospect.state, 'eligible');
+      assert.match(first.error, /ambiguous/);
+      for (const attemptId of ['original', 'replacement']) {
+        const retry = await deliverProspect(other, { ...input, attemptId }, send);
+        assert.equal(retry.replayed, true);
+        assert.equal(retry.attempt.attempt_key, 'original');
+        assert.match(retry.error, /ambiguous/);
+      }
+      assert.equal(calls, 1);
+      assert.deepEqual(other.prepare('SELECT status FROM delivery_attempts').all().map(row => row.status), ['in_flight']);
+      assert.equal(other.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type IN ('delivery_acknowledged','delivery_failed')").get().total, 0);
+    } finally { other.close(); value.close(); }
+  }
 });
 
 test('restart with an in-flight attempt quarantines ambiguity without resending', async () => {
@@ -44,5 +67,97 @@ test('restart with an in-flight attempt quarantines ambiguity without resending'
     assert.equal(calls, 0);
     assert.equal(result.prospect.state, 'eligible');
     assert.match(result.error, /ambiguous/);
+  } finally { value.close(); }
+});
+
+test('incomplete sender acknowledgement cannot mark sent or replay delivery', async () => {
+  for (const receipt of [
+    { acknowledged: true },
+    { acknowledged: true, messageId: '', transport: 'test' },
+    { acknowledged: true, messageId: '   ', transport: 'test' },
+    { acknowledged: true, messageId: {}, transport: 'test' },
+    { acknowledged: true, messageId: 'm1', transport: '' },
+    { acknowledged: true, messageId: 'm1', transport: ['test'] },
+  ]) {
+    const value = fixture();
+    try {
+      let calls = 0;
+      const input = { prospectId: value.prospect.id, attemptId: 'incomplete' };
+      const send = async () => { calls += 1; return receipt; };
+      const result = await deliverProspect(value.db, input, send);
+      assert.equal(result.prospect.state, 'eligible');
+      assert.match(result.error, /attributable receipt/);
+      assert.equal(value.db.prepare('SELECT status FROM delivery_attempts').get().status, 'in_flight');
+      assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type = 'delivery_acknowledged'").get().total, 0);
+      const replay = await deliverProspect(value.db, input, send);
+      assert.equal(replay.replayed, true);
+      assert.match(replay.error, /ambiguous/);
+      assert.equal(calls, 1);
+    } finally { value.close(); }
+  }
+});
+
+test('ambiguous delivery quarantines different attempt keys across worker connections', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'original-key' };
+    const first = await deliverProspect(value.db, input, send);
+    assert.match(first.error, /ambiguous/);
+    const second = await deliverProspect(other, { ...input, attemptId: 'new-key' }, send);
+    assert.equal(second.replayed, true);
+    assert.match(second.error, /ambiguous/);
+    assert.equal(second.attempt.attempt_key, 'original-key');
+    assert.equal(second.prospect.state, 'eligible');
+    assert.equal(calls, 1);
+    assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+    const distinct = createProspect(other, { name: 'Other', contact: 'other@example.test' }).prospect;
+    transitionProspect(other, { prospectId: distinct.id, toState: 'verified', idempotencyKey: 'distinct-v' });
+    transitionProspect(other, { prospectId: distinct.id, toState: 'eligible', idempotencyKey: 'distinct-e' });
+    assert.equal(reserveDeliveryAttempt(other, { prospectId: distinct.id, attemptId: 'other-key' }).replayed, false);
+  } finally { other.close(); value.close(); }
+});
+
+test('new delivery keys cannot dispatch for sent, suppressed or unqualified prospects', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true, messageId: 'mock-1', transport: 'test' }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'sent-original' };
+    assert.equal((await deliverProspect(value.db, input, send)).prospect.state, 'sent');
+    assert.equal((await deliverProspect(other, input, send)).replayed, true);
+    await assert.rejects(deliverProspect(other, { ...input, attemptId: 'sent-new' }, send), /not eligible/);
+    for (const state of ['prospect', 'verified', 'suppressed']) {
+      const p = createProspect(other, { name: state, contact: state + '@example.test' }).prospect;
+      if (state !== 'prospect') transitionProspect(other, { prospectId: p.id, toState: state, idempotencyKey: state + ':state' });
+      await assert.rejects(deliverProspect(value.db, { prospectId: p.id, attemptId: state + ':send' }, send), /not eligible/);
+    }
+    assert.equal(calls, 1);
+    assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+  } finally { other.close(); value.close(); }
+});
+
+
+test('receipt persistence failure rolls back sent state and CRM event, quarantining delivery', async () => {
+  const value = fixture();
+  try {
+    value.db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON delivery_attempts BEGIN SELECT RAISE(ABORT, 'mock receipt storage failure'); END;");
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true, messageId: 'mock-receipt', transport: 'test' }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'receipt-failure' };
+    const result = await deliverProspect(value.db, input, send);
+    assert.match(result.error, /finalization failed/);
+    assert.equal(result.prospect.state, 'eligible');
+    assert.equal(value.db.prepare("SELECT status FROM delivery_attempts").get().status, 'in_flight');
+    assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type = 'delivery_acknowledged'").get().total, 0);
+    assert.equal(value.db.prepare("SELECT COUNT(*) AS total FROM projection_outbox WHERE json_extract(payload_json, '$.state') = 'sent'").get().total, 0);
+    const retry = await deliverProspect(value.db, { ...input, attemptId: 'replacement' }, send);
+    assert.equal(retry.replayed, true);
+    assert.equal(calls, 1);
   } finally { value.close(); }
 });

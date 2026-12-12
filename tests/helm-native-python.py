@@ -27,6 +27,36 @@ def event(method, **params):
 
 
 class NativeTests(unittest.TestCase):
+    def test_task_failure_diagnostics_are_bounded_and_preserve_chat_error(self):
+        request = {'action': 'chat', 'taskMode': True, 'session': 'test', 'message': 'private'}
+        with patch.object(native, 'find_binary', side_effect=OSError('private path or token')):
+            result = native.execute(request)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['error'], native.GENERIC_FAILURE + ' [phase=binary; kind=io]')
+            self.assertEqual(native.execute({**request, 'taskMode': False})['error'], native.GENERIC_FAILURE)
+
+    def test_task_turn_timeout_remains_pending_without_replay(self):
+        class Client:
+            def __init__(self, *_args):
+                pass
+            def rpc(self, method, params):
+                return {'thread': {'id': 'test-thread'}}
+            def send(self, *_args):
+                pass
+            def close(self):
+                pass
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'auth.json').write_text('{"auth_mode":"chatgpt"}')
+            with patch.object(native, 'HOME', home), patch.object(native, 'STATE', home / 'helm'), \
+                 patch.object(native, 'find_binary', return_value='/fake'), patch.object(native, 'Client', Client), \
+                 patch.object(native, 'run_turn', side_effect=TimeoutError('private reply')) as run:
+                request = {'action': 'chat', 'taskMode': True, 'session': 'test', 'message': 'private'}
+                result = native.execute(request)
+                self.assertEqual(result['error'], native.GENERIC_FAILURE + ' [phase=turn_uncertain; kind=timeout]')
+                self.assertFalse(native.execute(request)['ok'])
+                run.assert_called_once()
+
     def test_final_receipt_requires_completed_turn_and_authoritative_item(self):
         prefix = [{'id': 1, 'result': {'turn': {'id': 'turn-one'}}},
                   event('item/agentMessage/delta', itemId='message-one', delta='Partial'),

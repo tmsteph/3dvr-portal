@@ -263,7 +263,7 @@ test('signed HTTP tasks keep prompts and results out of the public relay and mem
     recordLifeEventImpl:async () => {lifeEvents++;}
   });
   const id='operator-http-private-test';
-  await enqueueTask('private prompt', {...options,id,backend:'codex'});
+  await enqueueTask('private prompt', {...options,id,backend:'codex',queueSource:'operator-http'});
   await runWorkerOnce(options);
   assert.equal((await readTask(id,options)).status,'completed');
   assert.equal(await readTask(id,gunOptions),null);
