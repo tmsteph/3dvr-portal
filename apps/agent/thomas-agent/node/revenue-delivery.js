@@ -21,15 +21,15 @@ async function deliverProspect(db, input = {}, send) {
     receipt = await send();
     if (!receipt || receipt.acknowledged !== true) throw new Error('Sender did not return an acknowledgement');
   } catch (error) {
-    const failed = transitionProspect(db, {
-      prospectId: input.prospectId,
-      toState: 'failed',
-      type: 'delivery_failed',
-      idempotencyKey: `delivery:${attemptId}:failed`,
-      payload: { error: String(error?.message || error) },
-    });
-    finishDeliveryAttempt(db, { attemptId, status: 'failed', error: String(error?.message || error) });
-    return { ...failed, error: String(error?.message || error) };
+    // Once the sender has been invoked, an exception or missing acknowledgement
+    // cannot prove that dispatch never happened. Keep the existing in-flight
+    // reservation so a different worker or attempt key cannot resend.
+    return {
+      prospect: getProspect(db, input.prospectId),
+      replayed: false,
+      error: 'Delivery outcome ambiguous after sender error or timeout; refusing to resend',
+      attempt: reserved.attempt,
+    };
   }
   // An acknowledgement without an attributable receipt is an uncertain send,
   // not a successful delivery or a safe retry. Keep the reservation in flight

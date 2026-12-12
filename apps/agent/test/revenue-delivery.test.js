@@ -23,13 +23,34 @@ test('sender acknowledgement is required before sent state', async () => {
   } finally { value.close(); }
 });
 
-test('sender timeout deterministically records failed without claiming sent', async () => {
-  const value = fixture();
-  try {
-    const result = await deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'a2' }, async () => { throw new Error('sender timeout'); });
-    assert.equal(result.prospect.state, 'failed');
-    assert.match(result.error, /timeout/);
-  } finally { value.close(); }
+test('sender exception or missing acknowledgement quarantines delivery across keys and connections', async () => {
+  for (const behavior of [
+    async () => { throw new Error('sender timeout'); },
+    async () => { throw new Error('connection reset'); },
+    async () => undefined,
+    async () => ({ acknowledged: false }),
+  ]) {
+    const value = fixture();
+    const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+    const other = openLedger({ filePath });
+    try {
+      let calls = 0;
+      const send = async () => { calls += 1; return behavior(); };
+      const input = { prospectId: value.prospect.id, attemptId: 'original' };
+      const first = await deliverProspect(value.db, input, send);
+      assert.equal(first.prospect.state, 'eligible');
+      assert.match(first.error, /ambiguous/);
+      for (const attemptId of ['original', 'replacement']) {
+        const retry = await deliverProspect(other, { ...input, attemptId }, send);
+        assert.equal(retry.replayed, true);
+        assert.equal(retry.attempt.attempt_key, 'original');
+        assert.match(retry.error, /ambiguous/);
+      }
+      assert.equal(calls, 1);
+      assert.deepEqual(other.prepare('SELECT status FROM delivery_attempts').all().map(row => row.status), ['in_flight']);
+      assert.equal(other.prepare("SELECT COUNT(*) AS total FROM revenue_events WHERE type IN ('delivery_acknowledged','delivery_failed')").get().total, 0);
+    } finally { other.close(); value.close(); }
+  }
 });
 
 test('restart with an in-flight attempt quarantines ambiguity without resending', async () => {
