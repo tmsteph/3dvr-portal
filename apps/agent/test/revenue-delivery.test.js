@@ -113,6 +113,29 @@ test('ambiguous delivery quarantines different attempt keys across worker connec
     assert.equal(calls, 1);
     assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
     const distinct = createProspect(other, { name: 'Other', contact: 'other@example.test' }).prospect;
+    transitionProspect(other, { prospectId: distinct.id, toState: 'verified', idempotencyKey: 'distinct-v' });
+    transitionProspect(other, { prospectId: distinct.id, toState: 'eligible', idempotencyKey: 'distinct-e' });
     assert.equal(reserveDeliveryAttempt(other, { prospectId: distinct.id, attemptId: 'other-key' }).replayed, false);
+  } finally { other.close(); value.close(); }
+});
+
+test('new delivery keys cannot dispatch for sent, suppressed or unqualified prospects', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    let calls = 0;
+    const send = async () => { calls += 1; return { acknowledged: true, messageId: 'mock-1', transport: 'test' }; };
+    const input = { prospectId: value.prospect.id, attemptId: 'sent-original' };
+    assert.equal((await deliverProspect(value.db, input, send)).prospect.state, 'sent');
+    assert.equal((await deliverProspect(other, input, send)).replayed, true);
+    await assert.rejects(deliverProspect(other, { ...input, attemptId: 'sent-new' }, send), /not eligible/);
+    for (const state of ['prospect', 'verified', 'suppressed']) {
+      const p = createProspect(other, { name: state, contact: state + '@example.test' }).prospect;
+      if (state !== 'prospect') transitionProspect(other, { prospectId: p.id, toState: state, idempotencyKey: state + ':state' });
+      await assert.rejects(deliverProspect(value.db, { prospectId: p.id, attemptId: state + ':send' }, send), /not eligible/);
+    }
+    assert.equal(calls, 1);
+    assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
   } finally { other.close(); value.close(); }
 });

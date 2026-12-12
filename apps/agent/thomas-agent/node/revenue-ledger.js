@@ -103,6 +103,10 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
       db.exec('COMMIT');
       return { attempt: pending, replayed: true };
     }
+    // Check eligibility under the same write lock as the reservation, before
+    // invoking any sender. Existing keys remain readable for reconciliation.
+    const current = db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect);
+    if (!current || current.state !== 'eligible') throw new Error('Prospect is not eligible for delivery');
     const now = new Date().toISOString();
     const attempt = {
       id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',

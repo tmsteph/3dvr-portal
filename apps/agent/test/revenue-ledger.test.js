@@ -82,6 +82,8 @@ test('revenue replay keys bind to prospect, target and event type without extra 
 test('delivery attempt replay cannot be attributed to another prospect', () => withLedger((db) => {
   const a = createProspect(db, { name: 'A', contact: 'a@example.test' }).prospect;
   const b = createProspect(db, { name: 'B', contact: 'b@example.test' }).prospect;
+  transitionProspect(db, { prospectId: a.id, toState: 'verified', idempotencyKey: 'attempt-a-v' });
+  transitionProspect(db, { prospectId: a.id, toState: 'eligible', idempotencyKey: 'attempt-a-e' });
   const input = { prospectId: a.id, attemptId: 'shared-attempt' };
   const first = reserveDeliveryAttempt(db, input);
   assert.equal(reserveDeliveryAttempt(db, input).attempt.id, first.attempt.id);
