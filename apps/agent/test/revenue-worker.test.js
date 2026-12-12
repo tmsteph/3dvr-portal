@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { run } = require('../thomas-agent/node/revenue-worker');
+const { run, sendCandidate } = require('../thomas-agent/node/revenue-worker');
 const { openLedger } = require('../thomas-agent/node/revenue-ledger');
 
 function candidate(filePath) {
@@ -120,6 +120,41 @@ test('worker enforces the default one-send daily quota', async () => {
     for (const [key, value] of Object.entries(previous)) {
       const env = { ledger: 'THREEDVR_REVENUE_LEDGER_FILE', candidate: 'THREEDVR_REVENUE_CANDIDATE_FILE', delivery: 'THREEDVR_REVENUE_DELIVERY_ENABLED' }[key];
       if (value === undefined) delete process.env[env]; else process.env[env] = value;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
+test('legacy delivery is blocked before prospect preparation or reservation', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-blocked-'));
+  const keys = ['THREEDVR_REVENUE_LEDGER_FILE', 'THREEDVR_REVENUE_CANDIDATE_FILE', 'THREEDVR_REVENUE_DELIVERY_ENABLED', 'THREEDVR_CRM_PROJECTION_ENABLED', 'THREEDVR_INBOX_STATE_FILE'];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const candidateFile = path.join(tmp, 'candidate.json');
+  candidate(candidateFile);
+  process.env.THREEDVR_REVENUE_LEDGER_FILE = ledger;
+  process.env.THREEDVR_REVENUE_CANDIDATE_FILE = candidateFile;
+  process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
+  delete process.env.THREEDVR_CRM_PROJECTION_ENABLED;
+  delete process.env.THREEDVR_INBOX_STATE_FILE;
+  try {
+    const result = await run('blocked-legacy');
+    const summary = JSON.parse(result.summary_json);
+    assert.equal(result.status, 'failed');
+    assert.equal(summary.delivery.attempted, 0);
+    assert.equal(summary.sends, 0);
+    assert.match(summary.delivery.error, /message-specific human approval/);
+    const db = openLedger({ filePath: ledger });
+    try {
+      for (const table of ['prospects', 'delivery_attempts', 'revenue_events', 'projection_outbox']) {
+        assert.equal(db.prepare('SELECT COUNT(*) AS total FROM ' + table).get().total, 0);
+      }
+    } finally { db.close(); }
+    await assert.rejects(sendCandidate(), /message-specific human approval/);
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
     }
     fs.rmSync(tmp, { recursive: true, force: true });
   }

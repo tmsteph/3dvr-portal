@@ -1,12 +1,10 @@
 const fs = require('node:fs');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
 const { deliverProspect } = require('./revenue-delivery');
 const { consumeInboxState } = require('./revenue-inbox-consumer');
 const { projectPendingCrm } = require('./revenue-crm-projection');
 
-const execFileAsync = promisify(execFile);
+const DELIVERY_BLOCKED = 'Revenue delivery blocked: message-specific human approval and an attributable provider receipt are not wired.';
 
 function releaseSha() {
   return String(process.env.THREEDVR_RELEASE_SHA || 'unknown').trim();
@@ -57,13 +55,8 @@ function prepareCandidate(db, candidate) {
   return { prospect: getProspect(db, prospect.id), eligible: prospect.state === 'eligible' };
 }
 
-async function sendCandidate(candidate) {
-  const script = require.resolve('./send-outreach-email');
-  const contact = String(candidate.contact).replace(/^mailto:/i, '');
-  const result = await execFileAsync(process.execPath, [
-    script, '--to', contact, '--subject', candidate.subject, '--text', candidate.body,
-  ], { timeout: Number.parseInt(process.env.THREEDVR_REVENUE_SEND_TIMEOUT_MS || '30000', 10) });
-  return { acknowledged: true, messageId: '', transport: 'portal', stdout: result.stdout };
+async function sendCandidate() {
+  throw new Error(DELIVERY_BLOCKED);
 }
 
 async function deliverCandidate(db, options = {}) {
@@ -72,6 +65,12 @@ async function deliverCandidate(db, options = {}) {
   }
   const candidate = loadCandidate();
   if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
+  // The legacy CLI is approval-blocked and cannot return a provider receipt.
+  // Stop before prospect transitions or a delivery reservation; injected senders
+  // are for controlled tests, not a production approval mechanism.
+  if (typeof options.send !== 'function') {
+    return { attempted: 0, sends: 0, error: DELIVERY_BLOCKED };
+  }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
   const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
@@ -88,7 +87,7 @@ async function deliverCandidate(db, options = {}) {
   const result = await deliverProspect(
     db,
     { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
-    () => (options.send || sendCandidate)(candidate),
+    () => options.send(candidate),
   );
   return {
     attempted: 1,
