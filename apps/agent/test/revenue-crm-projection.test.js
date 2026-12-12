@@ -64,6 +64,11 @@ test('CRM projection never treats a quote or incomplete payment as paid', () => 
     ['payment_succeeded', { payment: { ...receipt, amount_cents: '150000' } }],
     ['payment_succeeded', { payment: { ...receipt, paid_at: '' } }],
     ['payment_succeeded', { payment: { ...receipt, paid_at: 'invalid' } }],
+    ['payment_succeeded', { payment: { ...receipt, payment_intent_id: {} } }],
+    ['payment_succeeded', { payment: { ...receipt, payment_intent_id: ['pi_fixture'] } }],
+    ['payment_succeeded', { payment: { ...receipt, payment_intent_id: 123 } }],
+    ['payment_succeeded', { payment: { ...receipt, paid_at: ['2026-12-10T00:00:00Z'] } }],
+    ['payment_succeeded', { payment: { ...receipt, paid_at: 1 } }],
     ['payment_succeeded', null]
   ];
   for (const [type, payload] of cases) {
