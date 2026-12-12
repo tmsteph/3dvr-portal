@@ -3,18 +3,30 @@ const { buildLeadId, writeCrmSync } = require('./crm-sync');
 
 function remoteProjectionRoots() {
   const Gun = require('gun');
-  const gun = Gun({
-    peers: [process.env.THREEDVR_GUN_RELAY || 'wss://portal.3dvr.tech/gun-relay'],
+  const { createPeerTools, RELAY } = require('./gun-db');
+  const relay = process.env.THREEDVR_GUN_RELAY || RELAY;
+  let WebSocketImpl = null;
+  try { WebSocketImpl = require('ws'); } catch { WebSocketImpl = null; }
+  const gunOptions = {
+    peers: [relay],
     axe: false,
     multicast: false,
     rad: false,
     radisk: false,
     localStorage: false,
     stats: false,
-  });
+  };
+  if (WebSocketImpl) gunOptions.WebSocket = WebSocketImpl;
+  const gun = Gun(gunOptions);
+  // Peer gate + cross-process verification for this instance, handed to
+  // writeCrmSync so projection writes fail loudly instead of counting
+  // local put acks as delivery (2026-12-11 Gun writer audit).
+  const tools = createPeerTools(gun, relay);
   return {
     crmRoot: gun.get('3dvr-crm'),
     touchRoot: gun.get(process.env.THREEDVR_GUN_PORTAL_ROOT || '3dvr-portal').get('crm-touch-log'),
+    peerGate: tools.waitForPeer,
+    verify: tools.verifyOnWire,
   };
 }
 

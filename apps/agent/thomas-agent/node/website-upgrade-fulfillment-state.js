@@ -47,6 +47,27 @@ function writeNode(node, value, timeoutMs = 5000) {
   });
 }
 
+// Real-relay writes go through the peer gate and a cross-process read-back
+// (2026-12-11 Gun writer audit): a local put ack is not delivery. Injected
+// nodes (unit tests) keep the plain writeNode path.
+async function writeState(node, value, options = {}) {
+  if (options.node) {
+    await writeNode(node, value, options.timeoutMs);
+    return;
+  }
+  const gunDb = require('./gun-db');
+  await gunDb.waitForPeer(options.peerTimeoutMs);
+  await writeNode(node, value, options.timeoutMs);
+  const outcome = await gunDb.verifyOnWire([{
+    path: gunDb.websiteUpgradeFulfillmentPath(value.sessionId),
+    field: 'updatedAt',
+    equals: value.updatedAt,
+  }]);
+  if (!outcome.ok) {
+    throw new Error(`GunJS fulfillment write for session ${value.sessionId} was not verified on the relay (cross-process read-back failed).`);
+  }
+}
+
 async function receiveOrder(order, options = {}) {
   const sessionId = requireSessionId(order);
   const node = (options.node || sessionNode)(sessionId);
@@ -70,7 +91,7 @@ async function receiveOrder(order, options = {}) {
     deliveryReservationId: null,
     deliverySentAt: null,
   };
-  await writeNode(node, record, options.timeoutMs);
+  await writeState(node, record, options);
   return { record, created: true, terminal: false };
 }
 
@@ -98,7 +119,7 @@ async function reserveDelivery(sessionId, reservationId, options = {}) {
     deliveryReservationId: id,
     updatedAt: at,
   };
-  await writeNode(node, next, options.timeoutMs);
+  await writeState(node, next, options);
   return { record: next, reserved: true };
 }
 
@@ -116,7 +137,7 @@ async function transitionOrder(sessionId, status, details = {}, options = {}) {
     if (!next.deliverySentAt) next.deliverySentAt = at;
     next.deliveryState = 'sent';
   }
-  await writeNode(node, next, options.timeoutMs);
+  await writeState(node, next, options);
   return next;
 }
 
