@@ -18,8 +18,9 @@ async function runOnce(queue, config = process.env) {
   if (!task) return 0;
   // Reuse the existing atomic claim, native executor, and private result storage.
   // Running/uncertain and legacy relay tasks are never replayed by this worker.
-  await queue.runQueuedTask(task, options);
-  return 1;
+  const result = await queue.runQueuedTask(task, options);
+  // Selection is not a receipt: a competing worker may win the atomic claim.
+  return result?.skipped ? 0 : 1;
 }
 
 async function main() {
@@ -31,7 +32,7 @@ async function main() {
   const queue = require(path.join(process.env.THREEDVR_PRIVATE_AGENT_ROOT, 'thomas-agent/node/agent-task-queue.js'));
   for (;;) {
     const count = await runOnce(queue);
-    if (count) console.log('Private Operator task processed; result saved in the owner queue.');
+    if (count) console.log('Private Operator task attempt finished; verify its terminal receipt in the owner queue.');
     await new Promise(resolve => setTimeout(resolve, 10000));
   }
 }
