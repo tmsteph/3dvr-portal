@@ -2,8 +2,15 @@ const path = require('node:path');
 
 async function runOnce(queue, config = process.env) {
   const options = { queueStore: 'sqlite', gunSync: false };
+  // During a recovery canary, claim only the explicitly pinned health task.
+  // A missing/invalid pin or disabled health mode must never drain the backlog.
+  const healthOnly = config.THREEDVR_OPERATOR_HEALTH_ONLY === '1';
+  const healthId = config.THREEDVR_OPERATOR_HEALTH_TASK_ID || '';
+  if (healthOnly && (config.THREEDVR_OPERATOR_HEALTH_ENABLED !== '1'
+    || !/^operator-http-health-[0-9a-f]{24}-[a-zA-Z0-9_-]{12,100}$/.test(healthId))) return 0;
   const tasks = await queue.listTasks(options);
   const task = tasks.find(record => {
+    if (healthOnly && record.id !== healthId) return false;
     if (!record.id?.startsWith('operator-http-') || record.status !== 'queued' || record.unsafe) return false;
     if (record.id.startsWith('operator-http-health-')) {
       if (config.THREEDVR_OPERATOR_HEALTH_ENABLED !== '1'
