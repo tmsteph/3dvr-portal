@@ -302,3 +302,23 @@ test('outreach-only history consumes one CRM record slot per normalized email', 
   assert.equal(failedFirst.records[0].status, 'Warm - Discovery');
   assert.equal(failedFirst.touches.length, 3);
 });
+
+test('different explicit emails with the same display name do not share CRM replies or touches', () => {
+  const first = { name: 'Shared Studio', link: 'https://one.example', contact: 'first@one.example', status: 'new' };
+  const second = { name: first.name, site: 'https://two.example', contact: 'second@two.example', status: 'replied', timestamp: '2026-12-13T00:00:00Z', body: 'second only' };
+  const now = '2026-12-13T00:00:00Z';
+  const payload = buildCrmSyncPayload({ leads: [first], outreach: [second], now });
+  assert.equal(payload.records.length, 2);
+  assert.equal(payload.records[0].status, 'Lead');
+  assert.equal(payload.records[0].replyCount, undefined);
+  assert.equal(payload.records[1].replyCount, 1);
+  assert.equal(payload.touches.find(t => t.touchType === 'reply-received').recordId, payload.records[1].id);
+  const limited = buildCrmSyncPayload({ leads: [first], outreach: [second], limit: 1, now });
+  assert.equal(limited.touches.length, 1);
+  assert.equal(limited.records[0].replyCount, undefined);
+  const same = buildCrmSyncPayload({ leads: [first], outreach: [{ ...second, contact: 'mailto:FIRST@one.example' }], now });
+  assert.equal(same.records.length, 1);
+  assert.equal(same.records[0].replyCount, 1);
+  const legacy = buildCrmSyncPayload({ leads: [first], outreach: [{ ...second, contact: '', site: '' }], now });
+  assert.equal(legacy.records[0].replyCount, 1);
+});
