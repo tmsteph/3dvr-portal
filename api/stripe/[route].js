@@ -533,6 +533,9 @@ function classifyBalanceTransaction(transaction, sourceSummary) {
 
   // Stripe's explicit accounting category outranks free-form customer labels.
   // A customer's name or description may contain financing-related words.
+  if (reportingCategory === 'fee') {
+    return 'fee';
+  }
   if (reportingCategory === 'charge') {
     return 'customer_payment';
   }
@@ -753,8 +756,9 @@ function summarizeCashflowTransactions(transactions = []) {
     if (transaction.fee !== 0) {
       addCurrencyTotal(summary.fees, currency, transaction.fee);
     }
-    if (transaction.group === 'fee' && transaction.fee === 0 && transaction.net < 0) {
-      addCurrencyTotal(summary.fees, currency, Math.abs(transaction.net));
+    if (transaction.group === 'fee' && transaction.fee === 0 && transaction.net !== 0) {
+      // Positive standalone fee reversals reduce fees paid.
+      addCurrencyTotal(summary.fees, currency, -transaction.net);
     }
     if (transaction.group === 'payout') {
       addCurrencyTotal(summary.payouts, currency, Math.abs(transaction.net || transaction.amount));
