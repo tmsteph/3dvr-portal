@@ -189,6 +189,7 @@ async function watchConnection(processInbox) {
   });
 
   let closed = false;
+  let ready = false;
   let lastCount = 0;
 
   client.on('error', (error) => {
@@ -203,7 +204,7 @@ async function watchConnection(processInbox) {
     const count = Number(data?.count || 0);
     const prevCount = Number(data?.prevCount || lastCount || 0);
     lastCount = count;
-    if (count > prevCount) {
+    if (ready && !closed && client.usable && count > prevCount) {
       processInbox('new-message');
     }
   });
@@ -222,6 +223,7 @@ async function watchConnection(processInbox) {
 
     // Catch anything that arrived while the worker was stopped before waiting for
     // the next server notification.
+    ready = true;
     processInbox('startup');
 
     while (!closed && client.usable) {
@@ -230,6 +232,7 @@ async function watchConnection(processInbox) {
       await sleep(1000);
     }
   } finally {
+    ready = false;
     try {
       if (lock) lock.release();
       if (lock && client.usable) {
