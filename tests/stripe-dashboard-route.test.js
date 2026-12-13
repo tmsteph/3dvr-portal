@@ -534,3 +534,37 @@ test('explicit Stripe charge category overrides financing words in customer labe
   assert.deepEqual(res.body.summary.financingFunding, { USD: 280000 });
   assert.deepEqual(res.body.summary.fees, { USD: 900 });
 });
+
+
+test('cashflow reports gross refunds, signed fee credits and failed-refund reversals', async () => {
+  const stripeClient = createDashboardStripeMock();
+  const row = (id, amount, fee, reportingCategory, type = reportingCategory, description = 'Synthetic') => ({
+    id, amount, fee, net: amount - fee, currency: 'usd', type,
+    reporting_category: reportingCategory, description,
+    source: { id: 'src_' + id, object: reportingCategory === 'charge' ? 'charge' : 'refund' },
+  });
+  const charge = row('txn_charge', 10000, 300, 'charge');
+  const refund = row('txn_refund', -10000, -100, 'refund', 'refund', 'Example Capital refund');
+  const failure = row('txn_failure', 10000, 0, 'refund_failure', 'adjustment');
+  const partial = row('txn_partial', -4000, 0, 'partial_capture_reversal', 'refund');
+  const cases = [
+    [[charge, refund], { customerPayments: { USD: 10000 }, refunds: { USD: 10000 }, fees: { USD: 200 }, net: { USD: -200 } }],
+    [[charge, refund, failure], { refunds: {}, net: { USD: 9800 } }],
+    [[failure], { refunds: { USD: -10000 } }],
+    [[charge, partial], { customerPayments: { USD: 6000 }, refunds: {} }],
+    [[refund], { fees: { USD: -100 }, refunds: { USD: 10000 } }],
+    [[charge], { customerPayments: { USD: 10000 }, fees: { USD: 300 }, net: { USD: 9700 } }],
+  ];
+  for (const [rows, expected] of cases) {
+    stripeClient.balanceTransactions.list = mock.fn(() => ({
+      autoPagingToArray: async () => rows,
+    }));
+    const handler = createStripeDashboardHandler({ stripeClient });
+    const res = createMockRes();
+    await handler({ method: 'GET', query: { route: 'cashflow' } }, res);
+    assert.equal(res.statusCode, 200);
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual(res.body.summary[key], value, key);
+    }
+  }
+});
