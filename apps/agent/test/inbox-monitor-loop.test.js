@@ -236,17 +236,19 @@ test('connection and mailbox-lock failures close the client before reconnect', a
   }
 });
 
-test('observe-only rejects closed or unusable mailbox locks before startup', async () => {
+test('both startup modes reject closed or unusable mailbox locks before startup', async () => {
   const env = { THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com' };
-  for (const failure of ['closed', 'unusable']) {
-    const fixture = startupFixture('observe-only', { env, failure });
-    await assert.rejects(fixture.fixtureWatch(() => assert.fail('unexpected startup')), /Inbox connection not ready/);
-    assert.deepEqual(fixture.calls.map(call => call.command), ['fixture-oauth', 'fixture-connect', 'fixture-lock', 'fixture-release', 'fixture-close']);
+  for (const mode of ['live', 'observe-only']) {
+    for (const failure of ['closed', 'unusable']) {
+      const fixture = startupFixture(mode, { env, failure });
+      await assert.rejects(fixture.fixtureWatch(() => assert.fail('unexpected startup')), /Inbox connection not ready/);
+      assert.deepEqual(fixture.calls.map(call => call.command), ['fixture-oauth', 'fixture-connect', 'fixture-lock', 'fixture-release', 'fixture-close']);
+    }
+    const healthy = startupFixture(mode, { env });
+    const reasons = [];
+    await healthy.fixtureWatch(reason => reasons.push(reason));
+    assert.deepEqual(reasons, ['startup']);
   }
-  const healthy = startupFixture('observe-only', { env });
-  const reasons = [];
-  await healthy.fixtureWatch(reason => reasons.push(reason));
-  assert.deepEqual(reasons, ['startup']);
 });
 
 test('logout failure still closes the connection without hiding the original error', async () => {
