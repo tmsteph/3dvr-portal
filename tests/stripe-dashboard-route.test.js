@@ -501,3 +501,36 @@ test('stripe dashboard route delegates checkout and status subpaths before GET-o
   assert.equal(statusRes.statusCode, 200);
   assert.equal(statusRes.ended, true);
 });
+
+
+test('explicit Stripe charge category overrides financing words in customer labels', async () => {
+  const stripeClient = createDashboardStripeMock();
+  const charge = (id, name, description, type = 'charge') => ({
+    id, amount: 10000, fee: 300, net: 9700, currency: 'usd',
+    type, reporting_category: 'charge', description,
+    source: { id: 'ch_' + id, object: 'charge', customer: { name } },
+  });
+  const rows = [
+    charge('txn_capital', 'Example Capital', 'Consulting'),
+    charge('txn_loan_service', 'Example Studio', 'Loan calculator integration'),
+    charge('txn_payment', 'Example Financing', 'Consulting', 'payment'),
+    {
+      id: 'txn_funding', amount: 280000, fee: 0, net: 280000,
+      currency: 'usd', type: 'financing_payout', reporting_category: 'financing_payout',
+      description: 'Payout of your loan',
+      source: { id: 'flxlnpo_test', object: 'flex_loan_payout', loan: 'flxln_test' },
+    },
+  ];
+  stripeClient.balanceTransactions.list = mock.fn(() => ({
+    autoPagingToArray: async () => rows,
+  }));
+  const handler = createStripeDashboardHandler({ stripeClient });
+  const res = createMockRes();
+  await handler({ method: 'GET', query: { route: 'cashflow' } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.transactions.map(row => row.group),
+    ['customer_payment', 'customer_payment', 'customer_payment', 'financing']);
+  assert.deepEqual(res.body.summary.customerPayments, { USD: 30000 });
+  assert.deepEqual(res.body.summary.financingFunding, { USD: 280000 });
+  assert.deepEqual(res.body.summary.fees, { USD: 900 });
+});

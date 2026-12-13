@@ -531,6 +531,12 @@ function classifyBalanceTransaction(transaction, sourceSummary) {
     reportingCategory,
   ].join(' ').toLowerCase();
 
+  // Stripe's explicit accounting category outranks free-form customer labels.
+  // A customer's name or description may contain financing-related words.
+  if (reportingCategory === 'charge') {
+    return 'customer_payment';
+  }
+
   if (
     ['advance', 'advance_funding', 'anticipation_repayment'].includes(type)
     || /\b(capital|financing|loan|repay|paydown|advance)\b/.test(descriptor)
