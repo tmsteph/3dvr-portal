@@ -633,3 +633,38 @@ test('cashflow and financing deduplicate provider IDs using one fetched list', a
     fixture.check?.(res.body);
   }
 });
+
+test('cashflow reconciles signed standalone fee debits and reversals without treating fee labels as financing', async () => {
+  const row = (id, amount, fee, category = 'fee', description = 'Synthetic fee') => ({
+    id, amount, fee, net: amount - fee, currency: 'usd',
+    type: category === 'fee' ? 'stripe_fee' : category,
+    reporting_category: category, description,
+  });
+  const debit = row('txn_fee_debit', -500, 0);
+  const credit = row('txn_fee_credit', 200, 0);
+  const labeled = row('txn_labeled_fee', -500, 0, 'fee', 'Capital account service fee');
+  const charge = row('txn_charge', 10000, 300, 'charge');
+  const refund = row('txn_refund', -1000, -30, 'refund');
+  const cases = [
+    [[debit], 500, ['fee']],
+    [[credit], -200, ['fee']],
+    [[labeled], 500, ['fee']],
+    [[charge], 300, ['customer_payment']],
+    [[refund], -30, ['refund']],
+    [[debit, credit, labeled, charge, refund], 1070, ['fee', 'fee', 'fee', 'customer_payment', 'refund']],
+  ];
+  for (const [rows, fees, groups] of cases) {
+    const stripeClient = createDashboardStripeMock();
+    stripeClient.balanceTransactions.list = mock.fn(() => ({
+      autoPagingToArray: async () => rows,
+    }));
+    const handler = createStripeDashboardHandler({ stripeClient });
+    const res = createMockRes();
+    await handler({ method: 'GET', query: { route: 'cashflow' } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.summary.fees, { USD: fees });
+    assert.deepEqual(res.body.transactions.map(row => row.group), groups);
+    assert.deepEqual(res.body.summary.financingIn, {});
+    assert.deepEqual(res.body.summary.financingOut, {});
+  }
+});
