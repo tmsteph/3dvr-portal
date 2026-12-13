@@ -214,7 +214,7 @@ async function watchConnection(processInbox) {
     lock = STARTUP_MODE === 'observe-only'
       ? await client.getMailboxLock(DEFAULT_MAILBOX, { readOnly: true })
       : await client.getMailboxLock(DEFAULT_MAILBOX);
-    if (STARTUP_MODE === 'observe-only' && (closed || !client.usable)) {
+    if (closed || !client.usable) {
       throw new Error('Inbox connection not ready after mailbox lock');
     }
     lastCount = Number(client.mailbox?.exists || 0);
