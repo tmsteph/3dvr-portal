@@ -159,3 +159,42 @@ test('legacy delivery is blocked before prospect preparation or reservation', as
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('worker records a thrown delivery-stage error as terminal and does not replay it', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-worker-interrupted-'));
+  const keys = ['THREEDVR_REVENUE_LEDGER_FILE', 'THREEDVR_REVENUE_CANDIDATE_FILE', 'THREEDVR_REVENUE_DELIVERY_ENABLED', 'THREEDVR_CRM_PROJECTION_ENABLED', 'THREEDVR_INBOX_STATE_FILE'];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const ledger = path.join(tmp, 'ledger.sqlite');
+  const file = path.join(tmp, 'candidate.json');
+  fs.writeFileSync(file, '{invalid-sensitive-fixture');
+  process.env.THREEDVR_REVENUE_LEDGER_FILE = ledger;
+  process.env.THREEDVR_REVENUE_CANDIDATE_FILE = file;
+  process.env.THREEDVR_REVENUE_DELIVERY_ENABLED = 'true';
+  delete process.env.THREEDVR_CRM_PROJECTION_ENABLED;
+  delete process.env.THREEDVR_INBOX_STATE_FILE;
+  let calls = 0;
+  const options = { send: async () => { calls++; throw new Error('must not send'); } };
+  try {
+    const first = await run('interrupted-trigger', options);
+    assert.equal(first.status, 'failed');
+    const summary = JSON.parse(first.summary_json);
+    assert.equal(summary.failedPhase, 'delivery');
+    assert.equal(summary.sends, null);
+    assert.ok(!first.summary_json.includes('invalid-sensitive-fixture'));
+    candidate(file);
+    const replay = await run('interrupted-trigger', options);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.status, 'failed');
+    assert.equal(calls, 0);
+    const db = openLedger({ filePath: ledger });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM revenue_runs').get().total, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 0);
+    } finally { db.close(); }
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

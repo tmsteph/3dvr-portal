@@ -104,23 +104,35 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
   try {
     const started = startRun(db, { triggerId, releaseSha: releaseSha() });
     if (started.replayed) return { ...started.run, replayed: true };
-    const inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
-    const delivery = await deliverCandidate(db, options);
-    const crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
-      ? await projectPendingCrm(db, options.crm || {})
-      : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
-    const failed = inbox.errors.length || crm.failed || delivery.error;
-    const finished = finishRun(db, {
-      runId: started.run.id,
-      status: failed ? 'failed' : 'succeeded',
-      summary: {
-        mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery',
-        sends: delivery.sends,
-        delivery,
-        inbox,
-        crm,
-      },
-    });
+    let phase = 'inbox';
+    let inbox, delivery, crm;
+    let status, summary;
+    try {
+      inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
+      phase = 'delivery';
+      delivery = await deliverCandidate(db, options);
+      phase = 'crm';
+      crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
+        ? await projectPendingCrm(db, options.crm || {})
+        : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
+      phase = 'summary';
+      const failed = inbox.errors.length || crm.failed || delivery.error;
+      status = failed ? 'failed' : 'succeeded';
+      summary = { mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery', sends: delivery.sends, delivery, inbox, crm };
+    } catch {
+      // Record the failure rather than leaving this trigger permanently running.
+      // Never infer zero sends when delivery started but did not return a result.
+      // Do not persist arbitrary exception text (candidate data may be sensitive).
+      status = 'failed';
+      summary = {
+        mode: 'interrupted', failedPhase: phase,
+        sends: delivery?.sends ?? (phase === 'inbox' ? 0 : null),
+        ...(inbox ? { inbox } : {}),
+        ...(delivery ? { delivery } : {}),
+        ...(crm ? { crm } : {}),
+      };
+    }
+    const finished = finishRun(db, { runId: started.run.id, status, summary });
     return { ...finished, replayed: false };
   } finally {
     db.close();
