@@ -136,3 +136,40 @@ test('CRM projection rejects incomplete write counts even with no reported error
     assert.equal(pendingProjections(db).length, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('canonical payment history survives sales-event retries and respects opt-out with strict receipt validation', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '3dvr-crm-paid-history-'));
+  const db = openLedger({ filePath: path.join(tmp, 'ledger.sqlite') });
+  try {
+    const prospect = createProspect(db, { name: 'Synthetic fixture', contact: 'history@example.invalid' }).prospect;
+    const first = transitionProspect(db, { prospectId: prospect.id, toState: 'verified', idempotencyKey: 'history-first' }).event;
+    assert.equal((await projectPendingCrm(db, { write: async () => ({ errors: ['synthetic timeout'] }) })).failed, 1);
+    const payment = { amount_cents: 30000, currency: 'usd', paid_at: '2026-12-10T00:00:00Z', payment_intent_id: 'pi_fixture' };
+    transitionProspect(db, { prospectId: prospect.id, toState: 'drafted', type: 'payment_succeeded', idempotencyKey: 'history-paid', payload: { payment } });
+    transitionProspect(db, { prospectId: prospect.id, toState: 'eligible', type: 'payment_succeeded', idempotencyKey: 'history-older', payload: { payment: { ...payment, amount_cents: 10000, paid_at: '2026-12-01T00:00:00Z', payment_intent_id: 'pi_older' } } });
+    transitionProspect(db, { prospectId: prospect.id, toState: 'sent', type: 'payment_succeeded', idempotencyKey: 'history-invalid', payload: { payment: { ...payment, amount_cents: '90000' } } });
+    transitionProspect(db, { prospectId: prospect.id, toState: 'replied', idempotencyKey: 'history-replied' });
+    const records = [];
+    const writer = async payload => {
+      records.push(payload.records[0]);
+      return { records: 1, touches: 1, errors: [] };
+    };
+    const partial = await projectPendingCrm(db, { write: async payload => {
+      if (payload.touches[0].id === 'revenue-event-' + first.id) return { errors: ['synthetic retry timeout'] };
+      return writer(payload);
+    } });
+    assert.equal(partial.failed, 1);
+    assert.equal(partial.succeeded, 4);
+    assert.equal((await projectPendingCrm(db, { write: writer })).succeeded, 1);
+    assert.equal(records.length, 5);
+    assert.ok(records.every(record => record.status === 'Paid Customer' && record.lastPaymentAmountCents === 30000 && record.nextFollowUp === '' && record.stripePaymentIntentId === 'pi_fixture'));
+    transitionProspect(db, { prospectId: prospect.id, toState: 'suppressed', idempotencyKey: 'history-opt-out' });
+    assert.equal((await projectPendingCrm(db, { write: writer })).succeeded, 1);
+    const suppressed = records.at(-1);
+    assert.equal(suppressed.status, 'Closed');
+    assert.equal(suppressed.nextBestAction, 'Do not contact.');
+    assert.equal(suppressed.lastPaymentAmountCents, 30000);
+    assert.equal(suppressed.nextFollowUp, '');
+    assert.equal(pendingProjections(db).length, 0);
+  } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
