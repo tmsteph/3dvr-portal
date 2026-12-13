@@ -394,3 +394,54 @@ test('startup launch preserves observe-only intent across parent and tmux child 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('mailbox events are fenced before readiness and after close in both startup modes', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../thomas-agent/node/inbox-monitor-loop.js'), 'utf8');
+  for (const mode of ['live', 'observe-only']) {
+    for (const failure of [true, false]) {
+      const events = [];
+      const handlers = {};
+      let usable = true;
+      class Fake {
+        on(event, callback) { handlers[event] = callback; }
+        get usable() { return usable; }
+        async connect() { handlers.exists({ count: 1, prevCount: 0 }); }
+        async getMailboxLock() {
+          handlers.exists({ count: 2, prevCount: 1 });
+          if (failure) throw new Error('lock failed');
+          return { release() { handlers.exists({ count: 5, prevCount: 4 }); } };
+        }
+        async logout() {}
+        close() { usable = false; handlers.close(); }
+      }
+      const module = { exports: {} };
+      const mockRequire = name => {
+        if (name === 'path') return path;
+        if (name === 'imapflow') return { ImapFlow: Fake };
+        if (name === 'child_process') return { spawn() { assert.fail('unexpected spawn'); } };
+        if (name === './oauth-connection') return {
+          getOAuthAccessToken: async () => ({ email: '3dvr.tech@gmail.com', accessToken: 'fixture' }),
+        };
+        throw new Error('Unexpected fixture dependency: ' + name);
+      };
+      vm.runInNewContext(source + '\nmodule.exports.watch = watchConnection;', {
+        module, require: mockRequire,
+        process: { env: { THREEDVR_INBOX_STARTUP_MODE: mode, THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com' }, execPath: 'fixture' },
+        __dirname: '/fixture',
+        console: { log() {}, error() {} },
+        setTimeout, clearTimeout,
+      });
+      const result = module.exports.watch(reason => {
+        events.push(reason);
+        if (reason === 'startup') {
+          handlers.exists({ count: 3, prevCount: 2 });
+          handlers.close();
+          handlers.exists({ count: 4, prevCount: 3 });
+        }
+      });
+      if (failure) await assert.rejects(result, /lock failed/);
+      else await result;
+      assert.deepEqual(events, failure ? [] : ['startup', 'new-message'], mode + ' failure=' + failure);
+    }
+  }
+});
