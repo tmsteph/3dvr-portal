@@ -448,7 +448,7 @@ test('stripe dashboard route serves Stripe cashflow summaries and counterparties
   assert.deepEqual(res.body.summary.financingRepayments, { USD: 1200 });
   assert.deepEqual(res.body.summary.financingPaydownDeposits, { USD: 5000 });
   assert.deepEqual(res.body.summary.financingOut, { USD: 1200 });
-  assert.equal(stripeClient.balanceTransactions.list.mock.calls.length, 2);
+  assert.equal(stripeClient.balanceTransactions.list.mock.calls.length, 1);
   assert.deepEqual(
     stripeClient.balanceTransactions.list.mock.calls[0].arguments[0].expand,
     ['data.source']
@@ -566,5 +566,70 @@ test('cashflow reports gross refunds, signed fee credits and failed-refund rever
     for (const [key, value] of Object.entries(expected)) {
       assert.deepEqual(res.body.summary[key], value, key);
     }
+  }
+});
+
+
+test('cashflow and financing deduplicate provider IDs using one fetched list', async () => {
+  const row = (id, amount, fee, category, extra = {}) => ({
+    id, amount, fee, net: amount - fee, currency: 'usd',
+    type: category, reporting_category: category, created: 1700000000, ...extra,
+  });
+  const charge = row('txn_charge', 10000, 300, 'charge');
+  const refund = row('txn_refund', -10000, -100, 'refund');
+  const funding = row('txn_funding', 280000, 0, 'financing_payout', {
+    description: 'Payout of your loan',
+    source: { id: 'flxlnpo_test', object: 'flex_loan_payout', loan: 'flxln_test' },
+  });
+  const repay = row('txn_repay', -1200, 0, 'adjustment', {
+    type: 'anticipation_repayment', description: 'loan repayment flxln_test',
+  });
+  const cases = [
+    { rows: [charge, charge, refund], check: body => {
+      assert.deepEqual(body.summary.net, { USD: -200 });
+      assert.equal(body.summary.transactionCount, 2);
+      assert.equal(body.transactions.length, 2);
+    }},
+    { rows: [charge, refund, refund], check: body => {
+      assert.deepEqual(body.summary.net, { USD: -200 });
+      assert.deepEqual(body.summary.refunds, { USD: 10000 });
+    }},
+    { rows: [charge, { ...charge, amount: 20000, net: 19700 }], status: 500 },
+    { rows: [{ ...charge, id: '' }], status: 500 },
+    { rows: [charge, { ...charge, id: 'txn_other' }], check: body => {
+      assert.deepEqual(body.summary.net, { USD: 19400 });
+    }},
+    { rows: [charge, refund], alternateDetail: [funding], check: body => {
+      assert.equal(body.transactions[0].id, charge.id);
+      assert.deepEqual(body.summary.net, { USD: -200 });
+    }},
+    { route: 'financing', rows: [funding, funding, repay], check: body => {
+      assert.equal(body.transactionCount, 2);
+      assert.deepEqual(body.summary.funding, { USD: 280000 });
+      assert.equal(body.loans[0].funding, 280000);
+      assert.equal(body.loans[0].repayments, 1200);
+    }},
+    { route: 'financing', rows: [funding, { ...funding, amount: 400000, net: 400000 }], status: 500 },
+    { rows: [charge, charge, ...Array.from({ length: 6 }, (_, i) => ({ ...charge, id: 'txn_' + i }))], check: body => {
+      assert.equal(body.transactions.length, 5);
+      assert.equal(body.summary.transactionCount, 7);
+    }},
+    { rows: Array.from({ length: 5000 }, () => charge), check: body => {
+      assert.equal(body.summary.isTruncated, true);
+      assert.equal(body.summary.transactionCount, 1);
+    }},
+  ];
+  for (const fixture of cases) {
+    const stripeClient = createDashboardStripeMock();
+    stripeClient.balanceTransactions.list = mock.fn(({ limit }) => ({
+      autoPagingToArray: async ({ limit: cap }) =>
+        (limit === 5 && fixture.alternateDetail ? fixture.alternateDetail : fixture.rows).slice(0, cap),
+    }));
+    const handler = createStripeDashboardHandler({ stripeClient });
+    const res = createMockRes();
+    await handler({ method: 'GET', query: { route: fixture.route || 'cashflow', limit: '5' } }, res);
+    assert.equal(res.statusCode, fixture.status || 200);
+    assert.equal(stripeClient.balanceTransactions.list.mock.calls.length, 1);
+    fixture.check?.(res.body);
   }
 });
