@@ -446,7 +446,8 @@ function renderTiles() {
     const go = document.createElement('span'); go.className = 'go';
     go.textContent = availability[key] === false ? 'Opening soon' : 'Play →';
     b.append(ic, nm, bl, go);
-    b.addEventListener('click', () => setMode(key));
+    b.addEventListener('click', e => { if (e.ctrlKey || e.metaKey) { openModeInNewTab(key); return; } setMode(key); });
+    b.addEventListener('auxclick', e => { if (e.button === 1) openModeInNewTab(key); });
     tilesEl.append(b);
   }
 }
@@ -488,7 +489,11 @@ function setMode(key, skipHash) {
   }
   if (!skipHash) { try { history.replaceState(null, '', key === 'home' ? location.pathname : '#' + key); } catch (e) {} }
 }
-document.querySelectorAll('#modeNav button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+function openModeInNewTab(key) { window.open(location.pathname + (key === 'home' ? '' : '#' + key), '_blank'); }
+document.querySelectorAll('#modeNav button').forEach(b => {
+  b.addEventListener('click', e => { if (e.ctrlKey || e.metaKey) { openModeInNewTab(b.dataset.mode); return; } setMode(b.dataset.mode); });
+  b.addEventListener('auxclick', e => { if (e.button === 1) openModeInNewTab(b.dataset.mode); });
+});
 frame.addEventListener('load', () => { try { frame.contentWindow.focus(); } catch (e) {} });
 
 /* ---------- character panel ---------- */

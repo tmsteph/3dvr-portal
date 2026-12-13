@@ -44,3 +44,18 @@ test('3DVR World shell still owns the shared character and four modes', async ()
   assert.match(page, /data-mode="office"/);
   assert.match(page, /window\.__world = \{/);
 });
+
+test('3DVR World menus open in a new tab on ctrl/cmd/middle click', async () => {
+  const page = await read('3dvr-world/index.html');
+
+  // Modes are hash-deep-linkable, so a new tab at pathname + #mode lands
+  // in the right mode; home needs no hash.
+  assert.match(page, /function openModeInNewTab\(key\)/);
+  assert.match(page, /window\.open\(location\.pathname \+ \(key === 'home' \? '' : '#' \+ key\), '_blank'\)/);
+  // Both the home tiles and the mode nav branch on ctrl/cmd click and
+  // handle middle click via auxclick instead of switching in place.
+  assert.match(page, /if \(e\.ctrlKey \|\| e\.metaKey\) \{ openModeInNewTab\(key\); return; \}/);
+  assert.match(page, /if \(e\.ctrlKey \|\| e\.metaKey\) \{ openModeInNewTab\(b\.dataset\.mode\); return; \}/);
+  assert.match(page, /addEventListener\('auxclick', e => \{ if \(e\.button === 1\) openModeInNewTab\(key\); \}\)/);
+  assert.match(page, /addEventListener\('auxclick', e => \{ if \(e\.button === 1\) openModeInNewTab\(b\.dataset\.mode\); \}\)/);
+});
