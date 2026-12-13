@@ -536,6 +536,9 @@ function classifyBalanceTransaction(transaction, sourceSummary) {
   if (reportingCategory === 'charge') {
     return 'customer_payment';
   }
+  if (['refund', 'refund_failure', 'partial_capture_reversal'].includes(reportingCategory)) {
+    return 'refund';
+  }
 
   if (
     ['advance', 'advance_funding', 'anticipation_repayment'].includes(type)
@@ -726,7 +729,7 @@ function summarizeCashflowTransactions(transactions = []) {
     if (transaction.amount < 0) {
       addCurrencyTotal(summary.outflow, currency, Math.abs(transaction.amount));
     }
-    if (transaction.fee > 0) {
+    if (transaction.fee !== 0) {
       addCurrencyTotal(summary.fees, currency, transaction.fee);
     }
     if (transaction.group === 'fee' && transaction.fee === 0 && transaction.net < 0) {
@@ -756,7 +759,13 @@ function summarizeCashflowTransactions(transactions = []) {
       addCurrencyTotal(summary.customerPayments, currency, transaction.amount);
     }
     if (transaction.group === 'refund') {
-      addCurrencyTotal(summary.refunds, currency, Math.abs(transaction.net || transaction.amount));
+      // Balance transaction amounts exclude fees. Positive failed-refund returns
+      // offset prior refunds, even if the original falls outside this window.
+      if (transaction.reportingCategory === 'partial_capture_reversal') {
+        addCurrencyTotal(summary.customerPayments, currency, transaction.amount);
+      } else {
+        addCurrencyTotal(summary.refunds, currency, -transaction.amount);
+      }
     }
   });
 
