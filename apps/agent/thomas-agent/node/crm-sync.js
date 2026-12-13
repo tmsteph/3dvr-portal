@@ -324,13 +324,24 @@ function buildCrmSyncPayload({
   limit = 0,
   includeAll = false,
 } = {}) {
+  const seenOutreachEmails = new Set();
   const outreachOnlyLeads = outreach
     .filter(entry => normalizeText(entry.name) || normalizeText(entry.contact))
     .filter(entry => normalizeText(entry.contact) || normalizeText(entry.site))
     .filter(entry => !leads.some(lead => contactsMatch(lead, entry)))
-    .map(leadFromOutreachEntry);
-  const qualifiedLeads = [...leads, ...outreachOnlyLeads]
-    .filter((lead) => shouldSyncLeadToCrm(lead, { includeAll }));
+    .map(leadFromOutreachEntry)
+    .filter(lead => shouldSyncLeadToCrm(lead, { includeAll }))
+    .filter(lead => {
+      const email = normalizeEmail(lead.contact);
+      if (!email) return true;
+      if (seenOutreachEmails.has(email)) return false;
+      seenOutreachEmails.add(email);
+      return true;
+    });
+  const qualifiedLeads = [
+    ...leads.filter(lead => shouldSyncLeadToCrm(lead, { includeAll })),
+    ...outreachOnlyLeads,
+  ];
   const selectedLeads = limit > 0 ? qualifiedLeads.slice(0, limit) : qualifiedLeads;
   const records = selectedLeads.map((lead) => buildCrmRecord(mergeOutreachIntoLead(lead, outreach), { now }));
   const byIdentity = new Map();

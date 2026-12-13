@@ -275,3 +275,30 @@ test('writeCrmSync rejects a silent Gun transport instead of claiming persistenc
     errors: ['record synthetic-record: crm sync write timeout', 'touch synthetic-touch: crm sync write timeout']
   });
 });
+
+test('outreach-only history consumes one CRM record slot per normalized email', () => {
+  const first = {
+    name: 'Synthetic Studio', contact: 'mailto:Owner@studio.example',
+    site: 'https://studio.example', status: 'sent', timestamp: '2026-12-10T00:00:00Z',
+  };
+  const reply = { ...first, contact: 'owner@studio.example', status: 'replied', timestamp: '2026-12-11T00:00:00Z' };
+  const second = {
+    name: 'Second Studio', contact: 'other@second.example',
+    site: 'https://second.example', status: 'sent', timestamp: '2026-12-12T00:00:00Z',
+  };
+  const now = '2026-12-13T00:00:00Z';
+  const one = buildCrmSyncPayload({ outreach: [first, reply], now });
+  assert.equal(one.records.length, 1);
+  assert.equal(one.records[0].status, 'Warm - Discovery');
+  assert.equal(one.records[0].replyCount, 1);
+  assert.equal(one.touches.length, 3);
+  assert.equal(new Set(one.touches.map(touch => touch.id)).size, 3);
+  const two = buildCrmSyncPayload({ outreach: [first, reply, second], limit: 2, now });
+  assert.equal(two.records.length, 2);
+  assert.equal(two.records[1].email, second.contact);
+  assert.equal(two.touches.length, 5);
+  const failedFirst = buildCrmSyncPayload({ outreach: [{ ...first, status: 'failed' }, reply], now });
+  assert.equal(failedFirst.records.length, 1);
+  assert.equal(failedFirst.records[0].status, 'Warm - Discovery');
+  assert.equal(failedFirst.touches.length, 3);
+});
