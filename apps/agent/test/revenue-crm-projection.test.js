@@ -173,3 +173,23 @@ test('canonical payment history survives sales-event retries and respects opt-ou
     assert.equal(pendingProjections(db).length, 0);
   } finally { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('CRM payment projection does not coerce malformed recurring plan amounts', () => {
+  const prospect = { name: 'Synthetic', contact: 'recurring@example.invalid', state: 'replied' };
+  const payment = { amount_cents: 30000, currency: 'usd', paid_at: '2026-12-10T00:00:00Z', payment_intent_id: 'pi_fixture' };
+  const cases = [
+    [2000, 2000], [0, 0], ['2000', null], [true, null], [false, null],
+    [[2000], null], [[], null], [null, null], [-1, null], [1.2, null],
+    [Number.MAX_SAFE_INTEGER + 1, null], [undefined, null]
+  ];
+  for (const [raw, expected] of cases) {
+    const record = recordFor(prospect, {
+      id: 'fixture', type: 'payment_succeeded',
+      payload_json: JSON.stringify({ payment: { ...payment, recurring_cents: raw } })
+    }, '2026-12-13T00:00:00Z');
+    assert.equal(record.status, 'Paid Customer');
+    assert.equal(record.lastPaymentAmountCents, 30000);
+    assert.equal(record.recurringPlanValueCents, expected, JSON.stringify(raw));
+    assert.equal(record.recurringPlanValue, expected === null ? '' : 'USD ' + (expected / 100).toFixed(2));
+  }
+});
