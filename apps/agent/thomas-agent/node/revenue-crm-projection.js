@@ -45,7 +45,8 @@ function paymentReceiptFor(event = {}) {
   const rawIntentId = payment.payment_intent_id ?? payment.paymentIntentId;
   const paidAt = typeof rawPaidAt === 'string' ? rawPaidAt.trim() : '';
   const paymentIntentId = typeof rawIntentId === 'string' ? rawIntentId.trim() : '';
-  const recurringCents = Number(payment.recurring_cents ?? payment.recurringCents ?? payment.plan_amount_cents);
+  const rawRecurring = payment.recurring_cents ?? payment.recurringCents ?? payment.plan_amount_cents;
+  const recurringCents = typeof rawRecurring === 'number' ? rawRecurring : NaN;
   const hasAmount = Number.isSafeInteger(amountCents) && amountCents > 0;
   const hasRecurring = Number.isSafeInteger(recurringCents) && recurringCents >= 0;
   if (!hasAmount || !paymentIntentId || !paidAt || !Number.isFinite(Date.parse(paidAt))) return null;
