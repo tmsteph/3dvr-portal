@@ -62,15 +62,28 @@ function paymentReceiptFor(event = {}) {
   };
 }
 
-function recordFor(prospect, event, now) {
-  const paymentReceipt = paymentReceiptFor(event);
-  const crmStatus = paymentReceipt ? 'Paid Customer' : ({
+// Outbox retries project canonical historical payment evidence, not just the
+// event being acknowledged. A prior payment is not proof of an active plan.
+// Refunds and renewal status require a separate authenticated billing event.
+function latestPaymentReceipt(db, prospectId) {
+  const events = db.prepare("SELECT * FROM revenue_events WHERE prospect_id = ? AND type = 'payment_succeeded' ORDER BY created_at DESC, rowid DESC").all(prospectId);
+  let latest = null;
+  for (const event of events) {
+    const receipt = paymentReceiptFor(event);
+    if (receipt && (!latest || Date.parse(receipt.paidAt) > Date.parse(latest.paidAt))) latest = receipt;
+  }
+  return latest;
+}
+
+function recordFor(prospect, event, now, paymentReceipt = paymentReceiptFor(event)) {
+  const doNotContact = ['suppressed', 'bounced'].includes(prospect.state);
+  const crmStatus = doNotContact ? (prospect.state === 'suppressed' ? 'Closed' : 'Lost') : paymentReceipt ? 'Paid Customer' : ({
     prospect: 'Lead', verified: 'Lead', drafted: 'Lead', eligible: 'Lead',
     sent: 'Warm - Waiting', replied: 'Warm - Discovery', bounced: 'Lost',
     failed: 'Lost', suppressed: 'Closed',
   }[prospect.state] || 'Lead');
-  const nextBestAction = paymentReceipt
-    ? 'Activate the customer, deliver value, and capture proof/outcome. Do not schedule a sales follow-up because payment occurred.'
+  const nextBestAction = doNotContact ? 'Do not contact.' : paymentReceipt
+    ? 'Activate the customer after verifying current billing status, deliver value, and capture proof/outcome. Do not schedule a sales follow-up because payment occurred.'
     : ({
       sent: 'Wait for reply or a genuinely new material reason to contact. Do not schedule an automatic sales follow-up.',
       replied: 'Continue discovery from the customer reply.',
@@ -95,6 +108,7 @@ function recordFor(prospect, event, now) {
     created: prospect.created_at,
     updated: now,
     canonicalEventId: event.id,
+    ...((paymentReceipt || doNotContact) ? { nextFollowUp: '' } : {}),
     ...(paymentReceipt ? {
       lastPaymentAmountCents: paymentReceipt.amountCents,
       lastPaymentAmount: paymentReceipt.amount,
@@ -136,7 +150,7 @@ async function projectPendingCrm(db, options = {}) {
     try {
       if (!(prospect && event)) throw new Error('Projection references missing canonical data');
       const now = new Date().toISOString();
-      const response = await write({ records: [recordFor(prospect, event, now)], touches: [touchFor(prospect, event, now)] }, writeOptions);
+      const response = await write({ records: [recordFor(prospect, event, now, latestPaymentReceipt(db, prospect.id))], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
       if (response?.records !== 1 || response?.touches !== 1) {
         throw new Error('CRM projection incomplete: expected one record and one touch receipt');
