@@ -88,7 +88,7 @@ function openLedger(options = {}) {
   return db;
 }
 
-function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
+function reserveDeliveryAttempt(db, { attemptId, prospectId, quota } = {}) {
   const key = normalize(attemptId);
   const prospect = normalize(prospectId);
   if (!key || !prospect) throw new Error('attemptId and prospectId are required');
@@ -105,8 +105,24 @@ function reserveDeliveryAttempt(db, { attemptId, prospectId } = {}) {
     }
     // Check eligibility under the same write lock as the reservation, before
     // invoking any sender. Existing keys remain readable for reconciliation.
-    const current = db.prepare('SELECT state FROM prospects WHERE id = ?').get(prospect);
+    const current = db.prepare('SELECT state, campaign_id FROM prospects WHERE id = ?').get(prospect);
     if (!current || current.state !== 'eligible') throw new Error('Prospect is not eligible for delivery');
+    // Pending or ambiguous deliveries consume capacity until reconciled, even
+    // across UTC midnight. Check both limits under the reservation write lock.
+    if (quota !== undefined) {
+      const { dailyLimit, campaignLimit } = quota;
+      if (![dailyLimit, campaignLimit].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        throw new Error('Invalid delivery quota');
+      }
+      const day = new Date();
+      day.setUTCHours(0, 0, 0, 0);
+      const dailyUsed = db.prepare("SELECT COUNT(*) AS total FROM delivery_attempts WHERE status = 'in_flight' OR (status = 'acknowledged' AND updated_at >= ?)").get(day.toISOString()).total;
+      const campaignUsed = db.prepare("SELECT COUNT(*) AS total FROM delivery_attempts d JOIN prospects p ON p.id = d.prospect_id WHERE p.campaign_id = ? AND d.status IN ('in_flight','acknowledged')").get(current.campaign_id).total;
+      if (dailyUsed >= dailyLimit || campaignUsed >= campaignLimit) {
+        db.exec('COMMIT');
+        return { blocked: true, reason: 'quota exhausted', dailyUsed, campaignUsed };
+      }
+    }
     const now = new Date().toISOString();
     const attempt = {
       id: randomUUID(), attempt_key: key, prospect_id: prospect, status: 'in_flight',

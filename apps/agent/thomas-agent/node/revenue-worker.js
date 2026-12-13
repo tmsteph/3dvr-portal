@@ -73,8 +73,11 @@ async function deliverCandidate(db, options = {}) {
   }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
-  const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
-  const campaignLimit = Number.parseInt(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT || '10', 10);
+  const dailyLimit = Number(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT ?? '1');
+  const campaignLimit = Number(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT ?? '10');
+  if (![dailyLimit, campaignLimit].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    return { attempted: 0, sends: 0, error: 'Invalid delivery quota' };
+  }
   const dailySent = acknowledgedDeliveryCount(db, { since: startOfUtcDay.toISOString() });
   const campaignSent = acknowledgedDeliveryCount(db, { since: '1970-01-01T00:00:00.000Z', campaignId: candidate.campaignId || 'market-research' });
   if (dailySent >= dailyLimit || campaignSent >= campaignLimit) {
@@ -86,11 +89,12 @@ async function deliverCandidate(db, options = {}) {
   }
   const result = await deliverProspect(
     db,
-    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
+    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId, quota: { dailyLimit, campaignLimit } },
     () => options.send(candidate),
   );
+  if (result.blocked) return { attempted: 0, sends: 0, reason: result.reason, dailyUsed: result.dailyUsed, campaignUsed: result.campaignUsed };
   return {
-    attempted: 1,
+    attempted: result.replayed ? 0 : 1,
     sends: !result.error && !result.replayed && result.attempt?.status === 'acknowledged' &&
       result.attempt.message_id && result.attempt.transport ? 1 : 0,
     prospectId: prepared.prospect.id,

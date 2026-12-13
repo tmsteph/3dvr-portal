@@ -161,3 +161,37 @@ test('receipt persistence failure rolls back sent state and CRM event, quarantin
     assert.equal(calls, 1);
   } finally { value.close(); }
 });
+
+test('atomic quota includes outstanding reservations across separate worker connections', async () => {
+  const value = fixture();
+  const filePath = value.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
+  const other = openLedger({ filePath });
+  try {
+    const p = createProspect(other, { name: 'Beta', contact: 'beta@example.test' }).prospect;
+    transitionProspect(other, { prospectId: p.id, toState: 'verified', idempotencyKey: 'beta-v' });
+    transitionProspect(other, { prospectId: p.id, toState: 'eligible', idempotencyKey: 'beta-e' });
+    const quota = { dailyLimit: 1, campaignLimit: 10 };
+    let calls = 0;
+    let release;
+    const receipt = new Promise(resolve => { release = resolve; });
+    const first = deliverProspect(value.db, { prospectId: value.prospect.id, attemptId: 'quota-a', quota }, async () => {
+      calls++;
+      return receipt;
+    });
+    try {
+      const second = await deliverProspect(other, { prospectId: p.id, attemptId: 'quota-b', quota }, async () => { calls++; return { acknowledged: true, messageId: 'beta', transport: 'test' }; });
+      assert.equal(second.blocked, true);
+      assert.equal(second.reason, 'quota exhausted');
+      assert.equal(calls, 1);
+      assert.equal(other.prepare('SELECT COUNT(*) AS total FROM delivery_attempts').get().total, 1);
+    } finally {
+      release({ acknowledged: true, messageId: 'alpha', transport: 'test' });
+      await first;
+    }
+    const campaign = await deliverProspect(other, { prospectId: p.id, attemptId: 'quota-c', quota: { dailyLimit: 10, campaignLimit: 1 } }, async () => { calls++; });
+    assert.equal(campaign.blocked, true);
+    assert.equal(calls, 1);
+    await assert.rejects(deliverProspect(other, { prospectId: p.id, attemptId: 'quota-invalid', quota: { dailyLimit: NaN, campaignLimit: 10 } }, async () => { calls++; }), /Invalid delivery quota/);
+    assert.equal(calls, 1);
+  } finally { other.close(); value.close(); }
+});
