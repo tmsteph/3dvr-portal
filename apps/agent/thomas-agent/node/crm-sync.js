@@ -99,6 +99,9 @@ function contactIdentity(value = {}) {
 }
 
 function contactsMatch(left = {}, right = {}) {
+  const leftEmail = normalizeEmail(left.contact || left.email);
+  const rightEmail = normalizeEmail(right.contact || right.email);
+  if (leftEmail && rightEmail) return leftEmail === rightEmail;
   if (contactIdentity(left) === contactIdentity(right)) return true;
   const leftName = normalizeLower(left.name);
   const rightName = normalizeLower(right.name);
@@ -355,7 +358,8 @@ function buildCrmSyncPayload({
 
   const touches = records.map((record) => buildLeadTouch(byId.get(record.id).lead, record, { now }));
   for (const entry of outreach) {
-    const match = byIdentity.get(contactIdentity(entry)) || byName.get(normalizeLower(entry.name));
+    const fallback = byName.get(normalizeLower(entry.name));
+    const match = byIdentity.get(contactIdentity(entry)) || (fallback && contactsMatch(entry, fallback.lead) ? fallback : null);
     if (!match) continue;
     touches.push(buildOutreachTouch(entry, match.record, { now }));
   }
