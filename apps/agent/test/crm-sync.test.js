@@ -384,3 +384,24 @@ test('ambiguous name-only outreach never updates either contact even with a prev
   assert.ok(outreachOnly.records.every(record => record.replyCount === 0));
   assert.equal(outreachOnly.touches.filter(touch => touch.touchType === 'reply-received').length, 0);
 });
+
+test('outreach-only form history uses one CRM slot per site before applying the preview limit', () => {
+  const first = {
+    name: 'Synthetic Studio', site: 'https://studio.example',
+    contact: 'https://studio.example/contact', variant: 'route=form',
+    status: 'submitted', timestamp: '2026-12-10T00:00:00Z',
+  };
+  const reply = { ...first, status: 'replied', timestamp: '2026-12-11T00:00:00Z' };
+  const other = { ...first, name: 'Other Studio', site: 'https://other.example',
+    contact: 'https://other.example/contact', timestamp: '2026-12-12T00:00:00Z' };
+  const now = '2026-12-14T00:00:00Z';
+  const payload = buildCrmSyncPayload({ outreach: [first, reply, other], now, limit: 2 });
+  assert.equal(payload.records.length, 2);
+  assert.equal(payload.records[1].name, 'Other Studio');
+  assert.equal(new Set(payload.records.map(record => record.id)).size, 2);
+  assert.equal(payload.touches.length, 5);
+  assert.equal(new Set(payload.touches.map(touch => touch.id)).size, 5);
+  assert.equal(payload.records[0].replyCount, 1);
+  const failedFirst = buildCrmSyncPayload({ outreach: [{ ...first, status: 'failed' }, reply, other], now, limit: 2 });
+  assert.equal(failedFirst.records[1].name, 'Other Studio');
+});
