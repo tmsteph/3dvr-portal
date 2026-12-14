@@ -38,6 +38,7 @@ jobs:
 
       - name: Run market pulse
         run: |
+          set -o pipefail
           mkdir -p artifacts/market-pulse
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
             npm run market:pulse -- --dry-run --json | tee artifacts/market-pulse/latest.json
@@ -46,6 +47,7 @@ jobs:
           fi
 
       - name: Upload market pulse artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: market-pulse-${{ github.run_id }}

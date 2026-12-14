@@ -57,6 +57,8 @@ jobs:
         env:
           AUTO_MERGE_INPUT: ${{ inputs.auto_merge || 'true' }}
         run: |
+          set -o pipefail
+          status=0
           mkdir -p artifacts/money-printer-self-improve
           auto_merge_flag=""
           if [ "$AUTO_MERGE_INPUT" = "true" ]; then
@@ -71,8 +73,9 @@ jobs:
             --check-interval 10 \
             --evidence-dir .money-printer/evidence \
             --title "Money Printer guarded experiment execution" \
-            --json | tee "$operator_output"
+            --json | tee "$operator_output" || status=$?
           cp "$operator_output" artifacts/money-printer-self-improve/latest.json
+          exit "$status"
 
       - name: Collect operator reports
         if: always()
