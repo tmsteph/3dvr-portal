@@ -286,7 +286,7 @@ function buildLeadTouch(lead, record, options = {}) {
 
 function buildOutreachTouch(entry, record, options = {}) {
   const now = normalizeText(options.now) || new Date().toISOString();
-  const status = normalizeLower(entry.status) || 'sent';
+  const status = normalizeLower(entry.status) || 'unknown';
   const kind = normalizeLower(entry.kind) || 'message';
   const id = `touch-agent-outreach-${stableHash([
     entry.timestamp,
