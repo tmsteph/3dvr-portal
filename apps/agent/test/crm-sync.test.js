@@ -356,3 +356,31 @@ test('CRM latest outreach metadata uses real chronological order and excludes in
   assert.equal(record([invalid]).lastMessageSubject, undefined);
   assert.equal(record([invalid]).nextFollowUp, '');
 });
+
+test('ambiguous name-only outreach never updates either contact even with a preview limit', () => {
+  const one = { name: 'Shared Studio', contact: 'one@one.example', status: 'new' };
+  const two = { ...one, contact: 'two@two.example' };
+  const reply = { name: one.name, status: 'replied', timestamp: '2026-12-13T00:00:00Z' };
+  const now = '2026-12-13T01:00:00Z';
+  const full = buildCrmSyncPayload({ leads: [one, two], outreach: [reply], now });
+  assert.equal(full.records.length, 2);
+  assert.ok(full.records.every(record => record.status === 'Lead' && record.replyCount === undefined));
+  assert.equal(full.touches.length, 2);
+  const limited = buildCrmSyncPayload({ leads: [one, two], outreach: [reply], limit: 1, now });
+  assert.equal(limited.records[0].status, 'Lead');
+  assert.equal(limited.touches.length, 1);
+  const unique = buildCrmSyncPayload({ leads: [one], outreach: [reply], now });
+  assert.equal(unique.records[0].replyCount, 1);
+  const explicit = buildCrmSyncPayload({ leads: [one, two], outreach: [reply, { ...reply, contact: two.contact }], now });
+  assert.equal(explicit.records[0].replyCount, undefined);
+  assert.equal(explicit.records[1].replyCount, 1);
+  assert.equal(explicit.touches.filter(touch => touch.touchType === 'reply-received').length, 1);
+  const outreachOnly = buildCrmSyncPayload({ outreach: [
+    { ...one, status: 'sent', timestamp: '2026-12-12T00:00:00Z' },
+    { ...two, status: 'sent', timestamp: '2026-12-12T00:00:00Z' },
+    reply,
+  ], now });
+  assert.equal(outreachOnly.records.length, 2);
+  assert.ok(outreachOnly.records.every(record => record.replyCount === 0));
+  assert.equal(outreachOnly.touches.filter(touch => touch.touchType === 'reply-received').length, 0);
+});
