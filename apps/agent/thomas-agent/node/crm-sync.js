@@ -121,12 +121,19 @@ function leadFromOutreachEntry(entry = {}) {
   };
 }
 
+function latestDated(events) {
+  return events.reduce((best, event) => {
+    const time = Date.parse(event.timestamp);
+    return Number.isFinite(time) && (!best || time >= Date.parse(best.timestamp)) ? event : best;
+  }, null);
+}
+
 function mergeOutreachIntoLead(lead, entries = []) {
   const relevant = entries.filter(entry => contactsMatch(entry, lead));
   if (!relevant.length) return lead;
   const successful = relevant.filter(entry => ['sent', 'submitted', 'replied'].includes(normalizeLower(entry.status)));
   const replied = relevant.filter(entry => normalizeLower(entry.status) === 'replied');
-  const latest = (successful.length ? successful : relevant).slice().sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || ''))).pop();
+  const latest = latestDated(successful.length ? successful : relevant);
   return {
     ...lead,
     status: replied.length ? 'replied' : successful.length ? 'contacted' : lead.status,
@@ -368,18 +375,15 @@ function buildCrmSyncPayload({
     const entries = outreach.filter(entry => contactsMatch(entry, record));
     const successful = entries.filter(entry => ['sent', 'submitted'].includes(normalizeLower(entry.status)));
     const replies = entries.filter(entry => normalizeLower(entry.status) === 'replied');
-    const latest = entries.slice().sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || ''))).pop();
-    if (!latest) continue;
-    const latestDated = (events) => events.reduce((best, event) => {
-      const time = Date.parse(event.timestamp);
-      return Number.isFinite(time) && (!best || time >= Date.parse(best.timestamp)) ? event : best;
-    }, null);
+    const latest = latestDated(entries);
+    if (!entries.length) continue;
     const lastSent = latestDated(successful);
     const lastReply = latestDated(replies);
     record.lastContacted = lastSent ? isoDate(lastSent.timestamp, new Date(now)) : record.lastContacted;
     record.lastTouchType = replies.length ? 'reply-received' : successful.length ? 'outreach-sent' : 'outreach-failed';
     record.replyCount = replies.length;
     record.lastReplyAt = lastReply?.timestamp || '';
+    if (!latest) continue;
     record.lastCampaign = normalizeText(latest.campaignId || latest.experiment || latest.experimentId);
     record.lastVariant = normalizeText(latest.variant);
     record.lastMessageSubject = normalizeText(latest.subject);
