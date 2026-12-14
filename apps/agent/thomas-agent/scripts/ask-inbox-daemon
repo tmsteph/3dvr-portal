@@ -79,6 +79,13 @@ is_running() {
 
 case "${1:-}" in
   start)
+    umask 077
+    exec 9>"$STATE_DIR/start.lock"
+    flock -n 9 || { echo 'Concurrent inbox startup refused.' >&2; exit 1; }
+    if [[ -e "$STATE_DIR/start.pending" ]]; then
+      echo 'Previous inbox startup unresolved; retry refused.' >&2
+      exit 1
+    fi
     if is_running; then
       if [[ "$effective_mode" == observe-only ]]; then
         echo 'Existing inbox daemon mode unverified; observe-only launch refused.' >&2
@@ -92,13 +99,16 @@ case "${1:-}" in
       exit 0
     fi
 
+    ack_dir=$(mktemp -d "$STATE_DIR/ack.XXXXXXXX")
+    ack_file="$ack_dir/ready"
+    printf '%s\n' "$ack_dir" > "$STATE_DIR/start.pending"
     if command -v tmux >/dev/null 2>&1; then
       # Pass the effective intent as arguments, not inherited tmux variables.
       # Re-check it after the child reloads configuration.
-      printf -v launch_q '%q ' bash -c '
+      expected_pid=$(tmux new-session -d -s "$TMUX_SESSION" -P -F '#{pane_pid}' /bin/bash -c '
         set -euo pipefail
         readonly config_file="$1" worker_root="$2" worker_log="$3"
-        readonly expected_mode="$4" expected_owner="$5"
+        readonly expected_mode="$4" expected_owner="$5" ready_file="$6"
         exec >>"$worker_log" 2>&1
         unset THREEDVR_ENV_LOADED
         export THREEDVR_CONFIG_FILE="$config_file"
@@ -111,15 +121,30 @@ case "${1:-}" in
           exit 1
         fi
         cd "$worker_root"
-        exec node "$worker_root/node/inbox-monitor-loop.js"
-      ' bash "$CONFIG_FILE" "$ROOT" "$LOG_FILE" "$effective_mode" "$effective_owner"
-      tmux new-session -d -s "$TMUX_SESSION" "$launch_q"
-      echo "Started event-driven inbox daemon in tmux session $TMUX_SESSION. Log: $LOG_FILE"
+        exec node "$worker_root/node/inbox-monitor-loop.js" --startup-ready-file "$ready_file"
+      ' bash "$CONFIG_FILE" "$ROOT" "$LOG_FILE" "$effective_mode" "$effective_owner" "$ack_file" 9>&-)
+
     else
-      setsid node "$ROOT/node/inbox-monitor-loop.js" >>"$LOG_FILE" 2>&1 &
-      echo "$!" > "$PID_FILE"
-      echo "Started event-driven inbox daemon (pid $!). Log: $LOG_FILE"
+      setsid node "$ROOT/node/inbox-monitor-loop.js" --startup-ready-file "$ack_file" >>"$LOG_FILE" 2>&1 9>&- &
+      expected_pid=$!
+      printf '%s\n' "$expected_pid" > "$PID_FILE"
     fi
+    for ((attempt=0; attempt<150; attempt++)); do
+      if [[ -f "$ack_file" ]]; then
+        read -r acknowledged_pid < "$ack_file"
+        if [[ "$acknowledged_pid" =~ ^[1-9][0-9]*$ && "$acknowledged_pid" == "$expected_pid" ]] && kill -0 "$expected_pid" 2>/dev/null; then
+          rm -f "$STATE_DIR/start.pending"
+          echo "Inbox startup acknowledged (pid $expected_pid). Log: $LOG_FILE"
+          exit 0
+        fi
+        echo 'Inbox startup acknowledgment identity mismatch; retry refused.' >&2
+        exit 1
+      fi
+      if ! kill -0 "$expected_pid" 2>/dev/null; then break; fi
+      sleep 0.1
+    done
+    echo 'Inbox startup not acknowledged; retry refused.' >&2
+    exit 1
     ;;
   stop)
     if ! is_running; then
