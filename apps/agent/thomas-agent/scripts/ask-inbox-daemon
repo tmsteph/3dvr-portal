@@ -77,12 +77,16 @@ is_running() {
   kill -0 "$pid" 2>/dev/null
 }
 
+startup_pending() {
+  [[ -e "$STATE_DIR/start.pending" || -L "$STATE_DIR/start.pending" ]]
+}
+
 case "${1:-}" in
   start)
     umask 077
     exec 9>"$STATE_DIR/start.lock"
     flock -n 9 || { echo 'Concurrent inbox startup refused.' >&2; exit 1; }
-    if [[ -e "$STATE_DIR/start.pending" ]]; then
+    if startup_pending; then
       echo 'Previous inbox startup unresolved; retry refused.' >&2
       exit 1
     fi
@@ -163,6 +167,12 @@ case "${1:-}" in
     fi
     ;;
   status)
+    # An existing PID/session is not an attestation of acknowledged startup.
+    # Never clear the fence or infer worker/descendant exclusion from status.
+    if startup_pending; then
+      echo "Inbox startup unresolved; retry refused pending reconciliation." >&2
+      exit 2
+    fi
     if is_running; then
       if command -v tmux >/dev/null 2>&1; then
         echo "Inbox daemon running in tmux session $TMUX_SESSION (IMAP IDLE)."
