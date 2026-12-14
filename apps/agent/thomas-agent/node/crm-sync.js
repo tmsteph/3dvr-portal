@@ -102,7 +102,11 @@ function contactsMatch(left = {}, right = {}) {
   const leftEmail = normalizeEmail(left.contact || left.email);
   const rightEmail = normalizeEmail(right.contact || right.email);
   if (leftEmail && rightEmail) return leftEmail === rightEmail;
-  if (contactIdentity(left) === contactIdentity(right)) return true;
+  const leftIdentity = contactIdentity(left);
+  const rightIdentity = contactIdentity(right);
+  if (leftIdentity === rightIdentity) return true;
+  // Distinct explicit contacts must never match by display name alone.
+  if (!leftIdentity.startsWith('name:') && !rightIdentity.startsWith('name:')) return false;
   const leftName = normalizeLower(left.name);
   const rightName = normalizeLower(right.name);
   return Boolean(leftName && rightName && leftName === rightName);
@@ -388,7 +392,8 @@ function buildCrmSyncPayload({
   }
 
   for (const record of records) {
-    const entries = outreach.filter(entry => contactsMatch(entry, record));
+    // The projected record does not carry the source site's identity.
+    const entries = outreach.filter(entry => contactsMatch(entry, byId.get(record.id).lead));
     const successful = entries.filter(entry => ['sent', 'submitted'].includes(normalizeLower(entry.status)));
     const replies = entries.filter(entry => normalizeLower(entry.status) === 'replied');
     const latest = latestDated(entries);
