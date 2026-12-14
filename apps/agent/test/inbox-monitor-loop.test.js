@@ -136,10 +136,10 @@ function startupFixture(mode, { env = {}, oauthEmail = '3dvr.tech@gmail.com', fa
     console: { log() {}, error() {} },
     setTimeout, clearTimeout,
   });
-  return { ...module.exports, calls, fixtureWatch: callback => module.exports.fixtureWatch(reason => {
+  return { ...module.exports, calls, fixtureWatch: (callback, onReady) => module.exports.fixtureWatch(reason => {
     callback(reason);
     finishConnection();
-  }) };
+  }, onReady) };
 }
 
 test('observe-only fences startup, new mail, reconnect and direct subprocess calls', async () => {
@@ -443,5 +443,44 @@ test('mailbox events are fenced before readiness and after close in both startup
       else await result;
       assert.deepEqual(events, failure ? [] : ['startup', 'new-message'], mode + ' failure=' + failure);
     }
+  }
+});
+
+test('startup acknowledgment is atomic, exclusive and emitted once', () => {
+  const { makeStartupAcknowledgment } = require('../thomas-agent/node/inbox-monitor-loop');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'inbox-ack-'));
+  try {
+    const target = path.join(dir, 'ready');
+    const acknowledge = makeStartupAcknowledgment(target);
+    assert.equal(fs.existsSync(target), false);
+    acknowledge();
+    assert.equal(fs.readFileSync(target, 'utf8'), String(process.pid) + '\n');
+    assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+    acknowledge();
+    assert.throws(makeStartupAcknowledgment(target), /EEXIST/);
+    assert.deepEqual(fs.readdirSync(dir), ['ready']);
+    assert.throws(() => makeStartupAcknowledgment('relative'), /absolute/);
+    makeStartupAcknowledgment()();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('startup acknowledgment happens after usable mailbox lock and before processing', async () => {
+  const env = { THREEDVR_INBOX_OBSERVE_OWNER: '3dvr.tech@gmail.com' };
+  for (const mode of ['live', 'observe-only']) {
+    for (const failure of ['connect', 'lock', 'closed', 'unusable', '']) {
+      const fixture = startupFixture(mode, { env, failure });
+      const sequence = [];
+      const result = fixture.fixtureWatch(() => sequence.push('process'), () => {
+        assert.equal(fixture.calls.at(-1).command, 'fixture-lock');
+        sequence.push('ack');
+      });
+      if (failure) await assert.rejects(result);
+      else await result;
+      assert.deepEqual(sequence, failure ? [] : ['ack', 'process']);
+    }
+    const fixture = startupFixture(mode, { env });
+    await assert.rejects(fixture.fixtureWatch(() => assert.fail('processing after ack failure'), () => {
+      throw new Error('fixture ack failed');
+    }), /fixture ack failed/);
   }
 });

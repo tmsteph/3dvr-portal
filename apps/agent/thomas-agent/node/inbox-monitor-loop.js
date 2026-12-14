@@ -177,7 +177,27 @@ function makeProcessor({
   };
 }
 
-async function watchConnection(processInbox) {
+// The launcher supplies a fresh private attempt directory, never a config value.
+function makeStartupAcknowledgment(file) {
+  if (!file) return () => {};
+  if (!path.isAbsolute(file)) throw new Error('Startup acknowledgment path must be absolute');
+  const fs = require('fs');
+  let published = false;
+  return () => {
+    if (published) return;
+    const temporary = file + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temporary, String(process.pid) + '\n', { flag: 'wx', mode: 0o600 });
+    try {
+      // A hard link publishes a complete record atomically without replacing stale evidence.
+      fs.linkSync(temporary, file);
+      published = true;
+    } finally {
+      fs.unlinkSync(temporary);
+    }
+  };
+}
+
+async function watchConnection(processInbox, onReady = () => {}) {
   const { user, auth } = await resolveImapAuth();
   const client = new ImapFlow({
     host: DEFAULT_IMAP_HOST,
@@ -223,6 +243,7 @@ async function watchConnection(processInbox) {
 
     // Catch anything that arrived while the worker was stopped before waiting for
     // the next server notification.
+    onReady();
     ready = true;
     processInbox('startup');
 
@@ -244,13 +265,13 @@ async function watchConnection(processInbox) {
   }
 }
 
-async function main({ watch = watchConnection, wait = sleep, processInbox = makeProcessor() } = {}) {
+async function main({ watch = watchConnection, wait = sleep, processInbox = makeProcessor(), onReady = () => {} } = {}) {
   // The single-flight processor belongs to the daemon, not an IMAP connection.
   // Reconnecting must not launch another copy while the old cycle is running.
   let backoffMs = RECONNECT_MIN_MS;
   while (true) {
     try {
-      await watch(processInbox);
+      await watch(processInbox, onReady);
       backoffMs = RECONNECT_MIN_MS;
     } catch (error) {
       console.error(`[inbox-monitor-loop] connection failed: ${error.message || error}`);
@@ -263,10 +284,14 @@ async function main({ watch = watchConnection, wait = sleep, processInbox = make
 }
 
 if (require.main === module) {
-  main().catch((error) => {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== '--startup-ready-file' || !args[1])) {
+    throw new Error('Invalid inbox monitor startup arguments');
+  }
+  main({ onReady: makeStartupAcknowledgment(args[1]) }).catch((error) => {
     console.error(error.message || error);
     process.exit(1);
   });
 }
 
-module.exports = { makeProcessor, main };
+module.exports = { makeProcessor, main, makeStartupAcknowledgment };
