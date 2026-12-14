@@ -349,7 +349,7 @@ function buildCrmSyncPayload({
     normalizeText(entry.contact || entry.email || entry.site || entry.link)
     || (identitiesByName.get(normalizeLower(entry.name))?.size || 0) < 2
   );
-  const seenOutreachEmails = new Set();
+  const seenOutreachIdentities = new Set();
   const outreachOnlyLeads = outreach
     .filter(entry => normalizeText(entry.name) || normalizeText(entry.contact))
     .filter(entry => normalizeText(entry.contact) || normalizeText(entry.site))
@@ -357,10 +357,11 @@ function buildCrmSyncPayload({
     .map(leadFromOutreachEntry)
     .filter(lead => shouldSyncLeadToCrm(lead, { includeAll }))
     .filter(lead => {
-      const email = normalizeEmail(lead.contact);
-      if (!email) return true;
-      if (seenOutreachEmails.has(email)) return false;
-      seenOutreachEmails.add(email);
+      // A site-based lead already has one CRM identity, just like email.
+      const identity = contactIdentity(lead);
+      if (identity.startsWith('name:')) return true;
+      if (seenOutreachIdentities.has(identity)) return false;
+      seenOutreachIdentities.add(identity);
       return true;
     });
   const qualifiedLeads = [
