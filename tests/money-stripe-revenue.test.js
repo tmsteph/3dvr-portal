@@ -32,14 +32,14 @@ test('summarizeStripeRevenue attributes paid checkouts and calculates MRR', () =
       { id: 'plink_upgrade', url: 'https://buy.stripe.com/upgrade', metadata: { offer: 'website-upgrade' } },
     ],
     sessions: [
-      { payment_status: 'paid', amount_total: 500, client_reference_id: 'money-run-1__free-page-starter', payment_link: 'plink_upgrade', created: 10 },
-      { payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 },
+      { id: 'cs_test_1', currency: 'usd', payment_status: 'paid', amount_total: 500, client_reference_id: 'money-run-1__free-page-starter', payment_link: 'plink_upgrade', created: 10 },
+      { id: 'cs_test_2', currency: 'usd', payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 },
       { payment_status: 'unpaid', amount_total: 9900, payment_link: 'plink_upgrade', created: 30 },
     ],
     subscriptions: [
       {
-        status: 'active',
-        items: { data: [{ quantity: 1, price: { unit_amount: 2000, recurring: { interval: 'month', interval_count: 1 } } }] },
+        id: 'sub_test_1', status: 'active',
+        items: { data: [{ id: 'si_test_1', quantity: 1, price: { currency: 'usd', unit_amount: 2000, recurring: { interval: 'month', interval_count: 1 } } }] },
       },
     ],
   });
@@ -54,8 +54,8 @@ test('summarizeStripeRevenue attributes paid checkouts and calculates MRR', () =
 test('summarizeStripeRevenue does not count arbitrary Stripe client references as autopilot attribution', () => {
   const result = summarizeStripeRevenue({
     sessions: [
-      { payment_status: 'paid', amount_total: 10000, client_reference_id: 'portal-user-public-key', created: 10 },
-      { payment_status: 'paid', amount_total: 500, client_reference_id: 'money-run-2__free-page-starter', created: 20 }
+      { id: 'cs_test_3', currency: 'usd', payment_status: 'paid', amount_total: 10000, client_reference_id: 'portal-user-public-key', created: 10 },
+      { id: 'cs_test_4', currency: 'usd', payment_status: 'paid', amount_total: 500, client_reference_id: 'money-run-2__free-page-starter', created: 20 }
     ]
   });
 
@@ -71,7 +71,7 @@ test('collectStripeRevenueHints reads recent Stripe sessions, links, and subscri
     checkout: {
       sessions: {
         async list() {
-          return { data: [{ payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 }] };
+          return { data: [{ id: 'cs_test_5', currency: 'usd', payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 }] };
         },
       },
     },
@@ -93,4 +93,39 @@ test('collectStripeRevenueHints reads recent Stripe sessions, links, and subscri
   assert.equal(result.paidCheckouts, 1);
   assert.equal(result.byOffer[0].offer, 'website-upgrade');
   assert.equal(result.byOffer[0].checkoutUrl, 'https://buy.stripe.com/upgrade');
+});
+
+test('checkout retries count once; ambiguous or non-USD rows fail closed', () => {
+  const checkout = { id: 'cs_replay', currency: 'usd', payment_status: 'paid', amount_total: 9900 };
+  const summary = summarizeStripeRevenue({ sessions: [checkout, { ...checkout }] });
+  assert.equal(summary.paidCheckouts, 1);
+  assert.equal(summary.grossRevenueCents, 9900);
+  assert.equal(summarizeStripeRevenue({ sessions: [checkout, { ...checkout, id: 'cs_second' }] }).paidCheckouts, 2);
+  for (const invalid of [
+    { ...checkout, amount_total: 100 }, { ...checkout, client_reference_id: 'money-run-1__website-upgrade' },
+    { ...checkout, payment_link: 'plink_other' }, { ...checkout, currency: 'jpy' },
+    { ...checkout, id: '' }, { ...checkout, amount_total: -1 }, { ...checkout, amount_total: 0.5 },
+    { ...checkout, amount_total: null }
+  ]) assert.throws(() => summarizeStripeRevenue({ sessions: [checkout, invalid] }));
+});
+
+test('subscription snapshots and items deduplicate, but invalid MRR evidence is rejected', () => {
+  const item = { id: 'si_1', quantity: 1, price: { currency: 'usd', unit_amount: 2000,
+    recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' } } };
+  const sub = { id: 'sub_1', status: 'active', items: { data: [item], has_more: false } };
+  const summarize = subscriptions => summarizeStripeRevenue({ subscriptions });
+  assert.equal(summarize([sub, { ...sub }]).monthlyRecurringRevenueCents, 2000);
+  assert.equal(summarize([sub, { ...sub }]).activeSubscribers, 1);
+  assert.equal(summarize([{ ...sub, items: { data: [item, { ...item }] } }]).monthlyRecurringRevenueCents, 2000);
+  assert.equal(summarize([sub, { ...sub, id: 'sub_2', items: { data: [{ ...item, id: 'si_2' }] } }]).monthlyRecurringRevenueCents, 4000);
+  for (const invalid of [
+    { ...sub, status: 'past_due' },
+    { ...sub, id: '' },
+    { ...sub, items: { data: [item], has_more: true } },
+    { ...sub, items: { data: [{ ...item, quantity: -1 }] } },
+    { ...sub, items: { data: [{ ...item, price: { ...item.price, currency: 'jpy' } }] } },
+    { ...sub, items: { data: [{ ...item, price: { ...item.price, recurring: { ...item.price.recurring, usage_type: 'metered' } } }] } },
+    { ...sub, id: 'sub_2' },
+    { ...sub, items: { data: [{ ...item, price: { ...item.price, unit_amount: 3000 } }] } }
+  ]) assert.throws(() => summarize([sub, invalid]));
 });

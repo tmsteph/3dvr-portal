@@ -58,13 +58,35 @@ function offerKeyFromPaymentLink(link = {}) {
   );
 }
 
+// Revenue hints are USD checkout/subscription samples, not a cash ledger.
+function newEvidence(seen, id, fingerprint, kind) {
+  const key = normalizeText(id);
+  if (!key) throw new Error('Missing Stripe ' + kind + ' identity.');
+  const value = JSON.stringify(fingerprint);
+  if (seen.has(key)) {
+    if (seen.get(key) !== value) throw new Error('Conflicting Stripe ' + kind + ' evidence.');
+    return false;
+  }
+  seen.set(key, value);
+  return true;
+}
+
 function monthlyCentsForItem(item = {}) {
   const price = item.price || {};
   const recurring = price.recurring || {};
-  const amount = Number(price.unit_amount ?? price.unit_amount_decimal ?? 0);
-  const quantity = Math.max(1, Number(item.quantity || 1));
-  const intervalCount = Math.max(1, Number(recurring.interval_count || 1));
-  if (!Number.isFinite(amount) || amount <= 0 || !recurring.interval) return 0;
+  const rawAmount = price.unit_amount ?? price.unit_amount_decimal;
+  const amount = Number(rawAmount);
+  const quantity = item.quantity;
+  const intervalCount = recurring.interval_count;
+  if (
+    price.currency !== 'usd'
+    || rawAmount == null || rawAmount === ''
+    || !Number.isFinite(amount) || amount < 0
+    || !Number.isSafeInteger(quantity) || quantity < 1
+    || !Number.isSafeInteger(intervalCount) || intervalCount < 1
+    || !['month', 'year', 'week', 'day'].includes(recurring.interval)
+    || recurring.usage_type === 'metered'
+  ) throw new Error('Unsupported Stripe recurring price evidence.');
 
   const gross = amount * quantity;
   if (recurring.interval === 'month') return Math.round(gross / intervalCount);
@@ -123,11 +145,19 @@ export function summarizeStripeRevenue({ sessions = [], paymentLinks = [], subsc
   let paidCheckouts = 0;
   let grossRevenueCents = 0;
   let attributedPaidCheckouts = 0;
+  const seenSessions = new Map();
 
   for (const session of sessions) {
     if (normalizeText(session?.payment_status).toLowerCase() !== 'paid') continue;
+    if (session.currency !== 'usd' || !Number.isSafeInteger(session.amount_total) || session.amount_total < 0) {
+      throw new Error('Unsupported Stripe checkout amount or currency.');
+    }
+    if (!newEvidence(seenSessions, session.id, [
+      session.amount_total, session.currency, paymentLinkId(session),
+      normalizeText(session.client_reference_id), Number(session.created || 0)
+    ], 'checkout')) continue;
     paidCheckouts += 1;
-    grossRevenueCents += Number(session?.amount_total || 0);
+    grossRevenueCents += session.amount_total;
 
     const reference = parseAutopilotReferenceId(session?.client_reference_id);
     const link = links.get(paymentLinkId(session));
@@ -140,12 +170,35 @@ export function summarizeStripeRevenue({ sessions = [], paymentLinks = [], subsc
 
   let monthlyRecurringRevenueCents = 0;
   let activeSubscribers = 0;
+  const seenSubscriptions = new Map();
+  const itemOwners = new Map();
   for (const subscription of subscriptions) {
-    if (!ACTIVE_SUBSCRIPTION_STATUSES.has(normalizeText(subscription?.status).toLowerCase())) continue;
-    activeSubscribers += 1;
-    for (const item of subscription?.items?.data || []) {
-      monthlyRecurringRevenueCents += monthlyCentsForItem(item);
+    const status = normalizeText(subscription?.status).toLowerCase();
+    if (!ACTIVE_SUBSCRIPTION_STATUSES.has(status)) continue;
+    if (!Array.isArray(subscription.items?.data) || subscription.items.has_more) {
+      throw new Error('Incomplete Stripe subscription item evidence.');
     }
+    const seenItems = new Map();
+    let subscriptionMrr = 0;
+    for (const item of subscription.items.data) {
+      const monthlyCents = monthlyCentsForItem(item);
+      const price = item.price;
+      if (!newEvidence(seenItems, item.id, [
+        price.currency, Number(price.unit_amount ?? price.unit_amount_decimal), item.quantity,
+        price.recurring.interval, price.recurring.interval_count, monthlyCents
+      ], 'subscription item')) continue;
+      const itemId = normalizeText(item.id);
+      const owner = normalizeText(subscription.id);
+      if (itemOwners.has(itemId) && itemOwners.get(itemId) !== owner) {
+        throw new Error('Conflicting Stripe subscription item owner.');
+      }
+      itemOwners.set(itemId, owner);
+      subscriptionMrr += monthlyCents;
+    }
+    const fingerprint = [...seenItems.entries()].sort(([a], [b]) => a.localeCompare(b));
+    if (!newEvidence(seenSubscriptions, subscription.id, [status, fingerprint], 'subscription')) continue;
+    activeSubscribers += 1;
+    monthlyRecurringRevenueCents += subscriptionMrr;
   }
 
   return {

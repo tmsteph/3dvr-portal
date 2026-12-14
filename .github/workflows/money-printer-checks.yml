@@ -8,9 +8,11 @@ on:
     paths:
       - 'money-printer/**'
       - 'src/money-printer/**'
+      - 'src/money/stripe-revenue.js'
       - 'scripts/money-printer-*.mjs'
       - 'ops/systemd/money-printer-*'
       - 'tests/money-printer-*.test.js'
+      - 'tests/money-stripe-revenue.test.js'
       - 'docs/*money-printer*'
       - 'docs/autonomous-business-learning-loop.md'
       - '.github/workflows/money-printer-checks.yml'
@@ -23,9 +25,11 @@ on:
     paths:
       - 'money-printer/**'
       - 'src/money-printer/**'
+      - 'src/money/stripe-revenue.js'
       - 'scripts/money-printer-*.mjs'
       - 'ops/systemd/money-printer-*'
       - 'tests/money-printer-*.test.js'
+      - 'tests/money-stripe-revenue.test.js'
       - 'docs/*money-printer*'
       - 'docs/autonomous-business-learning-loop.md'
       - '.github/workflows/money-printer-checks.yml'
@@ -53,6 +57,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify Stripe checkout and MRR evidence
+        run: node --test tests/money-stripe-revenue.test.js
 
       - name: Run browser-free Money Printer regression tests
         run: >-
