@@ -370,10 +370,16 @@ function buildCrmSyncPayload({
     const replies = entries.filter(entry => normalizeLower(entry.status) === 'replied');
     const latest = entries.slice().sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || ''))).pop();
     if (!latest) continue;
-    record.lastContacted = successful.length ? isoDate(latest.timestamp, new Date(now)) : record.lastContacted;
-    record.lastTouchType = replies.length ? 'reply-received' : 'outreach-sent';
+    const latestDated = (events) => events.reduce((best, event) => {
+      const time = Date.parse(event.timestamp);
+      return Number.isFinite(time) && (!best || time >= Date.parse(best.timestamp)) ? event : best;
+    }, null);
+    const lastSent = latestDated(successful);
+    const lastReply = latestDated(replies);
+    record.lastContacted = lastSent ? isoDate(lastSent.timestamp, new Date(now)) : record.lastContacted;
+    record.lastTouchType = replies.length ? 'reply-received' : successful.length ? 'outreach-sent' : 'outreach-failed';
     record.replyCount = replies.length;
-    record.lastReplyAt = replies.length ? replies[replies.length - 1].timestamp : '';
+    record.lastReplyAt = lastReply?.timestamp || '';
     record.lastCampaign = normalizeText(latest.campaignId || latest.experiment || latest.experimentId);
     record.lastVariant = normalizeText(latest.variant);
     record.lastMessageSubject = normalizeText(latest.subject);
