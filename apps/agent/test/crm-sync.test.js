@@ -322,3 +322,22 @@ test('different explicit emails with the same display name do not share CRM repl
   const legacy = buildCrmSyncPayload({ leads: [first], outreach: [{ ...second, contact: '', site: '' }], now });
   assert.equal(legacy.records[0].replyCount, 1);
 });
+
+test('CRM contact dates use successful sends and newest replies, not failed retries or input order', () => {
+  const contact = { name: 'Synthetic Studio', contact: 'owner@studio.example' };
+  const now = '2026-12-13T12:00:00Z';
+  const event = (status, timestamp) => ({ ...contact, status, timestamp });
+  const record = (outreach, leads = []) => buildCrmSyncPayload({ outreach, leads, now }).records[0];
+  assert.equal(record([
+    event('sent', '2026-12-09T12:00:00Z'), event('failed', '2026-12-12T12:00:00Z'),
+  ]).lastContacted, '2026-12-09');
+  assert.equal(record([
+    event('replied', '2026-12-12T12:00:00Z'), event('replied', '2026-12-10T12:00:00Z'),
+  ]).lastReplyAt, '2026-12-12T12:00:00Z');
+  assert.equal(record([
+    event('sent', '2026-12-12T01:00:00+08:00'), event('sent', '2026-12-11T23:00:00Z'),
+  ]).lastContacted, '2026-12-11');
+  assert.equal(record([event('failed', '2026-12-12T12:00:00Z')], [{ ...contact, status: 'new' }]).lastTouchType, 'outreach-failed');
+  assert.equal(record([event('sent', '2026-12-09T12:00:00Z')]).lastTouchType, 'outreach-sent');
+  assert.equal(record([event('replied', '2026-12-10T12:00:00Z')]).lastTouchType, 'reply-received');
+});
