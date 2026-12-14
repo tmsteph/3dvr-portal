@@ -405,3 +405,28 @@ test('outreach-only form history uses one CRM slot per site before applying the 
   const failedFirst = buildCrmSyncPayload({ outreach: [{ ...first, status: 'failed' }, reply, other], now, limit: 2 });
   assert.equal(failedFirst.records[1].name, 'Other Studio');
 });
+
+test('explicit different sites with a shared name never inherit another prospect reply', () => {
+  const first = { name: 'Shared Studio', link: 'https://one.example', contact: 'https://one.example/contact', variant: 'route=form', status: 'new' };
+  const reply = { name: first.name, site: 'https://two.example', contact: 'https://two.example/contact', variant: 'route=form', status: 'replied', timestamp: '2026-12-14T00:00:00Z' };
+  const now = '2026-12-14T01:00:00Z';
+  const full = buildCrmSyncPayload({ leads: [first], outreach: [reply], now });
+  assert.equal(full.records.length, 2);
+  assert.equal(full.records[0].status, 'Lead');
+  assert.equal(full.records[0].replyCount, undefined);
+  assert.equal(full.records[1].replyCount, 1);
+  const replyTouches = full.touches.filter(touch => touch.touchType === 'reply-received');
+  assert.equal(replyTouches.length, 1);
+  assert.equal(replyTouches[0].recordId, full.records[1].id);
+  const limited = buildCrmSyncPayload({ leads: [first], outreach: [reply], now, limit: 1 });
+  assert.equal(limited.touches.length, 1);
+  assert.equal(limited.records[0].replyCount, undefined);
+  const same = buildCrmSyncPayload({ leads: [first], outreach: [{ ...reply, site: first.link, contact: first.contact }], now });
+  assert.equal(same.records.length, 1);
+  assert.equal(same.records[0].replyCount, 1);
+  const legacy = buildCrmSyncPayload({ leads: [first], outreach: [{ ...reply, site: '', contact: '' }], now });
+  assert.equal(legacy.records[0].replyCount, 1);
+  const email = buildCrmSyncPayload({ leads: [{ ...first, contact: 'first@one.example' }], outreach: [reply], now });
+  assert.equal(email.records.length, 2);
+  assert.equal(email.records[0].replyCount, undefined);
+});
