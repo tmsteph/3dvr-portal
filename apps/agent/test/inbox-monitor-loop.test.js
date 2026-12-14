@@ -309,17 +309,16 @@ test('startup launch preserves observe-only intent across parent and tmux child 
   const owner = '3dvr.tech@gmail.com';
   try {
     const scripts = path.join(dir, 'scripts');
-    const state = path.join(dir, 'state');
     const bin = path.join(dir, 'bin');
     const fallback = path.join(dir, 'fallback');
-    for (const folder of [path.join(scripts, 'lib'), state, bin, fallback]) {
+    for (const folder of [path.join(scripts, 'lib'), bin, fallback]) {
       fs.mkdirSync(folder, { recursive: true });
     }
     for (const file of ['ask-inbox-daemon', 'lib/platform.sh']) {
       fs.copyFileSync(path.join(__dirname, '../thomas-agent/scripts', file), path.join(scripts, file));
     }
     const stub = (folder, name, source) => fs.writeFileSync(path.join(folder, name), source, { mode: 0o700 });
-    stub(bin, 'node', '#!/bin/bash\nprintf "NODE_MODE=%s OWNER=%s\\n" "$THREEDVR_INBOX_STARTUP_MODE" "$THREEDVR_INBOX_OBSERVE_OWNER"\n');
+    stub(bin, 'node', '#!/bin/bash\nset -eu\n[[ "$2" == --startup-ready-file ]]\nprintf "NODE_MODE=%s OWNER=%s\\n" "$THREEDVR_INBOX_STARTUP_MODE" "$THREEDVR_INBOX_OBSERVE_OWNER"\nprintf "%s\\n" "$$" > "$3.tmp"\n/bin/mv "$3.tmp" "$3"\n/bin/sleep 2\n');
     stub(bin, 'tmux', [
       '#!/bin/bash',
       'set -eu',
@@ -331,22 +330,35 @@ test('startup launch preserves observe-only intent across parent and tmux child 
       '    elif [[ "$TEST_CHILD_CONFIG" == owner ]]; then',
       '      printf "THREEDVR_INBOX_STARTUP_MODE=observe-only\\nTHREEDVR_INBOX_OBSERVE_OWNER=wrong@example.invalid\\n" > "$THREEDVR_CONFIG_FILE"',
       '    fi',
-      '    exec /bin/bash -c "$5";;',
+      '    shift 7',
+      '    if [[ "$TEST_CHILD_CONFIG" != none ]]; then',
+      '      # Exercise the actual child guard and propagate its exit.',
+      '      "$@" </dev/null >/dev/null 2>&1 &',
+      '      pid=$!',
+      '      # If the guard is broken, allow the ready child to be observed.',
+      '      /bin/sleep 0.2',
+      '      if kill -0 "$pid" 2>/dev/null; then printf "%s\\n" "$pid"; exit 0; fi',
+      '      wait "$pid"; exit $?;',
+      '    fi',
+      '    "$@" </dev/null >/dev/null 2>&1 &',
+      '    printf "%s\\n" "$!";;',
+
       '  *) exit 90;;',
       'esac',
       '',
     ].join('\n'));
     stub(fallback, 'setsid', '#!/bin/bash\nexec "$@"\n');
-    for (const util of ['bash', 'dirname', 'mkdir']) {
+    for (const util of ['bash', 'dirname', 'mkdir', 'flock', 'mktemp', 'rm', 'sleep', 'cat']) {
       const found = spawnSync('bash', ['-c', 'command -v "$1"', 'bash', util], { encoding: 'utf8' });
       assert.equal(found.status, 0, found.stderr);
       fs.symlinkSync(found.stdout.trim(), path.join(fallback, util));
     }
     fs.symlinkSync(path.join(bin, 'node'), path.join(fallback, 'node'));
     const configFile = path.join(dir, 'env');
-    const log = path.join(state, 'inbox-daemon.log');
     const pause = new Int32Array(new SharedArrayBuffer(4));
     const runCase = (lane, caller, assertedOwner, configMode, configOwner, childConfig, expected) => {
+      const state = fs.mkdtempSync(path.join(dir, 'state-'));
+      const log = path.join(state, 'inbox-daemon.log');
       const config = [];
       if (configMode !== undefined) config.push('THREEDVR_INBOX_STARTUP_MODE=' + configMode);
       if (configOwner !== undefined) config.push('THREEDVR_INBOX_OBSERVE_OWNER=' + configOwner);
@@ -376,6 +388,8 @@ test('startup launch preserves observe-only intent across parent and tmux child 
         }
         const expectedOwner = expected === 'observe-only' ? owner : '';
         assert.equal(fs.readFileSync(log, 'utf8').trim(), 'NODE_MODE=' + expected + ' OWNER=' + expectedOwner, context);
+        assert.match(result.stdout, /Inbox startup acknowledged/, context);
+        assert.equal(fs.existsSync(path.join(state, 'start.pending')), false, context);
       }
     };
     for (const lane of ['tmux', 'fallback']) {
