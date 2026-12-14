@@ -341,3 +341,18 @@ test('CRM contact dates use successful sends and newest replies, not failed retr
   assert.equal(record([event('sent', '2026-12-09T12:00:00Z')]).lastTouchType, 'outreach-sent');
   assert.equal(record([event('replied', '2026-12-10T12:00:00Z')]).lastTouchType, 'reply-received');
 });
+
+test('CRM latest outreach metadata uses real chronological order and excludes invalid dates', () => {
+  const base = { name: 'Synthetic Studio', contact: 'owner@studio.example', status: 'sent' };
+  const older = { ...base, timestamp: '2026-12-12T01:00:00+08:00', subject: 'older', nextFollowUp: '2026-12-15', variant: 'older' };
+  const newer = { ...base, timestamp: '2026-12-11T23:00:00Z', subject: 'newer', nextFollowUp: '2026-12-16', variant: 'newer' };
+  const invalid = { ...base, timestamp: 'not-a-date', subject: 'invalid', nextFollowUp: '2026-12-30', variant: 'invalid' };
+  const record = outreach => buildCrmSyncPayload({ outreach, now: '2026-12-13T12:00:00Z' }).records[0];
+  const mixed = record([older, newer, invalid]);
+  assert.equal(mixed.lastMessageSubject, 'newer');
+  assert.equal(mixed.nextFollowUp, '2026-12-16');
+  assert.equal(mixed.lastVariant, 'newer');
+  assert.equal(record([newer, older]).lastMessageSubject, 'newer');
+  assert.equal(record([invalid]).lastMessageSubject, undefined);
+  assert.equal(record([invalid]).nextFollowUp, '');
+});
