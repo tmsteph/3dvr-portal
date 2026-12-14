@@ -1,8 +1,8 @@
 import { isPrivateStaticPath } from './self-host-static-policy.mjs';
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import openAiSiteHandler from '../api/openai-site.js';
 import calendarProviderHandler from '../api/calendar/[provider].js';
 import { createUnifiedEmailHandler } from '../api/calendar/reminder-email.js';
@@ -51,8 +51,27 @@ const publicRequestProtection = createPublicRequestProtection({
     || (RELEASE_SHA ? '/opt/3dvr-portal-production/state/public-request-protection/limits.sqlite' : ':memory:')
 });
 const sourceFor = req => requestSource(req, { behindCaddy: true });
+// Explicit owned-service startup. Missing or rejected storage disables only
+// free-site intake; other mail routes remain available. No fallback to SMTP
+// without a durable reservation. The deployment must provision the private DB
+// and identify the parent of ALL release trees, not merely the active checkout.
+let privateFreeSiteStore;
+try {
+  const databasePath = process.env.PORTAL_FREE_SITE_INTAKE_DB;
+  const releaseRoot = process.env.PORTAL_FREE_SITE_RELEASE_ROOT;
+  if (!databasePath || !releaseRoot || !isAbsolute(releaseRoot)) throw new Error('Storage not configured');
+  const rel = relative(realpathSync(releaseRoot), realpathSync(ROOT));
+  if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) throw new Error('Release root mismatch');
+  const { openPrivateFreeSiteStore } = await import('../src/outreach/free-site-private-store.js');
+  privateFreeSiteStore = openPrivateFreeSiteStore({ databasePath, releaseRoot });
+} catch {
+  console.warn(JSON.stringify({ event: 'free-site-storage', ready: false }));
+}
+if (privateFreeSiteStore) console.info(JSON.stringify({ event: 'free-site-storage', ready: true }));
 const reminderEmailHandler = createUnifiedEmailHandler({
   freeSite: {
+    requireIntakeStore: true,
+    intakeStore: privateFreeSiteStore?.store,
     protection: publicRequestProtection,
     sourceFor,
     audit: (decision, fingerprint) => console.info(JSON.stringify({ event: 'free-site-intake', decision, ...fingerprint }))
@@ -438,7 +457,9 @@ const server = createServer(async (req, res) => {
       ref: RELEASE_REF,
       operatorApi: STANDBY_MODE ? 'standby' : 'native',
       organismRecall: STANDBY_MODE ? 'standby' : 'signed-owner',
-      standby: STANDBY_MODE
+      standby: STANDBY_MODE,
+      // Startup readiness only; never include storage paths or request data.
+      freeSiteStorageReady: Boolean(privateFreeSiteStore)
     });
   }
 
@@ -454,6 +475,7 @@ const server = createServer(async (req, res) => {
     const standbyBlocked = new Set([
       '/api/openai-site',
       '/api/calendar/reminder-email',
+      '/api/account-recovery-email',
       '/api/secrets-broker',
       '/api/secret-handoff',
       '/health',
