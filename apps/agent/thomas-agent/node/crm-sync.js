@@ -334,6 +334,21 @@ function buildCrmSyncPayload({
   limit = 0,
   includeAll = false,
 } = {}) {
+  // Legacy name-only entries cannot identify a person when multiple
+  // explicit identities share that name. Resolve against the full input,
+  // before applying a preview limit, and leave ambiguous rows in the log.
+  const identitiesByName = new Map();
+  for (const candidate of [...leads, ...outreach]) {
+    const name = normalizeLower(candidate.name);
+    const identity = contactIdentity(candidate);
+    if (!name || identity.startsWith('name:')) continue;
+    if (!identitiesByName.has(name)) identitiesByName.set(name, new Set());
+    identitiesByName.get(name).add(identity);
+  }
+  outreach = outreach.filter(entry =>
+    normalizeText(entry.contact || entry.email || entry.site || entry.link)
+    || (identitiesByName.get(normalizeLower(entry.name))?.size || 0) < 2
+  );
   const seenOutreachEmails = new Set();
   const outreachOnlyLeads = outreach
     .filter(entry => normalizeText(entry.name) || normalizeText(entry.contact))
