@@ -107,3 +107,30 @@ test('collects the latest workflow evidence from artifact directories', async ()
   assert.equal(evidence.signals.revenue_cents, 500);
   assert.equal(evidence.sources.analytics.available, false);
 });
+
+test('only positive well-formed recorded USD amounts count as paying outcomes', () => {
+  const fixtures = [
+    ['unpaid 500', 0], ['invoice 123', 0], ['$1,234.56', 123456],
+    ['$0.01', 1], ['5', 500], ['2.345', 0], ['1e3', 0], ['-3', 0],
+    ['90071992547410', 0], ['1,00', 0], ['active', 0], ['$0', 0]
+  ];
+  for (const [revenue, expected] of fixtures) {
+    const { signals } = deriveEvidence({ outcomes: [{
+      revenue, relationship: 'stranger', subscriptionStatus: 'active',
+      keepLiveDecision: 'unpaid'
+    }] });
+    assert.equal(signals.revenue_cents, expected, revenue);
+    assert.equal(signals.stranger_revenue_cents, expected, revenue);
+    assert.equal(signals.customers, Number(expected > 0), revenue);
+    assert.equal(signals.stranger_customers, Number(expected > 0), revenue);
+  }
+});
+
+test('non-payment status alone does not establish a paid milestone', () => {
+  const outcomes = ['active', 'paid', 'qualified', 'interested', 'unpaid', 'not a customer']
+    .map(status => ({ relationship: 'stranger', subscriptionStatus: status, keepLiveDecision: status }));
+  const { signals } = deriveEvidence({ outcomes });
+  assert.equal(signals.customers, 0);
+  assert.equal(signals.stranger_customers, 0);
+  assert.equal(signals.stranger_revenue_cents, 0);
+});
