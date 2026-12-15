@@ -54,7 +54,7 @@ describe('money-printer supervisor', () => {
     }
   });
 
-  it('reports auto-approved green operations when enabled', async () => {
+  it('health-only reports planned green operations without approving or executing them', async () => {
     const cwd = await createTempWorkspace();
     try {
       await addMoneyPrinterOperations(cwd, [{
@@ -65,15 +65,26 @@ describe('money-printer supervisor', () => {
         risk: 'green',
         payload: { title: 'Auto-approved green sprint task', body: 'Safe task issue.' }
       }]);
+      const operationsPath = path.join(cwd, '.money-printer', 'operations.json');
+      const before = await readFile(operationsPath, 'utf8');
 
-      const result = runSupervisor(cwd, ['--health-only', '--auto-approve-green', '--json'], {
-        MONEY_PRINTER_AUTO_APPROVE_MAX: '1'
+      const result = runSupervisor(cwd, ['--health-only', '--auto-approve-green', '--execute-approved', '--json'], {
+        MONEY_PRINTER_AUTO_APPROVE_MAX: '1',
+        MONEY_PRINTER_LIVE_CONNECTORS: 'false',
+        MONEY_PRINTER_ALLOW_GITHUB_WRITE: 'false',
+        GITHUB_TOKEN: '',
+        VERCEL_TOKEN: ''
       });
 
       assert.equal(result.status, 0, result.stderr);
       const payload = JSON.parse(result.stdout);
-      assert.equal(payload.autoApprovedCount, 1);
-      assert.equal(payload.operationStatusCounts.approved, 1);
+      assert.equal(payload.executionBlockedByBudget, false);
+      assert.equal(payload.executionBlockedByHealthOnly, true);
+      assert.equal(payload.autoApprovedCount, 0);
+      assert.equal(payload.executedApprovedCount, 0);
+      assert.equal(payload.operationStatusCounts.planned, 1);
+      assert.equal(payload.operationStatusCounts.approved || 0, 0);
+      assert.equal(await readFile(operationsPath, 'utf8'), before);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
