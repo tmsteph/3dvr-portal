@@ -9,6 +9,7 @@ import {
   approveMoneyPrinterOperation,
   loadMoneyPrinterOperations
 } from '../src/money-printer/moneyPrinterOperations.js';
+import { runMoneyPrinterDaemonCycle } from '../src/money-printer/moneyPrinterDaemon.js';
 import { runMoneyPrinterSupervisor } from '../scripts/money-printer-supervisor.mjs';
 
 async function createExhaustedWorkspace(prefix = 'money-supervisor-budget-') {
@@ -106,6 +107,25 @@ test('health-only supervisor still reads persisted budget before approval or exe
     assert.equal(approved.status, 'approved');
   } finally {
     restoreEnv(originalEnv);
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('exhausted budget forces all daemon model planning into mock mode even when OpenAI is configured', async () => {
+  const { rootDir } = await createExhaustedWorkspace('money-model-budget-');
+  let calls = 0;
+  try {
+    const result = await runMoneyPrinterDaemonCycle({
+      rootDir,
+      ai: true,
+      env: { OPENAI_API_KEY: 'synthetic-test-key', MONEY_PRINTER_AI_MODE: 'openai' },
+      fetchImpl: async () => { calls += 1; throw new Error('Unexpected model request'); }
+    });
+    assert.equal(calls, 0);
+    assert.equal(result.report.aiMode, 'mock');
+    assert.equal(result.report.liveModelBlockedByBudget, true);
+    assert.equal(result.report.connectorOperationsExecuted.length, 0);
+  } finally {
     await rm(rootDir, { recursive: true, force: true });
   }
 });

@@ -102,15 +102,18 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     }
   };
 
-  const providerStatus = getModelProviderStatus(options, env);
-  const botOutput = options.ai
-    ? await runBotWithModel(botId, planningState, { ...options, rootDir })
+  // A depleted learning budget must also stop billable model planning, not only connector execution.
+  const budgetExhausted = learning.ledger?.progress?.economics?.budget_exhausted !== false;
+  const planningOptions = budgetExhausted ? { ...options, ai: false, mock: true } : options;
+  const providerStatus = getModelProviderStatus(planningOptions, env);
+  const botOutput = planningOptions.ai
+    ? await runBotWithModel(botId, planningState, { ...planningOptions, rootDir })
     : runBotLoop(botId, planningState);
   const ideaResult = planningState.ideas.length
     ? { ideas: planningState.ideas, aiMode: 'existing' }
-    : await generateStructuredIdeasWithModel(planningState, { ...options, rootDir, count: 5 });
-  const founderBriefResult = options.ai
-    ? await generateFounderBriefWithModel(planningState, { ...options, rootDir })
+    : await generateStructuredIdeasWithModel(planningState, { ...planningOptions, rootDir, count: 5 });
+  const founderBriefResult = planningOptions.ai
+    ? await generateFounderBriefWithModel(planningState, { ...planningOptions, rootDir })
     : { brief: generateFounderCommandBrief(planningState), aiMode: 'mock' };
   const founderBrief = founderBriefResult.brief;
   const metrics = buildMetrics(planningState);
@@ -135,12 +138,11 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
   const connectorPlan = await generateConnectorPlanWithModel({
     ...planningState,
     ideas: ideaResult.ideas || planningState.ideas
-  }, { ...options, rootDir });
+  }, { ...planningOptions, rootDir });
   const operationsWrite = await addMoneyPrinterOperations(rootDir, [
     ...(botOutput.connectorOperations || []),
     ...(connectorPlan.operations || [])
   ]);
-  const budgetExhausted = Boolean(learning.ledger?.progress?.economics?.budget_exhausted);
   const executedOperations = options.execute && !budgetExhausted
     ? await executeApprovedMoneyPrinterOperations(rootDir, { ...options, execute: true })
     : [];
@@ -148,7 +150,7 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     ...planningState,
     ideas: ideaResult.ideas || planningState.ideas
   }, {
-    ...options,
+    ...planningOptions,
     bot: botId,
     learningDirective
   });
@@ -170,6 +172,7 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     ideas: ideaResult.ideas || [],
     connectorOperationsPlanned: operationsWrite.added,
     connectorOperationsExecuted: executedOperations,
+    liveModelBlockedByBudget: budgetExhausted,
     executionBlockedByBudget: Boolean(options.execute && budgetExhausted),
     nextCodexPrompt: codexPrompt.prompt,
     codexPromptPath: codexPrompt.promptPath,
@@ -200,6 +203,7 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     learningStalledCycles: learning.summary.stalledCycles,
     learningChangeDimension: learning.summary.nextExperiment?.change_dimension || '',
     learningObservationDeferred: deferLearningObservation,
+    liveModelBlockedByBudget: budgetExhausted,
     executionBlockedByBudget: Boolean(options.execute && budgetExhausted)
   });
 

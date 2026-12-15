@@ -119,7 +119,7 @@ export async function runMoneyPrinterSupervisor(options = {}) {
   const persistedLearning = daemon?.learning || await updateLearningLedger({ rootDir });
 
   const learningBudgetExhausted = Boolean(
-    persistedLearning?.ledger?.progress?.economics?.budget_exhausted
+    persistedLearning?.ledger?.progress?.economics?.budget_exhausted !== false
     || daemon?.report?.executionBlockedByBudget
   );
   const afterPlanOperations = await loadMoneyPrinterOperations(rootDir);
@@ -143,7 +143,8 @@ export async function runMoneyPrinterSupervisor(options = {}) {
     startedAt,
     finishedAt: new Date().toISOString(),
     rootDir,
-    mode: providerStatus.mode,
+    mode: daemon?.report?.aiMode || providerStatus.mode,
+    liveModelBlockedByBudget: daemon?.report?.liveModelBlockedByBudget ?? false,
     model: providerStatus.model,
     healthOnly: Boolean(options.healthOnly),
     daemonReportPath: daemon?.reportPath || '',
