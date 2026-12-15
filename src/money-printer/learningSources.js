@@ -53,8 +53,31 @@ function cents(value) {
   return Number.isSafeInteger(amount) && amount >= 0 ? amount : 0;
 }
 
-function positive(value) {
-  return /^(1|true|yes|positive|qualified|interested|replied|booked|active|paid)$/i.test(String(value || '').trim());
+function engagementSignals(outcomes) {
+  // Count explicit tracker states, never free-text notes or a subscription state.
+  // Multiple snapshots for one prospect must agree on each metric.
+  const byId = new Map();
+  const legacy = [];
+  for (const item of outcomes) {
+    const status = String(item.replyStatus || '').trim().toLowerCase();
+    const call = /^(booked|scheduled|call booked|call scheduled)$/.test(status);
+    const reply = call || /^(positive|qualified|interested|replied)$/.test(status);
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { legacy.push({ reply, call }); continue; }
+    if (!byId.has(id)) byId.set(id, { reply, call, replyConflict: false, callConflict: false });
+    else {
+      const entry = byId.get(id);
+      if (entry.reply !== reply) entry.replyConflict = true;
+      if (entry.call !== call) entry.callConflict = true;
+    }
+  }
+  const rows = [...legacy, ...byId.values()];
+  return {
+    replies: rows.filter(row => row.reply && !row.replyConflict).length,
+    calls: rows.filter(row => row.call && !row.callConflict).length,
+    conflictingIds: [...byId.values()].filter(row => row.replyConflict || row.callConflict).length,
+    unidentifiedRows: legacy.length
+  };
 }
 
 function slug(value = '') {
@@ -145,8 +168,7 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
   const queue = Array.isArray(outbound?.queue) ? outbound.queue : [];
   const sentFromQueue = queue.filter(item => item.lastContactedAt || item.contactedAt || /sent|contacted/i.test(item.status || '')).length;
   const sentFromDispatch = Number(outbound?.dispatch?.sentCount || 0);
-  const replies = outcomes.filter(item => positive(item.replyStatus)).length;
-  const calls = outcomes.filter(item => /booked|scheduled/i.test(item.replyStatus || item.notes || '')).length;
+  const engagement = engagementSignals(outcomes);
   const revenueOutcomes = uniqueRevenueOutcomes(outcomes);
   const customers = revenueOutcomes.rows.filter(item => isPayingOutcome(item)).length;
   const revenueCents = revenueOutcomes.rows.reduce((sum, item) => sum + cents(item.revenue), 0);
@@ -163,8 +185,8 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
   const signals = {
     ...(analyticsAvailable ? { visits: Number(analyticsSource.sessions) } : {}),
     outreach_sent: Math.max(sentFromQueue, sentFromDispatch),
-    qualified_replies: replies,
-    calls_booked: calls,
+    qualified_replies: engagement.replies,
+    calls_booked: engagement.calls,
     customers,
     revenue_cents: revenueCents,
     ...provenance,
@@ -223,7 +245,11 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
           ? `${autopilot.analytics.source || 'analytics'} session count imported`
           : 'analytics source or session count unavailable'
       },
-      outbound: { available: Boolean(outbound), run_id: outbound?.autopilotRunId || '', queue_size: queue.length },
+      outbound: {
+        available: Boolean(outbound), run_id: outbound?.autopilotRunId || '', queue_size: queue.length,
+        engagement_conflicting_ids: engagement.conflictingIds,
+        engagement_unidentified_rows: engagement.unidentifiedRows
+      },
       revenue: {
         available: outcomes.length > 0 || stripeRevenueAvailable,
         rows: outcomes.length,
