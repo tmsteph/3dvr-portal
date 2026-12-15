@@ -53,6 +53,32 @@ function cents(value) {
   return Number.isSafeInteger(amount) && amount >= 0 ? amount : 0;
 }
 
+function outreachSignals(queue, outcomes) {
+  // Webhook acceptance is not delivery, and free-text states are not receipts.
+  // Count only unique prospects with a recorded, plausible contact date.
+  const contacted = new Set();
+  let unidentifiedRows = 0;
+  const now = Date.now();
+  for (const item of [...queue, ...outcomes]) {
+    if (!item || typeof item !== 'object') continue;
+    const dates = [item.lastContactedAt, item.contactedAt];
+    const valid = dates.some(value => {
+      if (typeof value !== 'string') return false;
+      const date = value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(date)) return false;
+      const day = Date.parse(date.slice(0, 10));
+      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== date.slice(0, 10)) return false;
+      const time = Date.parse(date);
+      return Number.isFinite(time) && time <= now;
+    });
+    if (!valid) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { unidentifiedRows += 1; continue; }
+    contacted.add(id);
+  }
+  return { recordedContacts: contacted.size, unidentifiedRows };
+}
+
 function engagementSignals(outcomes) {
   // Count explicit tracker states, never free-text notes or a subscription state.
   // Multiple snapshots for one prospect must agree on each metric.
@@ -166,8 +192,9 @@ function provenanceSignals(outcomes = []) {
 
 export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [], marketPulse = null } = {}) {
   const queue = Array.isArray(outbound?.queue) ? outbound.queue : [];
-  const sentFromQueue = queue.filter(item => item.lastContactedAt || item.contactedAt || /sent|contacted/i.test(item.status || '')).length;
-  const sentFromDispatch = Number(outbound?.dispatch?.sentCount || 0);
+  const outreach = outreachSignals(queue, outcomes);
+  const dispatchCount = outbound?.dispatch?.sentCount;
+  const reportedDispatchCount = Number.isSafeInteger(dispatchCount) && dispatchCount >= 0 ? dispatchCount : null;
   const engagement = engagementSignals(outcomes);
   const revenueOutcomes = uniqueRevenueOutcomes(outcomes);
   const customers = revenueOutcomes.rows.filter(item => isPayingOutcome(item)).length;
@@ -184,7 +211,7 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
 
   const signals = {
     ...(analyticsAvailable ? { visits: Number(analyticsSource.sessions) } : {}),
-    outreach_sent: Math.max(sentFromQueue, sentFromDispatch),
+    outreach_sent: outreach.recordedContacts,
     qualified_replies: engagement.replies,
     calls_booked: engagement.calls,
     customers,
@@ -247,6 +274,10 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
       },
       outbound: {
         available: Boolean(outbound), run_id: outbound?.autopilotRunId || '', queue_size: queue.length,
+        outreach_recorded_contacts: outreach.recordedContacts,
+        outreach_unidentified_rows: outreach.unidentifiedRows,
+        dispatch_reported_count: reportedDispatchCount,
+        outreach_delivery_verified: false,
         engagement_conflicting_ids: engagement.conflictingIds,
         engagement_unidentified_rows: engagement.unidentifiedRows
       },
