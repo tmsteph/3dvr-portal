@@ -71,18 +71,18 @@ test('collectStripeRevenueHints reads recent Stripe sessions, links, and subscri
     checkout: {
       sessions: {
         async list() {
-          return { data: [{ id: 'cs_test_5', currency: 'usd', payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 }] };
+          return { data: [{ id: 'cs_test_5', currency: 'usd', payment_status: 'paid', amount_total: 9900, payment_link: 'plink_upgrade', created: 20 }], has_more: false };
         },
       },
     },
     paymentLinks: {
       async list() {
-        return { data: [{ id: 'plink_upgrade', url: 'https://buy.stripe.com/upgrade', metadata: { offer: 'website-upgrade' } }] };
+        return { data: [{ id: 'plink_upgrade', url: 'https://buy.stripe.com/upgrade', metadata: { offer: 'website-upgrade' } }], has_more: false };
       },
     },
     subscriptions: {
       async list() {
-        return { data: [] };
+        return { data: [], has_more: false };
       },
     },
   };
@@ -165,4 +165,35 @@ test('checkout and recurring arithmetic fail closed before unsafe integer cents'
     [{ ...sub, items: { data: [{ ...item, price: { ...item.price,
       recurring: { interval: 'day', interval_count: 1 } } }] } }]
   ]) assert.throws(() => summarizeStripeRevenue({ subscriptions }), /safe integer/);
+});
+
+test('revenue collection rejects incomplete or missing top-level list evidence', async () => {
+  const paid = { id: 'cs_page', currency: 'usd', payment_status: 'paid', amount_total: 30000,
+    client_reference_id: 'money-page__website-upgrade' };
+  const empty = { data: [], has_more: false };
+  const pages = { sessions: { data: [paid], has_more: false }, links: empty, subscriptions: empty };
+  const mock = (p) => ({
+    checkout: { sessions: { list: async () => p.sessions } },
+    paymentLinks: { list: async () => p.links },
+    subscriptions: { list: async () => p.subscriptions }
+  });
+  const complete = await collectStripeRevenueHints({ stripeClient: mock(pages) });
+  assert.equal(complete.enabled, true);
+  assert.equal(complete.grossRevenueCents, 30000);
+  assert.equal(complete.byOffer[0].offer, 'website-upgrade');
+  for (const key of Object.keys(pages)) {
+    for (const page of [
+      { ...pages[key], has_more: true },
+      { data: pages[key].data },
+      { data: null, has_more: false },
+      null
+    ]) {
+      await assert.rejects(collectStripeRevenueHints({ stripeClient: mock({ ...pages, [key]: page }) }),
+        /Incomplete Stripe revenue evidence/);
+    }
+  }
+  for (const key of ['paymentLinks', 'subscriptions']) {
+    await assert.rejects(collectStripeRevenueHints({ stripeClient: { ...mock(pages), [key]: undefined } }),
+      /Incomplete Stripe revenue evidence/);
+  }
 });

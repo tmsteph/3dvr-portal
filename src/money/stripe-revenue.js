@@ -265,21 +265,32 @@ export async function collectStripeRevenueHints({ stripeClient, limit = 100 } = 
   }
 
   const boundedLimit = Math.max(10, Math.min(Number(limit) || 100, 100));
+  if (!stripeClient.paymentLinks?.list || !stripeClient.subscriptions?.list) {
+    throw new Error('Incomplete Stripe revenue evidence: payment link or subscription access unavailable.');
+  }
   const [sessionsResult, linksResult, subscriptionsResult] = await Promise.all([
     stripeClient.checkout.sessions.list({ limit: boundedLimit }),
-    stripeClient.paymentLinks?.list
-      ? stripeClient.paymentLinks.list({ limit: boundedLimit })
-      : Promise.resolve({ data: [] }),
-    stripeClient.subscriptions?.list
-      ? stripeClient.subscriptions.list({ status: 'all', limit: boundedLimit })
-      : Promise.resolve({ data: [] })
+    stripeClient.paymentLinks.list({ limit: boundedLimit }),
+    stripeClient.subscriptions.list({ status: 'all', limit: boundedLimit })
   ]);
+
+  // Until bounded pagination is implemented, never promote a partial list
+  // into a winning offer or imply that incomplete MRR is an account total.
+  for (const [name, result] of [
+    ['checkout sessions', sessionsResult],
+    ['payment links', linksResult],
+    ['subscriptions', subscriptionsResult]
+  ]) {
+    if (!Array.isArray(result?.data) || result.has_more !== false) {
+      throw new Error('Incomplete Stripe revenue evidence: ' + name + '.');
+    }
+  }
 
   return {
     ...summarizeStripeRevenue({
-      sessions: sessionsResult?.data || [],
-      paymentLinks: linksResult?.data || [],
-      subscriptions: subscriptionsResult?.data || []
+      sessions: sessionsResult.data,
+      paymentLinks: linksResult.data,
+      subscriptions: subscriptionsResult.data
     }),
     generatedAt: new Date().toISOString(),
     sampleLimit: boundedLimit
