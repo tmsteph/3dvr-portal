@@ -141,8 +141,13 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
   }, { ...planningOptions, rootDir });
   // Failed live planning is diagnostic output, not authority to enqueue or execute
   // the synthetic fallback plans. Preserve the queue for explicit human review.
-  const planningFallback = [botOutput, ideaResult, founderBriefResult, connectorPlan]
-    .some(result => result?.modelFallback === true);
+  const livePlanningRequested = options.mock !== true && (
+    options.ai === true
+    || String(options.mode || env.MONEY_PRINTER_AI_MODE || '').trim().toLowerCase() === 'openai'
+  );
+  const planningFallback = (livePlanningRequested && providerStatus.mode !== 'openai')
+    || [botOutput, ideaResult, founderBriefResult, connectorPlan]
+      .some(result => result?.modelFallback === true);
   const actualAiMode = planningFallback ? 'mock' : providerStatus.mode;
   const operationsWrite = planningFallback ? { added: [] } : await addMoneyPrinterOperations(rootDir, [
     ...(botOutput.connectorOperations || []),

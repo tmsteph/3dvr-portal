@@ -78,7 +78,7 @@ Usage:
 
 Flags:
   --root <dir>           Repository root, defaults to current directory
-  --ai                   Use configured AI provider, falling back to mock
+  --ai                   Use configured AI provider; unavailable live planning blocks execution
   --mock                 Force mock mode
   --execute-approved     Execute locally approved operations if connector env flags allow it
   --auto-approve-green   Auto-approve bounded green operations before execution

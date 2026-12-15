@@ -160,6 +160,36 @@ test('live planning without a cost authority cannot enqueue fallback plans or dr
   }
 });
 
+test('missing live AI credentials cannot enqueue or drain approved work', async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), 'money-missing-live-ai-'));
+  try {
+    const added = await addMoneyPrinterOperations(rootDir, [{
+      provider: 'github', action: 'createIssue', title: 'Previously approved task',
+      summary: 'Must remain approved', risk: 'green',
+      payload: { title: 'Previously approved task', body: 'Synthetic only' }
+    }]);
+    await approveMoneyPrinterOperation(rootDir, added.added[0].id);
+    let calls = 0;
+    for (const ai of [true, false]) {
+      const result = await runMoneyPrinterDaemonCycle({
+        rootDir, ai, execute: true,
+        env: { OPENAI_API_KEY: '', MONEY_PRINTER_AI_MODE: 'openai' },
+        fetchImpl: async () => { calls += 1; throw new Error('Unexpected request'); }
+      });
+      assert.equal(result.report.aiMode, 'mock');
+      assert.equal(result.report.executionBlockedByPlanningFallback, true);
+      assert.equal(result.report.connectorOperationsPlanned.length, 0);
+      assert.equal(result.report.connectorOperationsExecuted.length, 0);
+      const operations = await loadMoneyPrinterOperations(rootDir);
+      assert.equal(operations.length, 1);
+      assert.equal(operations[0].status, 'approved');
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
 test('health-only supervisor cannot drain approved operations even with an available budget', async () => {
   const originalEnv = saveRelevantEnv();
   const rootDir = await mkdtemp(path.join(tmpdir(), 'money-health-no-drain-'));
