@@ -139,11 +139,16 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     ...planningState,
     ideas: ideaResult.ideas || planningState.ideas
   }, { ...planningOptions, rootDir });
-  const operationsWrite = await addMoneyPrinterOperations(rootDir, [
+  // Failed live planning is diagnostic output, not authority to enqueue or execute
+  // the synthetic fallback plans. Preserve the queue for explicit human review.
+  const planningFallback = [botOutput, ideaResult, founderBriefResult, connectorPlan]
+    .some(result => result?.modelFallback === true);
+  const actualAiMode = planningFallback ? 'mock' : providerStatus.mode;
+  const operationsWrite = planningFallback ? { added: [] } : await addMoneyPrinterOperations(rootDir, [
     ...(botOutput.connectorOperations || []),
     ...(connectorPlan.operations || [])
   ]);
-  const executedOperations = options.execute && !budgetExhausted
+  const executedOperations = options.execute && !budgetExhausted && !planningFallback
     ? await executeApprovedMoneyPrinterOperations(rootDir, { ...options, execute: true })
     : [];
   const codexPrompt = await generateAndSaveCodexPrompt(rootDir, {
@@ -151,14 +156,18 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     ideas: ideaResult.ideas || planningState.ideas
   }, {
     ...planningOptions,
+    ...(planningFallback ? { ai: false, mock: true } : {}),
     bot: botId,
     learningDirective
   });
 
   const report = {
     generatedAt: new Date().toISOString(),
-    mode: providerStatus.mode === 'openai' ? 'openai' : 'dry-run',
-    aiMode: providerStatus.mode,
+    mode: actualAiMode === 'openai' ? 'openai' : 'dry-run',
+    aiMode: actualAiMode,
+    configuredAiMode: providerStatus.mode,
+    planningFallback,
+    executionBlockedByPlanningFallback: planningFallback,
     model: botOutput.model || providerStatus.model,
     command,
     botId,
@@ -194,7 +203,10 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     inputSummary: loaded.state.businessConfig.mission,
     outputSummary: botOutput.summary,
     nextAction: nextBestMoneyAction,
-    aiMode: providerStatus.mode,
+    aiMode: actualAiMode,
+    configuredAiMode: providerStatus.mode,
+    planningFallback,
+    executionBlockedByPlanningFallback: planningFallback,
     model: botOutput.model || providerStatus.model,
     operationsPlanned: operationsWrite.added.length,
     operationsExecuted: executedOperations.length,
