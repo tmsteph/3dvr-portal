@@ -134,3 +134,30 @@ test('non-payment status alone does not establish a paid milestone', () => {
   assert.equal(signals.stranger_customers, 0);
   assert.equal(signals.stranger_revenue_cents, 0);
 });
+
+test('deduplicates prospect revenue snapshots and quarantines contradictory evidence', () => {
+  const a = { id: 'p1', revenue: '$5', relationship: 'stranger' };
+  const b = { id: 'p2', revenue: '$7', relationship: 'friend' };
+  const cases = [
+    [[a, a], 500, 1, 1, 0, 0],
+    [[a, { ...a, revenue: '5.00', notes: 'updated' }], 500, 1, 1, 0, 0],
+    [[a, { ...a, revenue: '6' }], 0, 0, 1, 1, 0],
+    [[a, { ...a, revenue: '0' }, a, b], 700, 1, 2, 1, 0],
+    [[a, { ...a, relationship: 'founder' }], 0, 0, 1, 1, 0],
+    [[a, b], 1200, 2, 0, 0, 0],
+    [[a, { ...a, id: ' p1 ' }], 500, 1, 1, 0, 0],
+    [[{ revenue: '5' }, { revenue: '7' }], 1200, 2, 0, 0, 2]
+  ];
+  for (const [outcomes, revenue, customers, duplicates, conflicts, unidentified] of cases) {
+    const evidence = deriveEvidence({ outcomes });
+    assert.equal(evidence.signals.revenue_cents, revenue);
+    assert.equal(evidence.signals.customers, customers);
+    assert.equal(evidence.sources.revenue.duplicate_rows, duplicates);
+    assert.equal(evidence.sources.revenue.conflicting_ids, conflicts);
+    assert.equal(evidence.sources.revenue.unidentified_rows, unidentified);
+  }
+  const evidence = deriveEvidence({ outcomes: [a, a, b] });
+  assert.equal(evidence.signals.stranger_revenue_cents, 500);
+  assert.equal(evidence.signals.stranger_customers, 1);
+  assert.equal(evidence.signals.friend_revenue_cents, 700);
+});
