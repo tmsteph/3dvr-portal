@@ -203,6 +203,12 @@ function resolveAiMode(options = {}, env = process.env) {
   return 'mock';
 }
 
+function parseMaxOutputTokens(env = {}) {
+  const raw = env.MONEY_PRINTER_MAX_OUTPUT_TOKENS ?? '2500';
+  const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(value) && value >= 16 && value <= 32768 ? value : null;
+}
+
 export function getModelProviderStatus(options = {}, env = process.env) {
   const mode = resolveAiMode(options, env);
   const apiKeyPresent = Boolean(String(options.apiKey || env.OPENAI_API_KEY || '').trim());
@@ -228,7 +234,7 @@ export function getModelProviderStatus(options = {}, env = process.env) {
     fastModel,
     reasoningModel,
     temperature: Number.parseFloat(env.MONEY_PRINTER_TEMPERATURE || '0.25'),
-    maxOutputTokens: Number.parseInt(env.MONEY_PRINTER_MAX_OUTPUT_TOKENS || '2500', 10),
+    maxOutputTokens: parseMaxOutputTokens(env),
     liveConnectorsEnabled: parseBoolean(env.MONEY_PRINTER_LIVE_CONNECTORS, false),
     allowGithubWrite: parseBoolean(env.MONEY_PRINTER_ALLOW_GITHUB_WRITE, false),
     allowVercelWrite: parseBoolean(env.MONEY_PRINTER_ALLOW_VERCEL_WRITE, false),
@@ -460,10 +466,11 @@ function buildResponseRequest({ model, prompt, schema, env = process.env }) {
     };
   }
 
-  const maxTokens = Number.parseInt(env.MONEY_PRINTER_MAX_OUTPUT_TOKENS || '2500', 10);
-  if (Number.isFinite(maxTokens) && maxTokens > 0) {
-    request.max_output_tokens = maxTokens;
+  const maxTokens = parseMaxOutputTokens(env);
+  if (maxTokens === null) {
+    throw new RangeError('MONEY_PRINTER_MAX_OUTPUT_TOKENS must be an integer from 16 to 32768.');
   }
+  request.max_output_tokens = maxTokens;
 
   const temperature = Number.parseFloat(env.MONEY_PRINTER_TEMPERATURE || '0.25');
   if (!isGpt5FamilyModel(model) && Number.isFinite(temperature)) {
