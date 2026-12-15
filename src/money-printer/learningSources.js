@@ -190,7 +190,31 @@ function provenanceSignals(outcomes = []) {
   return totals;
 }
 
-export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [], marketPulse = null } = {}) {
+// Match the offer selection freshness policy. Imported artifacts are not trusted
+// merely because they have an enabled flag; all totals must be safe integers.
+function validatedStripeEvidence(revenue, now) {
+  const observed = typeof revenue?.generatedAt === 'string' ? Date.parse(revenue.generatedAt) : NaN;
+  const current = now instanceof Date ? now.getTime() : NaN;
+  const age = current - observed;
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  if (revenue?.enabled !== true || !Number.isFinite(age) || age < 0 || age > 24 * 60 * 60 * 1000
+      || new Date(observed).toISOString() !== revenue.generatedAt
+      || !Array.isArray(revenue.byOffer) || !count(revenue.monthlyRecurringRevenueCents)) return null;
+  const seen = new Set();
+  let revenueCents = 0;
+  let checkouts = 0;
+  for (const row of revenue.byOffer) {
+    const offer = typeof row?.offer === 'string' ? row.offer.trim() : '';
+    if (!offer || seen.has(offer) || !count(row.grossRevenueCents) || !count(row.paidCheckouts)) return null;
+    seen.add(offer);
+    revenueCents += row.grossRevenueCents;
+    checkouts += row.paidCheckouts;
+    if (!count(revenueCents) || !count(checkouts)) return null;
+  }
+  return { revenueCents, checkouts, mrr: revenue.monthlyRecurringRevenueCents };
+}
+
+export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [], marketPulse = null, now = new Date() } = {}) {
   const queue = Array.isArray(outbound?.queue) ? outbound.queue : [];
   const outreach = outreachSignals(queue, outcomes);
   const dispatchCount = outbound?.dispatch?.sentCount;
@@ -201,10 +225,10 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
   const revenueCents = revenueOutcomes.rows.reduce((sum, item) => sum + cents(item.revenue), 0);
   const provenance = provenanceSignals(revenueOutcomes.rows);
   const stripeRevenue = autopilot?.revenue || outbound?.revenue || null;
-  const stripeOfferRows = Array.isArray(stripeRevenue?.byOffer) ? stripeRevenue.byOffer : [];
-  const stripeAttributedRevenueCents = stripeOfferRows.reduce((sum, item) => sum + Math.max(0, Number(item?.grossRevenueCents || 0)), 0);
-  const stripeAttributedCheckouts = stripeOfferRows.reduce((sum, item) => sum + Math.max(0, Number(item?.paidCheckouts || 0)), 0);
-  const stripeRevenueAvailable = Boolean(stripeRevenue?.enabled);
+  const stripeEvidence = validatedStripeEvidence(stripeRevenue, now);
+  const stripeRevenueAvailable = stripeEvidence !== null;
+  const stripeAttributedRevenueCents = stripeEvidence?.revenueCents ?? 0;
+  const stripeAttributedCheckouts = stripeEvidence?.checkouts ?? 0;
   const analyticsSource = autopilot?.analytics || outbound?.analytics || null;
   const analyticsAvailable = Boolean(analyticsSource?.enabled && Number.isFinite(Number(analyticsSource?.sessions)));
   const researchAvailable = Boolean(marketPulse?.runId);
@@ -220,7 +244,7 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
     ...(stripeRevenueAvailable ? {
       stripe_attributed_checkouts: stripeAttributedCheckouts,
       stripe_attributed_revenue_cents: stripeAttributedRevenueCents,
-      stripe_mrr_cents: Math.max(0, Number(stripeRevenue?.monthlyRecurringRevenueCents || 0))
+      stripe_mrr_cents: stripeEvidence.mrr
     } : {})
   };
   const researchCore = researchAvailable ? {
@@ -287,6 +311,7 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
         duplicate_rows: revenueOutcomes.duplicateRows,
         conflicting_ids: revenueOutcomes.conflictingIds,
         unidentified_rows: revenueOutcomes.unidentifiedRows,
+        stripe_evidence_valid: stripeRevenueAvailable,
         stripe_attributed_checkouts: stripeAttributedCheckouts,
         stripe_attributed_revenue_cents: stripeAttributedRevenueCents,
         provenance_rows: {
