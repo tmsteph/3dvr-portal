@@ -159,23 +159,27 @@ function requestFingerprint(request) {
   return `${normalizeEmail(request.from)}|${topic}|${shortHash(body)}`;
 }
 
-function ensureState() {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  if (!fs.existsSync(STATE_FILE)) {
+function ensureState(stateFile = STATE_FILE) {
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  if (!fs.existsSync(stateFile)) {
     const state = { version: 1, bootstrapAt: new Date().toISOString(), messages: {} };
-    fs.writeFileSync(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+    fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' });
     return state;
   }
+  // Never silently discard fulfillment history: the next scan could publish
+  // or email a request whose previous outcome is unknown.
+  let parsed;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    return {
-      version: 1,
-      bootstrapAt: parsed.bootstrapAt || new Date().toISOString(),
-      messages: parsed.messages && typeof parsed.messages === 'object' ? parsed.messages : {},
-    };
+    parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   } catch {
-    return { version: 1, bootstrapAt: new Date().toISOString(), messages: {} };
+    throw new Error('Unreadable free-site fulfillment state; manual reconciliation required.');
   }
+  if (!parsed || parsed.version !== 1 ||
+      typeof parsed.bootstrapAt !== 'string' || !Number.isFinite(Date.parse(parsed.bootstrapAt)) ||
+      !parsed.messages || typeof parsed.messages !== 'object' || Array.isArray(parsed.messages)) {
+    throw new Error('Invalid free-site fulfillment state; manual reconciliation required.');
+  }
+  return parsed;
 }
 
 function saveState(state) {
@@ -440,9 +444,29 @@ async function markSeen(mailAuth, uid) {
   }
 }
 
+// Existing checkpoints from older workers may have already sent mail or
+// published a site. Never infer delivery from IMAP Seen or a live URL.
+function checkpointDisposition(state, key) {
+  if (!Object.hasOwn(state.messages, key)) return 'new';
+  return ['processed', 'junk', 'duplicate'].includes(state.messages[key]?.status)
+    ? 'terminal' : 'reconcile';
+}
+
+async function sendReplyWithCheckpoint({ state, key, siteUrl, send, persist = saveState }) {
+  state.messages[key] = {
+    ...(state.messages[key] || {}),
+    status: 'reply_pending',
+    siteUrl,
+    replyReservedAt: new Date().toISOString(),
+  };
+  // Persist before SMTP. An uncertain outcome is held, never blindly retried.
+  persist(state);
+  await send();
+}
+
 async function completeExisting({ state, key, mailAuth, request, siteUrl }) {
   if (!(await verifyLive(siteUrl))) return { pending: true, siteUrl };
-  if (!request.seen) await sendLiveReply(mailAuth, request, siteUrl);
+  if (!request.seen) await sendReplyWithCheckpoint({ state, key, siteUrl, send: () => sendLiveReply(mailAuth, request, siteUrl) });
   await markSeen(mailAuth, request.uid);
   state.messages[key] = {
     ...(state.messages[key] || {}),
@@ -457,8 +481,9 @@ async function completeExisting({ state, key, mailAuth, request, siteUrl }) {
 
 async function processRequest({ request, state, mailAuth }) {
   const key = request.messageId || `uid-${request.uid}`;
-  const existingState = state.messages[key];
-  if (existingState?.status === 'processed') return { skipped: true };
+  const disposition = checkpointDisposition(state, key);
+  if (disposition === 'terminal') return { skipped: true };
+  if (disposition === 'reconcile') return { reconciliationRequired: true };
   const junk = junkReason(request);
   if (junk) {
     // No site, no reply, no upgrade pitch: record the reason so a human can
@@ -468,28 +493,6 @@ async function processRequest({ request, state, mailAuth }) {
     saveState(state);
     console.log(`[free-site-worker] junk skipped (${junk}): ${request.from}`);
     return { junk: true };
-  }
-  if (existingState?.status === 'existing' && existingState.siteUrl) {
-    return completeExisting({ state, key, mailAuth, request, siteUrl: existingState.siteUrl });
-  }
-  if (existingState?.status === 'publishing' && existingState.siteUrl) {
-    const { tempRoot, webDir } = cloneWebRepo();
-    try {
-      if (existingState.prUrl) {
-        mergePullRequest(existingState.prUrl, webDir);
-      }
-      deployWebProduction(webDir);
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-    }
-    if (!(await verifyLive(existingState.siteUrl))) {
-      return { pending: true, siteUrl: existingState.siteUrl };
-    }
-    await sendLiveReply(mailAuth, request, existingState.siteUrl);
-    await markSeen(mailAuth, request.uid);
-    state.messages[key] = { ...existingState, status: 'processed', completedAt: new Date().toISOString() };
-    saveState(state);
-    return { processed: true, siteUrl: existingState.siteUrl, resumed: true };
   }
 
   const generated = await generateSite(request);
@@ -549,7 +552,7 @@ async function processRequest({ request, state, mailAuth }) {
       return { pending: true, siteUrl, prUrl };
     }
 
-    await sendLiveReply(mailAuth, request, siteUrl);
+    await sendReplyWithCheckpoint({ state, key, siteUrl, send: () => sendLiveReply(mailAuth, request, siteUrl) });
     await markSeen(mailAuth, request.uid);
     state.messages[key] = { ...state.messages[key], status: 'processed', completedAt: new Date().toISOString() };
     saveState(state);
@@ -566,10 +569,16 @@ async function runOnce() {
   const requests = await loadRecentRequests(mailAuth);
   let acted = 0;
   let failed = 0;
+  let reconciliationRequired = 0;
   const seenFingerprints = new Set();
   for (const request of requests) {
     const key = request.messageId || `uid-${request.uid}`;
-    if (state.messages[key]?.status === 'processed') continue;
+    const disposition = checkpointDisposition(state, key);
+    if (disposition === 'terminal') continue;
+    if (disposition === 'reconcile') {
+      reconciliationRequired += 1;
+      continue;
+    }
     // The same request submitted repeatedly in one window (the 2026-11-10
     // junk arrived three times in ten seconds, each with a fresh message
     // id) is fulfilled once; later copies are recorded as duplicates.
@@ -590,7 +599,7 @@ async function runOnce() {
       const previous = state.messages[key] || {};
       state.messages[key] = {
         ...previous,
-        status: previous.status === 'publishing' ? 'publishing' : 'failed',
+        status: previous.status || 'failed',
         error: String(error.message || error).slice(0, 500),
         failedAt: new Date().toISOString(),
       };
@@ -598,11 +607,15 @@ async function runOnce() {
     }
     if (acted >= MAX_PER_RUN) break;
   }
-  console.log(`[free-site-worker] requests=${requests.length} acted=${acted} failed=${failed}`);
-  return { requests: requests.length, acted, failed };
+  console.log(`[free-site-worker] requests=${requests.length} acted=${acted} failed=${failed} reconciliationRequired=${reconciliationRequired}`);
+  return { requests: requests.length, acted, failed, reconciliationRequired };
 }
 
 module.exports = {
+  checkpointDisposition,
+  ensureState,
+  processRequest,
+  sendReplyWithCheckpoint,
   buildFallbackHtml,
   cleanBody,
   junkReason,
