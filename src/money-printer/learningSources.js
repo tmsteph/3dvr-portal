@@ -94,6 +94,34 @@ function isPayingOutcome(item = {}) {
   return cents(item.revenue) > 0;
 }
 
+// The outcome tracker is one snapshot per prospect ID, not a transaction log.
+// Repeated identical monetary evidence counts once; conflicting snapshots are
+// quarantined rather than guessing which one is newer. Legacy rows without IDs
+// are retained for compatibility, but cannot be deduplicated reliably.
+function uniqueRevenueOutcomes(outcomes) {
+  const byId = new Map();
+  const legacy = [];
+  let duplicateRows = 0;
+  for (const item of outcomes) {
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { legacy.push(item); continue; }
+    const signature = JSON.stringify([cents(item.revenue), classifyRevenueProvenance(item)]);
+    if (!byId.has(id)) byId.set(id, { item, signature, conflict: false });
+    else {
+      duplicateRows += 1;
+      const entry = byId.get(id);
+      if (entry.signature !== signature) entry.conflict = true;
+    }
+  }
+  const entries = [...byId.values()];
+  return {
+    rows: [...legacy, ...entries.filter(entry => !entry.conflict).map(entry => entry.item)],
+    duplicateRows,
+    conflictingIds: entries.filter(entry => entry.conflict).length,
+    unidentifiedRows: legacy.length
+  };
+}
+
 function provenanceSignals(outcomes = []) {
   const totals = {
     founder_customers: 0,
@@ -119,9 +147,10 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
   const sentFromDispatch = Number(outbound?.dispatch?.sentCount || 0);
   const replies = outcomes.filter(item => positive(item.replyStatus)).length;
   const calls = outcomes.filter(item => /booked|scheduled/i.test(item.replyStatus || item.notes || '')).length;
-  const customers = outcomes.filter(item => isPayingOutcome(item)).length;
-  const revenueCents = outcomes.reduce((sum, item) => sum + cents(item.revenue), 0);
-  const provenance = provenanceSignals(outcomes);
+  const revenueOutcomes = uniqueRevenueOutcomes(outcomes);
+  const customers = revenueOutcomes.rows.filter(item => isPayingOutcome(item)).length;
+  const revenueCents = revenueOutcomes.rows.reduce((sum, item) => sum + cents(item.revenue), 0);
+  const provenance = provenanceSignals(revenueOutcomes.rows);
   const stripeRevenue = autopilot?.revenue || outbound?.revenue || null;
   const stripeOfferRows = Array.isArray(stripeRevenue?.byOffer) ? stripeRevenue.byOffer : [];
   const stripeAttributedRevenueCents = stripeOfferRows.reduce((sum, item) => sum + Math.max(0, Number(item?.grossRevenueCents || 0)), 0);
@@ -198,13 +227,16 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
       revenue: {
         available: outcomes.length > 0 || stripeRevenueAvailable,
         rows: outcomes.length,
+        duplicate_rows: revenueOutcomes.duplicateRows,
+        conflicting_ids: revenueOutcomes.conflictingIds,
+        unidentified_rows: revenueOutcomes.unidentifiedRows,
         stripe_attributed_checkouts: stripeAttributedCheckouts,
         stripe_attributed_revenue_cents: stripeAttributedRevenueCents,
         provenance_rows: {
           founder: provenance.founder_customers,
           friend: provenance.friend_customers,
           stranger: provenance.stranger_customers,
-          unattributed: outcomes.filter(item => isPayingOutcome(item) && classifyRevenueProvenance(item) === 'unattributed').length
+          unattributed: revenueOutcomes.rows.filter(item => isPayingOutcome(item) && classifyRevenueProvenance(item) === 'unattributed').length
         },
         reason: stripeRevenueAvailable
           ? 'Stripe attributed revenue imported; explicit outcome provenance kept separate from unattributed Stripe revenue'
