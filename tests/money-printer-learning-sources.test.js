@@ -161,3 +161,25 @@ test('deduplicates prospect revenue snapshots and quarantines contradictory evid
   assert.equal(evidence.signals.stranger_customers, 1);
   assert.equal(evidence.signals.friend_revenue_cents, 700);
 });
+
+test('counts explicit deduplicated reply and call evidence, not notes or unrelated states', () => {
+  const cases = [
+    [[{ id: 'p', replyStatus: 'qualified' }, { id: 'p', replyStatus: 'qualified' }], 1, 0, 0, 0],
+    [[{ id: 'p', replyStatus: 'not booked' }], 0, 0, 0, 0],
+    [[{ id: 'p', notes: 'call scheduled next week' }], 0, 0, 0, 0],
+    [[{ id: 'p', replyStatus: 'rescheduled' }], 0, 0, 0, 0],
+    [[{ id: 'p', replyStatus: 'active' }, { id: 'q', replyStatus: 'paid' }], 0, 0, 0, 0],
+    [[{ id: 'p', replyStatus: 'booked' }, { id: ' p ', replyStatus: 'scheduled' }], 1, 1, 0, 0],
+    [[{ id: 'p', replyStatus: 'booked' }, { id: 'p', replyStatus: 'qualified' }], 1, 0, 1, 0],
+    [[{ id: 'p', replyStatus: 'qualified' }, { id: 'p', replyStatus: 'not interested' }], 0, 0, 1, 0],
+    [[{ id: 'p', replyStatus: 'call booked' }, { id: 'q', replyStatus: 'call scheduled' }], 2, 2, 0, 0],
+    [[{ replyStatus: 'qualified' }], 1, 0, 0, 1]
+  ];
+  for (const [outcomes, replies, calls, conflicts, unidentified] of cases) {
+    const evidence = deriveEvidence({ outcomes });
+    assert.equal(evidence.signals.qualified_replies, replies, JSON.stringify(outcomes));
+    assert.equal(evidence.signals.calls_booked, calls);
+    assert.equal(evidence.sources.outbound.engagement_conflicting_ids, conflicts);
+    assert.equal(evidence.sources.outbound.engagement_unidentified_rows, unidentified);
+  }
+});
