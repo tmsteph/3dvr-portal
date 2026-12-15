@@ -129,3 +129,40 @@ test('subscription snapshots and items deduplicate, but invalid MRR evidence is 
     { ...sub, items: { data: [{ ...item, price: { ...item.price, unit_amount: 3000 } }] } }
   ]) assert.throws(() => summarize([sub, invalid]));
 });
+
+test('conflicting checkout/subscription status and payment link evidence fails closed in either order', () => {
+  const checkout = { id: 'cs_conflict', currency: 'usd', payment_status: 'paid', amount_total: 100 };
+  const sub = { id: 'sub_conflict', status: 'active', items: { data: [] } };
+  const link = { id: 'plink_conflict', url: 'https://example.test', metadata: { offer: 'website-upgrade' } };
+  for (const [key, a, b] of [
+    ['sessions', checkout, { ...checkout, payment_status: 'unpaid' }],
+    ['subscriptions', sub, { ...sub, status: 'canceled' }],
+    ['paymentLinks', link, { ...link, metadata: { offer: 'free-page-starter' } }],
+    ['paymentLinks', link, { ...link, url: 'https://other.example.test' }]
+  ]) {
+    assert.throws(() => summarizeStripeRevenue({ [key]: [a, b] }), /Conflicting Stripe/);
+    assert.throws(() => summarizeStripeRevenue({ [key]: [b, a] }), /Conflicting Stripe/);
+  }
+  const result = summarizeStripeRevenue({ paymentLinks: [link, { ...link }],
+    sessions: [{ ...checkout, payment_link: link.id }] });
+  assert.equal(result.attributedPaidCheckouts, 1);
+});
+
+test('checkout and recurring arithmetic fail closed before unsafe integer cents', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const checkout = { id: 'cs_max', currency: 'usd', payment_status: 'paid', amount_total: max };
+  const item = { id: 'si_max', quantity: 1, price: { currency: 'usd', unit_amount: max,
+    recurring: { interval: 'month', interval_count: 1 } } };
+  const smallItem = { ...item, id: 'si_small', price: { ...item.price, unit_amount: 1 } };
+  const sub = { id: 'sub_max', status: 'active', items: { data: [item] } };
+  assert.equal(summarizeStripeRevenue({ sessions: [checkout] }).grossRevenueCents, max);
+  assert.equal(summarizeStripeRevenue({ subscriptions: [sub] }).monthlyRecurringRevenueCents, max);
+  assert.throws(() => summarizeStripeRevenue({ sessions: [checkout, { ...checkout, id: 'cs_1', amount_total: 1 }] }), /safe integer/);
+  for (const subscriptions of [
+    [{ ...sub, items: { data: [item, smallItem] } }],
+    [sub, { ...sub, id: 'sub_2', items: { data: [smallItem] } }],
+    [{ ...sub, items: { data: [{ ...item, quantity: 2 }] } }],
+    [{ ...sub, items: { data: [{ ...item, price: { ...item.price,
+      recurring: { interval: 'day', interval_count: 1 } } }] } }]
+  ]) assert.throws(() => summarizeStripeRevenue({ subscriptions }), /safe integer/);
+});
