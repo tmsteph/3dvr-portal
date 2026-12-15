@@ -42,9 +42,15 @@ export function parseCsv(text = '') {
 }
 
 function cents(value) {
-  const normalized = String(value || '').replace(/[^\d.-]/g, '');
-  const amount = Number(normalized);
-  return Number.isFinite(amount) ? Math.max(0, Math.round(amount * 100)) : 0;
+  // The tracker is USD; accept complete nonnegative dollar amounts, not text
+  // that merely contains digits (e.g. "unpaid 500" or "invoice 123").
+  if (typeof value !== 'string' && typeof value !== 'number') return 0;
+  const raw = String(value).trim();
+  if (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return 0;
+  const normalized = raw.replace(/[$,]/g, '');
+  const [whole, fraction = ''] = normalized.split('.');
+  const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(amount) && amount >= 0 ? amount : 0;
 }
 
 function positive(value) {
@@ -84,9 +90,8 @@ export function classifyRevenueProvenance(outcome = {}) {
 }
 
 function isPayingOutcome(item = {}) {
-  return cents(item.revenue) > 0
-    || positive(item.subscriptionStatus)
-    || /customer|paid/i.test(item.keepLiveDecision || '');
+  // A reply, subscription state or free-text decision is not a cash receipt.
+  return cents(item.revenue) > 0;
 }
 
 function provenanceSignals(outcomes = []) {
