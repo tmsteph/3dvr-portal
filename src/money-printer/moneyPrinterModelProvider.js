@@ -507,18 +507,33 @@ export async function runModelPrompt(prompt, options = {}) {
   }
 
   const model = String(options.model || status.model || DEFAULT_MONEY_PRINTER_MODEL).trim();
+  const requestBody = JSON.stringify(buildResponseRequest({
+    model,
+    prompt,
+    schema: options.schema,
+    env
+  }));
+  // An authenticated server-side authority must durably reserve a conservative
+  // upper bound for this exact request before any billable provider I/O.
+  // A configured API key or learning-budget snapshot is not spending authority.
+  const authority = options.modelCostAuthority;
+  if (typeof authority?.reserve !== 'function' || typeof authority?.account !== 'function') {
+    throw new Error('Model cost authority is required before provider requests.');
+  }
+  const reservation = await authority.reserve({ model, requestBody });
+  if (typeof reservation?.id !== 'string' || !reservation.id.trim()
+    || !Number.isSafeInteger(reservation.reservedCents) || reservation.reservedCents < 1) {
+    throw new Error('Model cost reservation denied or invalid.');
+  }
+
+  // No automatic release: a failed or ambiguous request may have incurred cost.
   const response = await (options.fetchImpl || globalThis.fetch)('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`
     },
-    body: JSON.stringify(buildResponseRequest({
-      model,
-      prompt,
-      schema: options.schema,
-      env
-    }))
+    body: requestBody
   });
 
   if (!response.ok) {
@@ -527,6 +542,11 @@ export async function runModelPrompt(prompt, options = {}) {
   }
 
   const data = await response.json();
+  // Account the full reserved ceiling, even if output validation later fails.
+  // Measured usage reconciliation belongs in the durable authority.
+  if (await authority.account({ id: reservation.id }) !== true) {
+    throw new Error('Model cost accounting not confirmed.');
+  }
   const text = extractResponseText(data);
   if (!text) {
     throw new Error('OpenAI response did not include output text.');
