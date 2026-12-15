@@ -475,11 +475,13 @@ test('checkout attribution adds Stripe reconciliation and campaign parameters', 
 
 test('revenue-backed offer selection requires meaningful evidence', () => {
   const oneSmallSale = selectRevenueBackedOffer('auto', {
+    enabled: true,
     byOffer: [{ offer: 'website-upgrade', paidCheckouts: 1, grossRevenueCents: 9900, checkoutUrl: 'https://buy.stripe.com/upgrade' }]
   });
   assert.equal(oneSmallSale.profile, 'free-page-starter');
 
   const winner = selectRevenueBackedOffer('auto', {
+    enabled: true,
     byOffer: [{ offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800, checkoutUrl: 'https://buy.stripe.com/upgrade' }]
   });
   assert.equal(winner.profile, 'website-upgrade');
@@ -515,4 +517,14 @@ test('runAutopilotCycle follows a proven Stripe offer and tracks the next checko
   assert.equal(result.monetization.checkoutConfigured, true);
   assert.match(result.monetization.checkoutUrl, /client_reference_id=money-proven-offer__website-upgrade/);
   assert.match(result.artifacts.offerHtml, /3DVR Website Upgrade/);
+});
+test('disabled or unverified revenue rows cannot select an offer or checkout URL', () => {
+  const byOffer = [{ offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800,
+    checkoutUrl: 'https://buy.stripe.com/stale' }];
+  for (const revenue of [{ enabled: false, byOffer }, { byOffer }, { enabled: 'true', byOffer }, null]) {
+    assert.deepEqual(selectRevenueBackedOffer('auto', revenue),
+      { profile: 'free-page-starter', source: 'fallback', checkoutUrl: '', evidence: null });
+  }
+  assert.equal(selectRevenueBackedOffer('auto', { enabled: true, byOffer }).source, 'stripe-revenue');
+  assert.equal(selectRevenueBackedOffer('website-upgrade', { enabled: false, byOffer }).source, 'configured');
 });

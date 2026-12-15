@@ -760,7 +760,8 @@ export function selectRevenueBackedOffer(configuredProfile = 'auto', revenue = {
     return { profile: requested, source: 'configured', checkoutUrl: '', evidence: null };
   }
 
-  const candidates = (Array.isArray(revenue?.byOffer) ? revenue.byOffer : [])
+  // Disabled or unverified observations may contain stale cached rows.
+  const candidates = (revenue?.enabled === true && Array.isArray(revenue.byOffer) ? revenue.byOffer : [])
     .map(item => ({ ...item, profile: REVENUE_OFFER_ALIASES[item?.offer] || '' }))
     .filter(item => item.profile && (Number(item.paidCheckouts) >= 2 || Number(item.grossRevenueCents) >= 20000))
     .sort((a, b) => Number(b.grossRevenueCents || 0) - Number(a.grossRevenueCents || 0));
