@@ -72,3 +72,48 @@ test('model requests share durable task budget and cannot double-account or cros
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('server model authority binds tenant, exact request and trusted ceiling policy', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hosted-model-authority-'));
+  try {
+    const path = join(dir, 'tasks.json');
+    const store = new HostedTaskStore(path);
+    await store.setBudget('pilot-a', 7);
+    await store.setBudget('pilot-b', 7);
+    const observed = [];
+    const policy = async request => {
+      observed.push(request);
+      return request.model === 'fixture-model' ? 4 : null;
+    };
+    assert.throws(() => store.modelCostAuthorityForTenant('bad tenant', policy), /invalid_model_cost_authority/);
+    assert.throws(() => store.modelCostAuthorityForTenant('pilot-a', null), /invalid_model_cost_authority/);
+    const authority = store.modelCostAuthorityForTenant('pilot-a', policy);
+    const other = store.modelCostAuthorityForTenant('pilot-b', policy);
+    const requestBody = JSON.stringify({ model: 'fixture-model', max_output_tokens: 2500, input: 'fixture' });
+    for (const body of ['{', 'null', JSON.stringify({ model: 'wrong', max_output_tokens: 2500 }),
+      JSON.stringify({ model: 'fixture-model' }), JSON.stringify({ model: 'fixture-model', max_output_tokens: 32769 })]) {
+      assert.equal(await authority.reserve({ model: 'fixture-model', requestBody: body }), null);
+    }
+    assert.equal(observed.length, 0);
+    assert.equal(await authority.reserve({ model: 'unknown', requestBody: JSON.stringify({
+      model: 'unknown', max_output_tokens: 2500 }) }), null);
+    const reservation = await authority.reserve({ model: 'fixture-model', requestBody, tenantId: 'pilot-b', ceilingCents: 1 });
+    assert.equal(reservation.reservedCents, 4);
+    assert.deepEqual(observed.at(-1), { model: 'fixture-model', requestBody });
+    assert.equal(await authority.reserve({ model: 'fixture-model', requestBody }), null);
+    assert.equal(await other.account({ id: reservation.id, tenantId: 'pilot-a' }), false);
+    const restarted = new HostedTaskStore(path);
+    const resumed = restarted.modelCostAuthorityForTenant('pilot-a', policy);
+    assert.equal(await resumed.account({ id: reservation.id }), true);
+    assert.equal(await resumed.account({ id: reservation.id }), true);
+    assert.deepEqual(await restarted.budget('pilot-a'), {
+      allowanceCents: 7, reservedCents: 0, accountedCents: 4, remainingCents: 3
+    });
+    assert.equal((await restarted.budget('pilot-b')).remainingCents, 7);
+    const denied = restarted.modelCostAuthorityForTenant('pilot-b', async () => 0);
+    assert.equal(await denied.reserve({ model: 'fixture-model', requestBody }), null);
+    const unavailable = restarted.modelCostAuthorityForTenant('pilot-b', async () => { throw new Error('pricing unavailable'); });
+    await assert.rejects(unavailable.reserve({ model: 'fixture-model', requestBody }), /pricing unavailable/);
+    assert.equal((await restarted.budget('pilot-b')).remainingCents, 7);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

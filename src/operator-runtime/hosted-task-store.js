@@ -77,6 +77,26 @@ export class HostedTaskStore {
       accountedCents: row.accounted, remainingCents: row.allowance - row.reserved - row.accounted } : null;
   }
   async budget(tenantId) { return this.transaction(db => this.budgetIn(db, tenantId)); }
+  // Server-only adapter for the model provider's reserve/account contract.
+  // Bind the authenticated tenant in trusted worker code, never from a model
+  // request or client field. Pricing must be supplied by a trusted server policy
+  // for the exact serialized request; unknown pricing must deny the request.
+  modelCostAuthorityForTenant(tenantId, estimateCeilingCents) {
+    if (typeof tenantId !== 'string' || !/^[a-zA-Z0-9:._-]{1,256}$/.test(tenantId)
+      || typeof estimateCeilingCents !== 'function') throw new Error('invalid_model_cost_authority');
+    return Object.freeze({
+      reserve: async ({ model, requestBody } = {}) => {
+        if (typeof model !== 'string' || !model.trim() || typeof requestBody !== 'string') return null;
+        let request;
+        try { request = JSON.parse(requestBody); } catch { return null; }
+        if (!request || request.model !== model || !Number.isSafeInteger(request.max_output_tokens)
+          || request.max_output_tokens < 16 || request.max_output_tokens > 32768) return null;
+        const ceilingCents = await estimateCeilingCents({ model, requestBody });
+        return this.reserveModelRequest(tenantId, ceilingCents);
+      },
+      account: async ({ id } = {}) => this.accountModelRequest(tenantId, id)
+    });
+  }
   // Internal trusted worker boundary only: the caller must authenticate the tenant
   // and compute a conservative ceiling for the exact request from trusted pricing.
   // Every attempt needs a fresh reservation; never fund from a client snapshot.
