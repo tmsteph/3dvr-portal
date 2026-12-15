@@ -31,7 +31,8 @@ test('derives measured signals and a guarded research experiment', () => {
     marketPulse: { runId: 'market-pulse-1', generatedAt: '2026-07-13T02:00:00Z', market: 'local services', signalsAnalyzed: 11, marketFit: { score: 82, verdict: 'strong signal', strongestChannel: 'Hacker News', nextAction: 'Interview three buyers.' }, topOpportunity: { title: 'Lead follow-up rescue', problem: 'Leads go cold.' } }
   });
   assert.equal(evidence.signals.visits, 42);
-  assert.equal(evidence.signals.outreach_sent, 1);
+  assert.equal(evidence.signals.outreach_sent, 0);
+  assert.equal(evidence.sources.outbound.dispatch_reported_count, 1);
   assert.equal(evidence.signals.qualified_replies, 1);
   assert.equal(evidence.signals.customers, 1);
   assert.equal(evidence.signals.revenue_cents, 500);
@@ -181,5 +182,30 @@ test('counts explicit deduplicated reply and call evidence, not notes or unrelat
     assert.equal(evidence.signals.calls_booked, calls);
     assert.equal(evidence.sources.outbound.engagement_conflicting_ids, conflicts);
     assert.equal(evidence.sources.outbound.engagement_unidentified_rows, unidentified);
+  }
+});
+
+test('outreach requires unique recorded contact dates, not dispatch acceptance or status text', () => {
+  const date = '2026-07-13T01:00:00Z';
+  const a = { id: 'a', lastContactedAt: date };
+  const cases = [
+    [[], [], { sent: true, sentCount: 4 }, 0, 0],
+    [[{ id: 'a', status: 'not contacted' }, { id: 'b', status: 'unsent' }], [], {}, 0, 0],
+    [[{ id: 'a', status: 'sent' }], [], {}, 0, 0],
+    [[a, { ...a, id: ' a ' }], [{ id: 'a', contactedAt: date }], {}, 1, 0],
+    [[a], [{ id: 'b', contactedAt: '2026-07-13' }], { sentCount: 5 }, 2, 0],
+    [[{ lastContactedAt: date }], [{ contactedAt: date }], {}, 0, 2],
+    [[{ id: 'a', lastContactedAt: 'not a date' }, { id: 'b', contactedAt: '2026-02-30' }], [], {}, 0, 0],
+    [[{ id: 'a', lastContactedAt: '2999-01-01T00:00:00Z' }], [], {}, 0, 0],
+    [[{ id: 'a', lastContactedAt: 'invalid', contactedAt: date }], [], {}, 1, 0],
+    [[], [{ id: 'a', contactedAt: '2026-07-13T01:00:00-07:00' }], { sentCount: '2' }, 1, 0]
+  ];
+  for (const [queue, outcomes, dispatch, count, unidentified] of cases) {
+    const { signals, sources } = deriveEvidence({ outbound: { queue, dispatch }, outcomes });
+    assert.equal(signals.outreach_sent, count, JSON.stringify({ queue, outcomes, dispatch }));
+    assert.equal(sources.outbound.outreach_recorded_contacts, count);
+    assert.equal(sources.outbound.outreach_unidentified_rows, unidentified);
+    assert.equal(sources.outbound.outreach_delivery_verified, false);
+    assert.equal(sources.outbound.dispatch_reported_count, Number.isSafeInteger(dispatch.sentCount) && dispatch.sentCount >= 0 ? dispatch.sentCount : null);
   }
 });
