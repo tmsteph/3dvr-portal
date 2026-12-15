@@ -266,8 +266,16 @@ function hasMeaningfulProgress(delta = {}, successMetric = '') {
 }
 
 export function applyMeasurement(ledger = createLearningLedger(), measurement = {}, options = {}) {
+  const incoming = measurement.signals || measurement;
+  const rawCost = Object.hasOwn(incoming, 'agent_cost_cents')
+    ? incoming.agent_cost_cents : ledger.current_signals?.agent_cost_cents;
+  // Do not turn malformed cost evidence into zero and silently replenish the budget.
+  if ((Object.hasOwn(incoming, 'agent_cost_cents') || Object.hasOwn(ledger.current_signals || {}, 'agent_cost_cents'))
+      && (!Number.isSafeInteger(rawCost) || rawCost < 0)) {
+    throw new Error('invalid_agent_cost_cents');
+  }
   const previous = normalizeSignals(ledger.current_signals);
-  const current = normalizeSignals({ ...previous, ...(measurement.signals || measurement) });
+  const current = normalizeSignals({ ...previous, ...incoming });
   const delta = Object.fromEntries(SIGNAL_KEYS.map(key => [key, current[key] - previous[key]]));
   const signalsChanged = SIGNAL_KEYS.some(key => delta[key] !== 0);
   const recordObservation = Boolean(options.recordObservation || measurement.record_observation || measurement.recordObservation);

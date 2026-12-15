@@ -164,3 +164,22 @@ test('missing cap preserves default and exact positive cap still exhausts budget
   const equal = applyMeasurement(below, { signals: { agent_cost_cents: 500 } }).ledger;
   assert.equal(equal.progress.economics.budget_exhausted, true);
 });
+
+
+test('malformed cost evidence cannot restore an exhausted budget', () => {
+  const exhausted = applyMeasurement(createLearningLedger(), { signals: { agent_cost_cents: 15000 } }).ledger;
+  for (const raw of [null, -1, 0.5, '0', false, {}, [], undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: raw } }), /invalid_agent_cost_cents/);
+  }
+  assert.throws(() => applyEvidence(exhausted, { signals: { agent_cost_cents: null } }), /invalid_agent_cost_cents/);
+  assert.equal(exhausted.progress.economics.budget_exhausted, true);
+  assert.equal(applyMeasurement(exhausted, { signals: { visits: 1 } }).ledger.progress.economics.budget_exhausted, true);
+  assert.equal(applyMeasurement(exhausted, { signals: { agent_cost_cents: 0 } }).ledger.progress.economics.budget_exhausted, false);
+});
+
+test('malformed persisted cost requires explicit valid correction', () => {
+  const ledger = createLearningLedger();
+  ledger.current_signals.agent_cost_cents = null;
+  assert.throws(() => applyMeasurement(ledger), /invalid_agent_cost_cents/);
+  assert.equal(applyMeasurement(ledger, { signals: { agent_cost_cents: 15000 } }).ledger.progress.economics.budget_exhausted, true);
+});
