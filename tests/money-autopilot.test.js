@@ -476,12 +476,14 @@ test('checkout attribution adds Stripe reconciliation and campaign parameters', 
 test('revenue-backed offer selection requires meaningful evidence', () => {
   const oneSmallSale = selectRevenueBackedOffer('auto', {
     enabled: true,
+    generatedAt: new Date().toISOString(),
     byOffer: [{ offer: 'website-upgrade', paidCheckouts: 1, grossRevenueCents: 9900, checkoutUrl: 'https://buy.stripe.com/upgrade' }]
   });
   assert.equal(oneSmallSale.profile, 'free-page-starter');
 
   const winner = selectRevenueBackedOffer('auto', {
     enabled: true,
+    generatedAt: new Date().toISOString(),
     byOffer: [{ offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800, checkoutUrl: 'https://buy.stripe.com/upgrade' }]
   });
   assert.equal(winner.profile, 'website-upgrade');
@@ -495,8 +497,10 @@ test('runAutopilotCycle follows a proven Stripe offer and tracks the next checko
       MONEY_AUTOPILOT_PROMOTION: 'false',
       MONEY_AUTOPILOT_OFFER_PROFILE: 'auto'
     },
+    now: () => new Date('2026-08-28T00:00:00.000Z'),
     revenue: {
       enabled: true,
+      generatedAt: '2026-08-28T00:00:00.000Z',
       byOffer: [{ offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800, checkoutUrl: 'https://buy.stripe.com/upgrade' }]
     },
     runLoopImpl: async payload => ({
@@ -525,6 +529,24 @@ test('disabled or unverified revenue rows cannot select an offer or checkout URL
     assert.deepEqual(selectRevenueBackedOffer('auto', revenue),
       { profile: 'free-page-starter', source: 'fallback', checkoutUrl: '', evidence: null });
   }
-  assert.equal(selectRevenueBackedOffer('auto', { enabled: true, byOffer }).source, 'stripe-revenue');
+  assert.equal(selectRevenueBackedOffer('auto', { enabled: true, generatedAt: new Date().toISOString(), byOffer }).source, 'stripe-revenue');
   assert.equal(selectRevenueBackedOffer('website-upgrade', { enabled: false, byOffer }).source, 'configured');
+});
+
+test('revenue observations expire at decision time and reject malformed or future timestamps', () => {
+  const now = new Date('2026-12-14T20:00:00.000Z');
+  const byOffer = [{ offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800,
+    checkoutUrl: 'https://buy.stripe.com/old' }];
+  for (const generatedAt of [undefined, null, '', 'invalid', '2026-12-14', '2026-12-13T19:59:59.999Z',
+    '2026-12-14T20:00:00.001Z']) {
+    const result = selectRevenueBackedOffer('auto', { enabled: true, generatedAt, byOffer }, now);
+    assert.equal(result.source, 'fallback');
+    assert.equal(result.checkoutUrl, '');
+    assert.equal(result.evidence, null);
+  }
+  for (const generatedAt of ['2026-12-13T20:00:00.000Z', '2026-12-14T20:00:00.000Z']) {
+    assert.equal(selectRevenueBackedOffer('auto', { enabled: true, generatedAt, byOffer }, now).source, 'stripe-revenue');
+  }
+  assert.equal(selectRevenueBackedOffer('auto', { enabled: true, generatedAt: now.toISOString(), byOffer }, new Date(NaN)).source, 'fallback');
+  assert.equal(selectRevenueBackedOffer('website-upgrade', { enabled: true, byOffer }, now).source, 'configured');
 });
