@@ -197,3 +197,53 @@ test('revenue collection rejects incomplete or missing top-level list evidence',
       /Incomplete Stripe revenue evidence/);
   }
 });
+
+test('bounded Stripe pagination preserves cursors, deduplication and fails closed on exhausted or malformed pages', async () => {
+  const paid = id => ({ id, currency: 'usd', payment_status: 'paid', amount_total: 9900,
+    payment_link: 'plink_second' });
+  const link = { id: 'plink_second', metadata: { offer: 'website-upgrade' } };
+  const empty = { data: [], has_more: false };
+  const make = (pages, linkPages = [empty], subPages = [empty]) => {
+    const calls = { sessions: [], links: [], subscriptions: [] };
+    const list = (name, seq) => async params => {
+      calls[name].push({ ...params });
+      return seq[calls[name].length - 1];
+    };
+    return { calls, client: {
+      checkout: { sessions: { list: list('sessions', pages) } },
+      paymentLinks: { list: list('links', linkPages) },
+      subscriptions: { list: list('subscriptions', subPages) }
+    } };
+  };
+  const good = make([
+    { data: [paid('cs_1')], has_more: true },
+    { data: [paid('cs_1'), paid('cs_2')], has_more: false }
+  ], [
+    { data: [{ id: 'plink_first' }], has_more: true },
+    { data: [link], has_more: false }
+  ], [
+    { data: [{ id: 'sub_first', status: 'canceled' }], has_more: true },
+    empty
+  ]);
+  const result = await collectStripeRevenueHints({ stripeClient: good.client, limit: 10 });
+  assert.equal(result.paidCheckouts, 2);
+  assert.equal(result.grossRevenueCents, 19800);
+  assert.equal(result.byOffer[0].offer, 'website-upgrade');
+  assert.deepEqual(good.calls.sessions, [{ limit: 10 }, { limit: 10, starting_after: 'cs_1' }]);
+  assert.deepEqual(good.calls.links, [{ limit: 10 }, { limit: 10, starting_after: 'plink_first' }]);
+  assert.deepEqual(good.calls.subscriptions, [
+    { status: 'all', limit: 10 }, { status: 'all', limit: 10, starting_after: 'sub_first' }
+  ]);
+  const page = id => ({ data: [paid(id)], has_more: true });
+  for (const seq of [
+    [page('cs_1'), page('cs_1')],
+    [page('cs_1'), page('cs_2'), page('cs_3')],
+    [{ data: [], has_more: true }],
+    [page('cs_1'), { data: [], has_more: null }],
+    [page('cs_1'), { data: [paid('cs_1'), { ...paid('cs_1'), amount_total: 1 }], has_more: false }]
+  ]) {
+    const bad = make(seq);
+    await assert.rejects(collectStripeRevenueHints({ stripeClient: bad.client }));
+    assert.equal(bad.calls.sessions.length <= 3, true);
+  }
+});

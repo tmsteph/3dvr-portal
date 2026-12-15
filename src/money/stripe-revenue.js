@@ -248,6 +248,31 @@ export function summarizeStripeRevenue({ sessions = [], paymentLinks = [], subsc
   };
 }
 
+// Bound work per endpoint. A cursor that does not advance or an exhausted
+// page budget makes the whole observation unavailable, never a partial total.
+const MAX_REVENUE_PAGES = 3;
+
+async function readRevenuePages(list, params, name) {
+  const rows = [];
+  const cursors = new Set();
+  let cursor;
+  for (let page = 0; page < MAX_REVENUE_PAGES; page += 1) {
+    const result = await list(cursor ? { ...params, starting_after: cursor } : params);
+    if (!Array.isArray(result?.data) || typeof result.has_more !== 'boolean'
+      || result.data.length > params.limit) {
+      throw new Error('Incomplete Stripe revenue evidence: ' + name + '.');
+    }
+    rows.push(...result.data);
+    if (!result.has_more) return rows;
+    cursor = result.data.at(-1)?.id;
+    if (typeof cursor !== 'string' || !cursor.trim() || cursors.has(cursor)) {
+      throw new Error('Incomplete Stripe revenue evidence: ' + name + ' cursor.');
+    }
+    cursors.add(cursor);
+  }
+  throw new Error('Incomplete Stripe revenue evidence: ' + name + ' page budget.');
+}
+
 export async function collectStripeRevenueHints({ stripeClient, limit = 100 } = {}) {
   if (!stripeClient?.checkout?.sessions?.list) {
     return {
@@ -264,34 +289,18 @@ export async function collectStripeRevenueHints({ stripeClient, limit = 100 } = 
     };
   }
 
-  const boundedLimit = Math.max(10, Math.min(Number(limit) || 100, 100));
+  const boundedLimit = Math.max(10, Math.min(Math.floor(Number(limit)) || 100, 100));
   if (!stripeClient.paymentLinks?.list || !stripeClient.subscriptions?.list) {
     throw new Error('Incomplete Stripe revenue evidence: payment link or subscription access unavailable.');
   }
-  const [sessionsResult, linksResult, subscriptionsResult] = await Promise.all([
-    stripeClient.checkout.sessions.list({ limit: boundedLimit }),
-    stripeClient.paymentLinks.list({ limit: boundedLimit }),
-    stripeClient.subscriptions.list({ status: 'all', limit: boundedLimit })
+  const [sessions, paymentLinks, subscriptions] = await Promise.all([
+    readRevenuePages(params => stripeClient.checkout.sessions.list(params), { limit: boundedLimit }, 'checkout sessions'),
+    readRevenuePages(params => stripeClient.paymentLinks.list(params), { limit: boundedLimit }, 'payment links'),
+    readRevenuePages(params => stripeClient.subscriptions.list(params), { status: 'all', limit: boundedLimit }, 'subscriptions')
   ]);
 
-  // Until bounded pagination is implemented, never promote a partial list
-  // into a winning offer or imply that incomplete MRR is an account total.
-  for (const [name, result] of [
-    ['checkout sessions', sessionsResult],
-    ['payment links', linksResult],
-    ['subscriptions', subscriptionsResult]
-  ]) {
-    if (!Array.isArray(result?.data) || result.has_more !== false) {
-      throw new Error('Incomplete Stripe revenue evidence: ' + name + '.');
-    }
-  }
-
   return {
-    ...summarizeStripeRevenue({
-      sessions: sessionsResult.data,
-      paymentLinks: linksResult.data,
-      subscriptions: subscriptionsResult.data
-    }),
+    ...summarizeStripeRevenue({ sessions, paymentLinks, subscriptions }),
     generatedAt: new Date().toISOString(),
     sampleLimit: boundedLimit
   };
