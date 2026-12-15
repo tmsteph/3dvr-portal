@@ -72,6 +72,7 @@ test('derives Stripe-attributed revenue without treating unrelated Stripe paymen
       queue: [],
       revenue: {
         enabled: true,
+        generatedAt: '2026-08-28T00:00:00.000Z',
         grossRevenueCents: 50000,
         monthlyRecurringRevenueCents: 2500,
         byOffer: [
@@ -79,7 +80,7 @@ test('derives Stripe-attributed revenue without treating unrelated Stripe paymen
         ]
       }
     },
-    outcomes: []
+    outcomes: [], now: new Date('2026-08-28T00:00:00.000Z')
   });
 
   assert.equal(evidence.signals.stripe_attributed_checkouts, 2);
@@ -207,5 +208,36 @@ test('outreach requires unique recorded contact dates, not dispatch acceptance o
     assert.equal(sources.outbound.outreach_unidentified_rows, unidentified);
     assert.equal(sources.outbound.outreach_delivery_verified, false);
     assert.equal(sources.outbound.dispatch_reported_count, Number.isSafeInteger(dispatch.sentCount) && dispatch.sentCount >= 0 ? dispatch.sentCount : null);
+  }
+});
+
+
+test('rejects stale, malformed and duplicate Stripe artifact evidence before learning', () => {
+  const now = new Date('2026-12-15T12:00:00.000Z');
+  const row = { offer: 'website-upgrade', paidCheckouts: 2, grossRevenueCents: 19800 };
+  const base = { enabled: true, generatedAt: now.toISOString(), monthlyRecurringRevenueCents: 2500, byOffer: [row] };
+  const cases = [
+    [base, true], [{...base, byOffer: [], monthlyRecurringRevenueCents: 0}, true],
+    [{...base, generatedAt: '2026-12-14T12:00:00.000Z'}, true],
+    [{...base, generatedAt: '2026-12-14T11:59:59.999Z'}, false],
+    [{...base, generatedAt: '2026-12-15T12:00:00.001Z'}, false],
+    [{...base, generatedAt: 'invalid'}, false], [{...base, generatedAt: undefined}, false],
+    [{...base, enabled: 'true'}, false], [{...base, enabled: false}, false],
+    [{...base, byOffer: [row, row]}, false],
+    [{...base, byOffer: [{...row, paidCheckouts: '2'}]}, false],
+    [{...base, byOffer: [{...row, grossRevenueCents: -1}]}, false],
+    [{...base, byOffer: [{...row, grossRevenueCents: 1.5}]}, false],
+    [{...base, byOffer: [{...row, grossRevenueCents: Number.MAX_SAFE_INTEGER}, {...row, offer: 'other'}]}, false],
+    [{...base, monthlyRecurringRevenueCents: Infinity}, false],
+    [{...base, byOffer: null}, false], [{...base, byOffer: [null]}, false]
+  ];
+  for (const [revenue, valid] of cases) {
+    const { signals, sources } = deriveEvidence({ autopilot: { revenue }, now });
+    assert.equal(Object.hasOwn(signals, 'stripe_attributed_revenue_cents'), valid);
+    assert.equal(sources.revenue.stripe_evidence_valid, valid);
+    if (valid) {
+      assert.equal(signals.stripe_attributed_revenue_cents, revenue.byOffer.reduce((sum, item) => sum + item.grossRevenueCents, 0));
+      assert.equal(signals.stripe_mrr_cents, revenue.monthlyRecurringRevenueCents);
+    }
   }
 });
