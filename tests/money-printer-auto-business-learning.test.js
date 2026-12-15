@@ -11,14 +11,16 @@ import { runMoneyPrinterDaemonCycle } from '../src/money-printer/moneyPrinterDae
 import { updateLearningLedger } from '../src/money-printer/learningRuntime.js';
 
 test('full business evidence is cumulative and preserves prior progress', () => {
+  const generatedAt = new Date(Date.now() - 1000).toISOString();
   const evidence = buildCycleEvidence({
-    generatedAt: '2026-08-30T15:00:00Z',
+    generatedAt,
     outreach: { sent: 2 },
     autopilot: {
       runId: 'money-auto-1',
       analytics: { enabled: true, sessions: 4 },
       revenue: {
         enabled: true,
+        generatedAt,
         monthlyRecurringRevenueCents: 500,
         byOffer: [{ offer: 'audit', paidCheckouts: 1, grossRevenueCents: 100 }]
       }
