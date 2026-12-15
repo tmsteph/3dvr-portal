@@ -21,6 +21,9 @@ export class HostedTaskStore {
         CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS budgets (tenant TEXT PRIMARY KEY, allowance INTEGER NOT NULL,
           reserved INTEGER NOT NULL DEFAULT 0, accounted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS model_reservations (
+          id TEXT PRIMARY KEY, tenant TEXT NOT NULL, ceiling INTEGER NOT NULL,
+          state TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
       return db;
     } catch (error) { db.close(); throw error; }
@@ -74,6 +77,39 @@ export class HostedTaskStore {
       accountedCents: row.accounted, remainingCents: row.allowance - row.reserved - row.accounted } : null;
   }
   async budget(tenantId) { return this.transaction(db => this.budgetIn(db, tenantId)); }
+  // Internal trusted worker boundary only: the caller must authenticate the tenant
+  // and compute a conservative ceiling for the exact request from trusted pricing.
+  // Every attempt needs a fresh reservation; never fund from a client snapshot.
+  async reserveModelRequest(tenantId, ceilingCents) {
+    if (typeof tenantId !== 'string' || !/^[a-zA-Z0-9:._-]{1,256}$/.test(tenantId)
+      || !cents(ceilingCents) || ceilingCents < 1) return null;
+    return this.transaction(db => {
+      const budget = this.budgetIn(db, tenantId);
+      if (!budget || !cents(budget.remainingCents) || ceilingCents > budget.remainingCents) return null;
+      const id = randomUUID();
+      db.prepare('INSERT INTO model_reservations VALUES (?, ?, ?, ?)').run(id, tenantId, ceilingCents, 'reserved');
+      db.prepare('UPDATE budgets SET reserved=reserved+? WHERE tenant=?').run(ceilingCents, tenantId);
+      return { id, reservedCents: ceilingCents };
+    });
+  }
+  // Idempotent settlement at the reserved upper bound, not measured usage.
+  // Uncertain or abandoned requests remain reserved pending explicit reconciliation.
+  async accountModelRequest(tenantId, id) {
+    if (typeof tenantId !== 'string' || typeof id !== 'string' || !id) return false;
+    return this.transaction(db => {
+      const row = db.prepare('SELECT * FROM model_reservations WHERE id=? AND tenant=?').get(id, tenantId);
+      if (!row) return false;
+      if (row.state === 'accounted_upper_bound') return true;
+      if (row.state !== 'reserved' || !cents(row.ceiling) || row.ceiling < 1) return false;
+      const budget = this.budgetIn(db, tenantId);
+      if (!budget || budget.reservedCents < row.ceiling) return false;
+      db.prepare('UPDATE budgets SET reserved=reserved-?, accounted=accounted+? WHERE tenant=?')
+        .run(row.ceiling, row.ceiling, tenantId);
+      db.prepare('UPDATE model_reservations SET state=? WHERE id=? AND tenant=?')
+        .run('accounted_upper_bound', id, tenantId);
+      return true;
+    });
+  }
   async submit(tenantId, request, limits = {}) {
     if (typeof tenantId !== 'string') return { ok: false, reason: 'unauthenticated' };
     return this.transaction(db => {
