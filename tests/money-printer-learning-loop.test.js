@@ -174,7 +174,7 @@ test('malformed cost evidence cannot restore an exhausted budget', () => {
   assert.throws(() => applyEvidence(exhausted, { signals: { agent_cost_cents: null } }), /invalid_agent_cost_cents/);
   assert.equal(exhausted.progress.economics.budget_exhausted, true);
   assert.equal(applyMeasurement(exhausted, { signals: { visits: 1 } }).ledger.progress.economics.budget_exhausted, true);
-  assert.equal(applyMeasurement(exhausted, { signals: { agent_cost_cents: 0 } }).ledger.progress.economics.budget_exhausted, false);
+  assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: 0 } }), /agent_cost_cents_decreased/);
 });
 
 test('malformed persisted cost requires explicit valid correction', () => {
@@ -182,4 +182,19 @@ test('malformed persisted cost requires explicit valid correction', () => {
   ledger.current_signals.agent_cost_cents = null;
   assert.throws(() => applyMeasurement(ledger), /invalid_agent_cost_cents/);
   assert.equal(applyMeasurement(ledger, { signals: { agent_cost_cents: 15000 } }).ledger.progress.economics.budget_exhausted, true);
+});
+
+
+test('replayed lower cumulative cost cannot replenish spending authority', () => {
+  const exhausted = applyMeasurement(createLearningLedger(), { signals: { agent_cost_cents: 15000 } }).ledger;
+  for (const raw of [0, 1, 14999]) {
+    assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: raw } }), /agent_cost_cents_decreased/);
+  }
+  assert.throws(() => applyEvidence(exhausted, { signals: { agent_cost_cents: 0 } }), /agent_cost_cents_decreased/);
+  assert.equal(exhausted.progress.economics.budget_remaining_cents, 0);
+  assert.equal(applyMeasurement(exhausted, { signals: { agent_cost_cents: 15000 } }).changed, false);
+  assert.equal(applyMeasurement(exhausted, { signals: { visits: 1 } }).ledger.progress.economics.budget_exhausted, true);
+  const increased = applyMeasurement(exhausted, { signals: { agent_cost_cents: 15001 } }).ledger;
+  assert.equal(increased.current_signals.agent_cost_cents, 15001);
+  assert.equal(increased.progress.economics.budget_exhausted, true);
 });

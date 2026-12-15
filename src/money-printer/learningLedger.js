@@ -275,6 +275,11 @@ export function applyMeasurement(ledger = createLearningLedger(), measurement = 
     throw new Error('invalid_agent_cost_cents');
   }
   const previous = normalizeSignals(ledger.current_signals);
+  // Until cost evidence carries an authenticated accounting period and correction,
+  // a lower cumulative snapshot must not replenish spending authority.
+  if (rawCost < previous.agent_cost_cents) {
+    throw new Error('agent_cost_cents_decreased');
+  }
   const current = normalizeSignals({ ...previous, ...incoming });
   const delta = Object.fromEntries(SIGNAL_KEYS.map(key => [key, current[key] - previous[key]]));
   const signalsChanged = SIGNAL_KEYS.some(key => delta[key] !== 0);
