@@ -6,6 +6,51 @@ import { admitHostedTask, taskVisibleToTenant } from './hosted-task-admission.js
 
 const cents = value => Number.isSafeInteger(value) && value >= 0;
 
+// Trusted, manually reviewed price snapshots only. Never source rates or limits
+// from request data. Reserve for the entire documented maximum billable input
+// context, not a tokenizer guess. Rates are integer cents per million tokens,
+// rounded UP by provisioning; no discounts, tools, or paid add-ons assumed.
+// A snapshot must cover the actual pinned provider model and all applicable
+// token tiers. Unknown/unsupported requests fail closed. No live rates bundled.
+export function createModelCeilingPolicy(snapshots) {
+  const positive = n => Number.isSafeInteger(n) && n > 0;
+  if (!Array.isArray(snapshots)) throw new Error('invalid_model_price_snapshots');
+  const prices = new Map();
+  for (const snapshot of snapshots) {
+    if (!snapshot || typeof snapshot.model !== 'string' || !snapshot.model.trim()
+      || prices.has(snapshot.model) || !positive(snapshot.maxBillableInputTokens)
+      || !positive(snapshot.inputCentsPerMillion) || !positive(snapshot.outputCentsPerMillion)
+      || !positive(snapshot.maxOutputTokens)) throw new Error('invalid_model_price_snapshot');
+    prices.set(snapshot.model, Object.freeze({ ...snapshot }));
+  }
+  const allowed = new Set(['model', 'instructions', 'input', 'store', 'max_output_tokens', 'temperature', 'text']);
+  return ({ model, requestBody } = {}) => {
+    const price = prices.get(model);
+    if (!price || typeof requestBody !== 'string') return null;
+    let req;
+    try { req = JSON.parse(requestBody); } catch { return null; }
+    if (!req || Array.isArray(req) || req.model !== model || req.store !== false
+      || Object.keys(req).some(key => !allowed.has(key))
+      || typeof req.input !== 'string' || typeof req.instructions !== 'string'
+      || !positive(req.max_output_tokens) || req.max_output_tokens < 16
+      || req.max_output_tokens > 32768 || req.max_output_tokens > price.maxOutputTokens
+      || ('temperature' in req && (!Number.isFinite(req.temperature) || req.temperature < 0 || req.temperature > 2))) return null;
+    if ('text' in req) {
+      const format = req.text?.format;
+      if (!format || Object.keys(req.text).some(key => key !== 'format')
+        || format.type !== 'json_schema' || typeof format.name !== 'string'
+        || !format.schema || typeof format.schema !== 'object' || Array.isArray(format.schema)
+        || format.strict !== false
+        || Object.keys(format).some(key => !['type','name','schema','strict'].includes(key))) return null;
+    }
+    const numerator = BigInt(price.maxBillableInputTokens) * BigInt(price.inputCentsPerMillion)
+      + BigInt(req.max_output_tokens) * BigInt(price.outputCentsPerMillion);
+    const ceiling = (numerator + 999999n) / 1000000n;
+    return ceiling > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(ceiling);
+  };
+}
+
+
 // Tasks and spending reservations commit together. SQLite owns the process lock:
 // a killed writer rolls back without deleting another writer's lock by age.
 export class HostedTaskStore {

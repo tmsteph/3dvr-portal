@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HostedTaskStore } from '../src/operator-runtime/hosted-task-store.js';
+import { HostedTaskStore, createModelCeilingPolicy } from '../src/operator-runtime/hosted-task-store.js';
 
 test('durable submit, tenant ownership, claim and restart recovery', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hosted-task-'));
@@ -115,5 +115,45 @@ test('server model authority binds tenant, exact request and trusted ceiling pol
     const unavailable = restarted.modelCostAuthorityForTenant('pilot-b', async () => { throw new Error('pricing unavailable'); });
     await assert.rejects(unavailable.reserve({ model: 'fixture-model', requestBody }), /pricing unavailable/);
     assert.equal((await restarted.budget('pilot-b')).remainingCents, 7);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('reviewed model price snapshots reserve a conservative full-context ceiling and reject add-ons', async () => {
+  const snapshot = { model: 'fixture-pinned', maxBillableInputTokens: 100000,
+    inputCentsPerMillion: 100, outputCentsPerMillion: 400, maxOutputTokens: 4096 };
+  const policy = createModelCeilingPolicy([snapshot]);
+  const request = { model: snapshot.model, input: 'fixture', instructions: 'fixture',
+    store: false, max_output_tokens: 2500 };
+  const quote = (req, model = snapshot.model) => policy({ model, requestBody: JSON.stringify(req) });
+  assert.equal(quote(request), 11);
+  assert.equal(quote({ ...request, max_output_tokens: 2501 }), 12);
+  assert.equal(quote({ ...request, text: { format: { type: 'json_schema', name: 'fixture',
+    strict: false, schema: { type: 'object' } } } }), 11);
+  snapshot.inputCentsPerMillion = 1;
+  assert.equal(quote(request), 11);
+  for (const extra of [{ tools: [] }, { service_tier: 'priority' }, { previous_response_id: 'x' },
+    { input: [{ type: 'input_image' }] }, { store: true }, { max_output_tokens: 4097 },
+    { max_output_tokens: 15 }, { temperature: 3 }, { text: { format: { type: 'text' } } }]) {
+    assert.equal(quote({ ...request, ...extra }), null);
+  }
+  assert.equal(quote(request, 'unknown'), null);
+  assert.equal(quote({ ...request, model: 'unknown' }), null);
+  assert.equal(createModelCeilingPolicy([])({ model: request.model, requestBody: JSON.stringify(request) }), null);
+  assert.throws(() => createModelCeilingPolicy([snapshot, snapshot]), /invalid_model_price_snapshot/);
+  assert.throws(() => createModelCeilingPolicy([{ ...snapshot, inputCentsPerMillion: 0 }]), /invalid_model_price_snapshot/);
+  const huge = createModelCeilingPolicy([{ ...snapshot, maxBillableInputTokens: Number.MAX_SAFE_INTEGER,
+    inputCentsPerMillion: Number.MAX_SAFE_INTEGER }]);
+  assert.equal(huge({ model: request.model, requestBody: JSON.stringify(request) }), null);
+  const dir = await mkdtemp(join(tmpdir(), 'hosted-priced-model-'));
+  try {
+    const store = new HostedTaskStore(join(dir, 'tasks.json'));
+    await store.setBudget('pilot-a', 12);
+    const authority = store.modelCostAuthorityForTenant('pilot-a', policy);
+    const reservation = await authority.reserve({ model: request.model, requestBody: JSON.stringify(request) });
+    assert.equal(reservation.reservedCents, 11);
+    assert.equal(await authority.reserve({ model: request.model, requestBody: JSON.stringify(request) }), null);
+    assert.equal(await authority.account({ id: reservation.id }), true);
+    assert.deepEqual(await store.budget('pilot-a'), { allowanceCents: 12, reservedCents: 0,
+      accountedCents: 11, remainingCents: 1 });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
