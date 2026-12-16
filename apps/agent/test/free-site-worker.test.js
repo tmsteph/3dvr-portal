@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { topicFromRequest, slugify, resolveRequestEmail, junkReason, requestFingerprint } = require('../thomas-agent/node/free-site-worker');
-const { checkpointDisposition, processRequest, sendReplyWithCheckpoint, ensureState } = require('../thomas-agent/node/free-site-worker');
+const { checkpointDisposition, processRequest, sendReplyWithCheckpoint, ensureState, withFulfillmentLock } = require('../thomas-agent/node/free-site-worker');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -159,4 +159,130 @@ test('corrupt fulfillment state is not silently replaced', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('separate fulfillment invocations cannot enter the same local ledger concurrently', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-site-lock-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  let release;
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const active = withFulfillmentLock(file, () => blocked);
+  let calls = 0;
+  try {
+    await assert.rejects(withFulfillmentLock(file, () => { calls += 1; }), /lock held/);
+    assert.equal(calls, 0);
+  } finally {
+    release();
+    await active;
+  }
+  await withFulfillmentLock(file, () => { calls += 1; });
+  assert.equal(calls, 1);
+});
+
+test('abandoned fulfillment lock fails closed; ordinary errors release the claim', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-site-lock-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  fs.mkdirSync(file + '.lock');
+  await assert.rejects(withFulfillmentLock(file, () => assert.fail('must not run')), /reconciliation/);
+  assert.ok(fs.existsSync(file + '.lock'));
+  fs.rmdirSync(file + '.lock');
+  await assert.rejects(withFulfillmentLock(file, async () => { throw new Error('fake failure'); }), /fake failure/);
+  assert.equal(fs.existsSync(file + '.lock'), false);
+});
+
+test('independent process cannot enter a held ledger and a killed owner leaves the claim quarantined', { timeout: 15000 }, async (t) => {
+  const { spawn, spawnSync } = require('node:child_process');
+  const { once } = require('node:events');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-site-process-lock-test-'));
+  const file = path.join(dir, 'state.json');
+  const worker = require.resolve('../thomas-agent/node/free-site-worker');
+  const ownerCode = `
+    const { withFulfillmentLock } = require(process.argv[1]);
+    withFulfillmentLock(process.argv[2], () => new Promise(() => {
+      process.send('held');
+      setInterval(() => {}, 1000);
+    })).catch(() => process.exit(2));
+  `;
+  const contenderCode = `
+    const { withFulfillmentLock } = require(process.argv[1]);
+    withFulfillmentLock(process.argv[2], () => { process.exitCode = 3; })
+      .catch(error => { process.exitCode = /lock held/.test(error.message) ? 0 : 4; });
+  `;
+  const owner = spawn(process.execPath, ['-e', ownerCode, worker, file], {
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const exited = once(owner, 'exit');
+  t.after(async () => {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL');
+    await exited;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const ready = await Promise.race([
+    once(owner, 'message').then(([message]) => message),
+    exited.then(() => 'exited before acquiring lock'),
+  ]);
+  assert.equal(ready, 'held');
+  const contend = () => spawnSync(process.execPath, ['-e', contenderCode, worker, file], {
+    encoding: 'utf8', timeout: 5000,
+  });
+  const overlapping = contend();
+  assert.equal(overlapping.error, undefined);
+  assert.equal(overlapping.status, 0, 'other process must fail closed while owner is active');
+  assert.equal(owner.kill('SIGKILL'), true);
+  const [, signal] = await exited;
+  assert.equal(signal, 'SIGKILL');
+  assert.ok(fs.existsSync(file + '.lock'), 'abrupt owner death must preserve uncertainty');
+  const afterCrash = contend();
+  assert.equal(afterCrash.error, undefined);
+  assert.equal(afterCrash.status, 0, 'other process must not steal abandoned claim');
+  // Only the synthetic fixture is reconciled here; no live ledger is used.
+  fs.rmdirSync(file + '.lock');
+  let calls = 0;
+  await withFulfillmentLock(file, () => { calls += 1; });
+  assert.equal(calls, 1);
+});
+
+test('ledger file aliases and non-regular paths fail closed without invoking fulfillment', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-site-alias-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  const symlink = path.join(dir, 'symlink.json');
+  const dangling = path.join(dir, 'dangling.json');
+  const hardlink = path.join(dir, 'hardlink.json');
+  const directory = path.join(dir, 'directory.json');
+  const parent = path.join(dir, 'parent');
+  fs.writeFileSync(file, '{}');
+  fs.symlinkSync(file, symlink);
+  fs.symlinkSync(path.join(dir, 'missing'), dangling);
+  fs.mkdirSync(directory);
+  fs.symlinkSync(dir, parent, 'dir');
+  let calls = 0;
+  const work = () => { calls += 1; };
+  for (const alias of [symlink, dangling, directory]) {
+    await assert.rejects(withFulfillmentLock(alias, work), /Unsupported fulfillment ledger/);
+    assert.equal(fs.existsSync(alias + '.lock'), false);
+  }
+  fs.linkSync(file, hardlink);
+  for (const alias of [file, hardlink]) {
+    await assert.rejects(withFulfillmentLock(alias, work), /Unsupported fulfillment ledger/);
+    assert.equal(fs.existsSync(alias + '.lock'), false);
+  }
+  assert.equal(calls, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  fs.unlinkSync(hardlink);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const owner = withFulfillmentLock(file, () => held);
+  try {
+    await assert.rejects(withFulfillmentLock(path.join(parent, 'state.json'), work), /lock held/);
+  } finally {
+    release();
+    await owner;
+  }
+  assert.equal(calls, 0);
+  await withFulfillmentLock(file, work);
+  await withFulfillmentLock(path.join(dir, 'new.json'), work);
+  assert.equal(calls, 2);
 });
