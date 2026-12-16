@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runModelPrompt } from '../src/money-printer/moneyPrinterModelProvider.js';
 import { HostedTaskStore, createModelCeilingPolicy } from '../src/operator-runtime/hosted-task-store.js';
 
 test('durable submit, tenant ownership, claim and restart recovery', async () => {
@@ -155,5 +156,51 @@ test('reviewed model price snapshots reserve a conservative full-context ceiling
     assert.equal(await authority.account({ id: reservation.id }), true);
     assert.deepEqual(await store.budget('pilot-a'), { allowanceCents: 12, reservedCents: 0,
       accountedCents: 11, remainingCents: 1 });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('actual model provider and durable authority share a ceiling across success, uncertainty and restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hosted-model-provider-'));
+  try {
+    const path = join(dir, 'tasks.json');
+    const store = new HostedTaskStore(path);
+    const model = 'fixture-pinned';
+    const policy = createModelCeilingPolicy([{ model, maxBillableInputTokens: 100000,
+      inputCentsPerMillion: 100, outputCentsPerMillion: 400, maxOutputTokens: 4096 }]);
+    const env = { MONEY_PRINTER_AI_MODE: 'openai', OPENAI_API_KEY: 'fixture-not-real',
+      MONEY_PRINTER_MAX_OUTPUT_TOKENS: '2500' };
+    await store.setBudget('pilot-a', 22);
+    await store.setBudget('pilot-b', 22);
+    const options = { env, model, modelCostAuthority: store.modelCostAuthorityForTenant('pilot-a', policy) };
+    let calls = 0;
+    const result = await runModelPrompt('fixture only', { ...options, fetchImpl: async (_url, request) => {
+      calls++;
+      assert.equal(policy({ model, requestBody: request.body }), 11);
+      assert.deepEqual(await new HostedTaskStore(path).budget('pilot-a'), {
+        allowanceCents: 22, reservedCents: 11, accountedCents: 0, remainingCents: 11
+      });
+      return { ok: true, json: async () => ({ output_text: 'synthetic result' }) };
+    } });
+    assert.equal(result.text, 'synthetic result');
+    assert.deepEqual(await store.budget('pilot-a'), {
+      allowanceCents: 22, reservedCents: 0, accountedCents: 11, remainingCents: 11
+    });
+    await assert.rejects(runModelPrompt('uncertain fixture', { ...options, fetchImpl: async () => {
+      calls++;
+      throw new Error('synthetic network failure');
+    } }), /synthetic network failure/);
+    const restarted = new HostedTaskStore(path);
+    assert.deepEqual(await restarted.budget('pilot-a'), {
+      allowanceCents: 22, reservedCents: 11, accountedCents: 11, remainingCents: 0
+    });
+    const deniedFetch = async () => { calls++; throw new Error('unexpected provider I/O'); };
+    await assert.rejects(runModelPrompt('exhausted fixture', { ...options,
+      modelCostAuthority: restarted.modelCostAuthorityForTenant('pilot-a', policy), fetchImpl: deniedFetch
+    }), /cost reservation denied/);
+    await assert.rejects(runModelPrompt('unknown model fixture', { ...options, model: 'unknown',
+      modelCostAuthority: restarted.modelCostAuthorityForTenant('pilot-b', policy), fetchImpl: deniedFetch
+    }), /cost reservation denied/);
+    assert.equal(calls, 2);
+    assert.equal((await restarted.budget('pilot-b')).remainingCents, 22);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
