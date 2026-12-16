@@ -286,3 +286,88 @@ test('ledger file aliases and non-regular paths fail closed without invoking ful
   await withFulfillmentLock(path.join(dir, 'new.json'), work);
   assert.equal(calls, 2);
 });
+
+const { runLocked, requestDigest, reserveRequest } = require('../thomas-agent/node/free-site-worker');
+
+function claimRequest(messageId, description = 'Synthetic repairs and sales.') {
+  return { ...formRequest({ name: 'Synthetic Shop', email: 'owner@example.invalid', description }), messageId };
+}
+
+test('persisted request claim blocks aliases after restart, even without original message', async () => {
+  for (const status of ['processed', 'reply_pending', null]) {
+    let disk = { messages: {} };
+    let calls = 0;
+    const first = claimRequest('first');
+    const alias = claimRequest('alias');
+    const run = (requests) => runLocked({
+      loadState: () => structuredClone(disk),
+      auth: async () => ({}),
+      loadRequests: async () => requests,
+      persist: (state) => { disk = structuredClone(state); },
+      process: async ({ state, request }) => {
+        calls++;
+        assert.equal(disk.requestClaims.byDigest[requestDigest(request)], request.messageId);
+        if (status) {
+          state.messages[request.messageId] = { status };
+          disk = structuredClone(state);
+        }
+        return { processed: true };
+      },
+    });
+    await run([first]);
+    const result = await run([alias]);
+    assert.equal(calls, 1);
+    assert.equal(result.reconciliationRequired, 1);
+    assert.equal(Object.hasOwn(disk.messages, 'alias'), false);
+    assert.equal((await run([first])).acted, 0);
+    assert.equal(calls, 1);
+  }
+});
+
+test('claim persistence failure aborts before processing any request', async () => {
+  const state = { messages: {} };
+  let calls = 0;
+  await assert.rejects(runLocked({
+    loadState: () => state,
+    auth: async () => ({}),
+    loadRequests: async () => [claimRequest('first'), claimRequest('second')],
+    persist: () => { throw new Error('synthetic disk failure'); },
+    process: async () => { calls++; },
+  }), /synthetic disk failure/);
+  assert.equal(calls, 0);
+  assert.equal(Object.hasOwn(state, 'requestClaims'), false);
+});
+
+test('visible legacy checkpoint holds alias even when alias sorts first, without backfill', async () => {
+  for (const status of ['processed', 'reply_pending']) {
+    const state = { messages: { original: { status } } };
+    const result = await runLocked({
+      loadState: () => state,
+      auth: async () => ({}),
+      loadRequests: async () => [claimRequest('alias'), claimRequest('original')],
+      persist: () => assert.fail('legacy history must not be backfilled'),
+      process: async () => assert.fail('alias must not be processed'),
+    });
+    assert.equal(result.acted, 0);
+    assert.ok(result.reconciliationRequired >= 1);
+    assert.equal(Object.hasOwn(state, 'requestClaims'), false);
+  }
+});
+
+test('new corrections can reserve distinct digests; malformed or conflicting claims fail closed', async () => {
+  const state = { messages: {} };
+  const persist = () => {};
+  const first = claimRequest('first');
+  const corrected = claimRequest('second', 'A genuinely different description.');
+  assert.match(requestDigest(first), /^[a-f0-9]{64}$/);
+  assert.notEqual(requestDigest(first), requestDigest(corrected));
+  assert.equal(reserveRequest({ state, request: first, persist }), true);
+  assert.equal(reserveRequest({ state, request: corrected, persist }), true);
+  assert.equal(reserveRequest({ state, request: claimRequest('first', 'changed content'), persist }), false);
+  for (const requestClaims of [null, { version: 2, byDigest: {} }, { version: 1, byDigest: [] }, { version: 1, byDigest: { invalid: 'first' } }, { version: 1, byDigest: { ['a'.repeat(64)]: 'same', ['b'.repeat(64)]: 'same' } }]) {
+    await assert.rejects(runLocked({
+      loadState: () => ({ messages: {}, requestClaims }),
+      auth: async () => assert.fail('must reject malformed claims before mail access'),
+    }), /request claims/);
+  }
+});
