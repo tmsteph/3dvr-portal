@@ -441,6 +441,43 @@ function canonicalPublicationUrl(siteUrl) {
   return url.href;
 }
 
+const MAX_PUBLICATION_BYTES = 1024 * 1024;
+
+function cancelPublicationBody(body) {
+  if (body) void body.cancel().catch(() => {});
+}
+
+async function readPublicationDigest(response) {
+  const body = response.body;
+  if (!body) return null;
+  if (!/^text\/html(?:\s*;|\s*$)/i.test(response.headers.get('content-type') || '')) {
+    cancelPublicationBody(body);
+    return null;
+  }
+  const reader = body.getReader();
+  const hash = crypto.createHash('sha256');
+  const prefix = Buffer.alloc(4096);
+  let size = 0, prefixSize = 0, finished = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) { finished = true; break; }
+      if (!(value instanceof Uint8Array) || value.byteLength > MAX_PUBLICATION_BYTES - size) return null;
+      size += value.byteLength;
+      hash.update(value);
+      const take = Math.min(prefix.length - prefixSize, value.byteLength);
+      prefix.set(value.subarray(0, take), prefixSize);
+      prefixSize += take;
+    }
+    // This is a document envelope check, not a complete HTML parser.
+    if (!/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s|>)/i.test(prefix.subarray(0, prefixSize).toString('utf8'))) return null;
+    return hash.digest('hex');
+  } finally {
+    if (!finished) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function verifyLive(siteUrl, expectedDigest, {
   fetchImpl = fetch, attempts = VERIFY_ATTEMPTS, delay = VERIFY_DELAY_MS,
   pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -455,8 +492,11 @@ async function verifyLive(siteUrl, expectedDigest, {
       const response = await fetchImpl(canonical, {
         redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000),
       });
-      if (response.status === 200 && response.url === canonical &&
-          artifactDigest(Buffer.from(await response.arrayBuffer())) === expectedDigest) return true;
+      if (response.status !== 200 || response.url !== canonical) {
+        cancelPublicationBody(response.body);
+      } else if (await readPublicationDigest(response) === expectedDigest) {
+        return true;
+      }
     } catch {
       // Deployment may still be propagating.
     }

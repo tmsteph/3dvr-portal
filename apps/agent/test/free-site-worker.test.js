@@ -372,6 +372,12 @@ test('new corrections can reserve distinct digests; malformed or conflicting cla
   }
 });
 
+function publicationResponse(body, { url, status = 200, type = 'text/html; charset=utf-8' }) {
+  const response = new Response(body, { status, headers: { 'content-type': type } });
+  Object.defineProperty(response, 'url', { value: url });
+  return response;
+}
+
 test('publication requires exact artifact bytes at the canonical customer URL', async () => {
   const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
   const body = Buffer.from('<html><h1>Synthetic customer</h1></html>\n');
@@ -380,7 +386,7 @@ test('publication requires exact artifact bytes at the canonical customer URL', 
   let requested;
   const fetchImpl = async (url, options) => {
     requested = { url, options };
-    return { status: 200, url, arrayBuffer: async () => body };
+    return publicationResponse(body, { url });
   };
   assert.equal(await verifyLive('https://3dvr.tech/free-sites/synthetic/', expected, { fetchImpl, attempts: 1 }), true);
   assert.equal(requested.url, canonical);
@@ -402,7 +408,7 @@ test('publication rejects stale or unrelated HTML, redirect and partial response
     { status: 302, url, bytes: body },
     { status: 206, url, bytes: body },
   ]) {
-    const fetchImpl = async () => ({ ...result, arrayBuffer: async () => result.bytes });
+    const fetchImpl = async () => publicationResponse(result.bytes, result);
     assert.equal(await verifyLive(url, expected, { fetchImpl, attempts: 1 }), false);
   }
 });
@@ -415,7 +421,7 @@ test('publication fails closed for absent digest and retries only until exact co
   let calls = 0, pauses = 0;
   const fetchImpl = async () => {
     calls++;
-    return { status: 200, url, arrayBuffer: async () => calls === 2 ? body : Buffer.from('stale') };
+    return publicationResponse(calls === 2 ? body : Buffer.from('stale'), { url });
   };
   const options = { fetchImpl, attempts: 3, pause: async () => { pauses++; } };
   assert.equal(await verifyLive(url, '', options), false);
@@ -424,4 +430,46 @@ test('publication fails closed for absent digest and retries only until exact co
   assert.equal(await verifyLive(url, expected, options), true);
   assert.equal(calls, 2);
   assert.equal(pauses, 1);
+});
+
+test('publication streams exact HTML across chunk boundaries and accepts the byte limit', async () => {
+  const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const url = 'https://www.3dvr.tech/free-sites/synthetic/';
+  const bytes = Buffer.concat([Buffer.from('<!DOCTYPE html>\n<html>'), Buffer.alloc(1024 * 1024 - 29, 32), Buffer.from('</html>')]);
+  assert.equal(bytes.length, 1024 * 1024);
+  const fetchImpl = async () => publicationResponse(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0, 4));
+      controller.enqueue(bytes.subarray(4, 19));
+      controller.enqueue(bytes.subarray(19));
+      controller.close();
+    },
+  }), { url });
+  assert.equal(await verifyLive(url, artifactDigest(bytes), { fetchImpl, attempts: 1 }), true);
+});
+
+test('publication cancels oversized streams without consuming the remainder', async () => {
+  const { verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const url = 'https://www.3dvr.tech/free-sites/synthetic/';
+  let cancelled = false, pulled = 0;
+  const fetchImpl = async () => publicationResponse(new ReadableStream({
+    pull(controller) { pulled++; controller.enqueue(new Uint8Array(600 * 1024)); },
+    cancel() { cancelled = true; },
+  }), { url });
+  assert.equal(await verifyLive(url, 'a'.repeat(64), { fetchImpl, attempts: 1 }), false);
+  assert.equal(cancelled, true);
+  assert.ok(pulled <= 3);
+});
+
+test('publication rejects non-HTML matching bytes and stream failures', async () => {
+  const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const url = 'https://www.3dvr.tech/free-sites/synthetic/';
+  for (const [body, type] of [['<html>ok</html>', 'text/plain'], ['not html', 'text/html'], ['<htmlish>', 'text/html']]) {
+    const fetchImpl = async () => publicationResponse(body, { url, type });
+    assert.equal(await verifyLive(url, artifactDigest(Buffer.from(body)), { fetchImpl, attempts: 1 }), false);
+  }
+  const fetchImpl = async () => publicationResponse(new ReadableStream({
+    start(controller) { controller.error(new Error('synthetic stream failure')); },
+  }), { url });
+  assert.equal(await verifyLive(url, 'a'.repeat(64), { fetchImpl, attempts: 1 }), false);
 });
