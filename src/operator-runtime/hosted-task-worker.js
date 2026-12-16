@@ -6,13 +6,19 @@ export async function runHostedTaskOnce(store, id, options = {}) {
   const task = await store.claim(id, options.leaseMs || 60_000);
   if (!task) return { claimed: false };
   const controller = new AbortController();
+  const deadline = Date.parse(task.leaseUntil);
+  // A lease can expire without recovery changing its status or token.
+  if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+    return { claimed: true, completed: false, taskId: id, error: 'task_execution_failed' };
+  }
+  const deadlineTimer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
   let checking = false;
   const timer = setInterval(async () => {
     if (checking) return;
     checking = true;
     try {
       const current = await store.get(task.tenantId, id);
-      if (!current || current.status !== 'running' || current.leaseToken !== task.leaseToken) {
+      if (!current || current.status !== 'running' || current.leaseToken !== task.leaseToken || !(Date.parse(current.leaseUntil) > Date.now())) {
         controller.abort();
       }
     } catch {
@@ -24,7 +30,12 @@ export async function runHostedTaskOnce(store, id, options = {}) {
   try {
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    signal.throwIfAborted();
+    if (Date.now() >= deadline) throw new Error('lease_expired');
     const result = await executeRepoStatus(task, { ...options, signal });
+    // Even a transport that ignores abort must not publish a revoked result.
+    signal.throwIfAborted();
+    if (Date.now() >= deadline) throw new Error('lease_expired');
     const saved = await store.complete(id, result, task.leaseToken);
     return { claimed: true, completed: saved, taskId: id };
   } catch (error) {
@@ -32,5 +43,6 @@ export async function runHostedTaskOnce(store, id, options = {}) {
     return { claimed: true, completed: false, taskId: id, error: 'task_execution_failed' };
   } finally {
     clearInterval(timer);
+    clearTimeout(deadlineTimer);
   }
 }
