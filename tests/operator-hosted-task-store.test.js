@@ -204,3 +204,45 @@ test('actual model provider and durable authority share a ceiling across success
     assert.equal((await restarted.budget('pilot-b')).remainingCents, 22);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('lease-bound model authority denies cancelled, stale and other-tenant claims', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hosted-model-lease-'));
+  try {
+    const path = join(dir, 'tasks.json');
+    const store = new HostedTaskStore(path);
+    await store.setBudget('pilot-a', 20);
+    await store.setBudget('pilot-b', 20);
+    const request = { kind: 'repo-status', repository: 'tmsteph/3dvr-portal', idempotencyKey: 'lease-model-fixture' };
+    const { task } = await store.submit('pilot-a', request, { reservationCents: 1 });
+    const claim = await store.claim(task.id);
+    const lease = { taskId: task.id, leaseToken: claim.leaseToken };
+    const input = { model: 'fixture', requestBody: JSON.stringify({ model: 'fixture', max_output_tokens: 100 }) };
+    const price = async () => 2;
+    assert.throws(() => store.modelCostAuthorityForTenant('pilot-a', price, {}), /invalid_model_task_lease/);
+    const authority = store.modelCostAuthorityForTenant('pilot-a', price, lease);
+    assert.equal(await store.modelCostAuthorityForTenant('pilot-b', price, lease).reserve(input), null);
+    const reserved = await authority.reserve(input);
+    assert.equal(reserved.reservedCents, 2);
+    const restarted = new HostedTaskStore(path);
+    assert.equal(await restarted.recoverExpired(Date.now() + 61_000), 1);
+    const retry = await restarted.claim(task.id);
+    lease.leaseToken = retry.leaseToken;
+    assert.equal(await authority.reserve(input), null);
+    const cancelledDuringQuote = restarted.modelCostAuthorityForTenant('pilot-a', async () => {
+      await restarted.cancel('pilot-a', task.id);
+      return 2;
+    }, lease);
+    assert.equal(await cancelledDuringQuote.reserve(input), null);
+    assert.equal(await authority.account({ id: reserved.id }), true);
+    assert.deepEqual(await restarted.budget('pilot-a'), {
+      allowanceCents: 20, reservedCents: 1, accountedCents: 2, remainingCents: 17
+    });
+    assert.equal((await restarted.budget('pilot-b')).remainingCents, 20);
+    const second = await store.submit('pilot-a', { ...request, idempotencyKey: 'lease-model-expired' }, { reservationCents: 1 });
+    const short = await store.claim(second.task.id, 1);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(await store.modelCostAuthorityForTenant('pilot-a', price, {
+      taskId: short.id, leaseToken: short.leaseToken
+    }).reserve(input), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
