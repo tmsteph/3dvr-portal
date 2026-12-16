@@ -61,6 +61,73 @@ jobs:
       - name: Verify disarmed lead-intake example code nodes
         run: node --test tests/n8n-lead-intake-proof.test.js
 
+
+      - name: Exercise n8n webhook in a disposable network-isolated container
+        run: |
+          set -euo pipefail
+          image=docker.n8n.io/n8nio/n8n:3.6.5
+          docker pull "$image"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$image"
+          docker run --rm --network none --entrypoint /bin/sh \
+            -e N8N_DIAGNOSTICS_ENABLED=false \
+            -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+            -e N8N_TEMPLATES_ENABLED=false \
+            -e N8N_LISTEN_ADDRESS=127.0.0.1 \
+            -v "$PWD/examples/n8n/lead-intake-reliability.json:/fixture.json:ro" \
+            "$image" -ec '
+              node -e "const fs = require(\"fs\"); const w = JSON.parse(fs.readFileSync(\"/fixture.json\")); if (w.active !== false || w.nodes.some(n => n.credentials || ![\"n8n-nodes-base.webhook\",\"n8n-nodes-base.code\",\"n8n-nodes-base.if\",\"n8n-nodes-base.respondToWebhook\"].includes(n.type))) throw Error(\"unsafe fixture\"); w.id = \"LeadIntakeCI2026\"; fs.writeFileSync(\"/tmp/workflow.json\", JSON.stringify(w));"
+              n8n import:workflow --input=/tmp/workflow.json
+              n8n publish:workflow --id=LeadIntakeCI2026
+              n8n start &
+              server=$!
+              trap "kill $server 2>/dev/null || true" EXIT
+              node << "NODE"
+          const assert = require("node:assert/strict");
+          const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+          (async () => {
+            let ready = false;
+            for (let attempt = 0; attempt < 90; attempt++) {
+              try {
+                const response = await fetch("http://127.0.0.1:5678/healthz/readiness", { signal: AbortSignal.timeout(2000) });
+                if (response.ok) { ready = true; break; }
+              } catch {}
+              await delay(1000);
+            }
+            assert.ok(ready, "isolated n8n did not become ready");
+            const base = { leadId: "synthetic-1", email: " TEST@example.invalid ", state: "nc", contactConsent: true };
+            async function check(label, payload, status, verify) {
+              const r = await fetch("http://127.0.0.1:5678/webhook/3dvr-lead-intake", {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+              });
+              const body = await r.json();
+              assert.equal(r.status, status, label + ": " + JSON.stringify(body));
+              verify(body);
+              console.log(label + " HTTP " + r.status + " passed");
+            }
+            const review = expected => b => {
+              assert.equal(b.status, "accepted");
+              assert.deepEqual(b.contactReview, { status: expected, deliveryEnabled: false });
+              assert.equal(b.crmMutation.fields.email, "test@example.invalid");
+            };
+            await check("consented", base, 202, review("human_review_required"));
+            // Webhook response can precede successful-execution static-data persistence.
+            await delay(1500);
+            await check("duplicate", base, 200, b => {
+              assert.equal(b.status, "duplicate");
+              assert.equal(b.crmMutation, undefined);
+              assert.equal(b.contactReview, undefined);
+            });
+            await check("invalid", { ...base, leadId: "" }, 400, b => {
+              assert.equal(b.status, "invalid");
+              assert.equal(b.crmMutation, undefined);
+            });
+            await check("nonboolean consent", { ...base, leadId: "synthetic-2", contactConsent: "true" }, 202, review("blocked_no_consent"));
+            await check("out of area", { ...base, leadId: "synthetic-3", state: "CA" }, 202, review("blocked_out_of_area"));
+          })().catch(e => { console.error(e); process.exitCode = 1; });
+          NODE
+            '
+
       - name: Run browser-free Money Printer regression tests
         run: >-
           find tests -maxdepth 1 -type f -name 'money-printer-*.test.js'
