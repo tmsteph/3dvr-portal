@@ -4,6 +4,11 @@ import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import SEA from 'gun/sea.js';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createHostedPilotClient } from '../operator/hosted-pilot-client.js';
 import api from '../src/operator-runtime/hosted-operator-api.js';
 import { HostedTaskStore } from '../src/operator-runtime/hosted-task-store.js';
 import { createHostedTaskHandler } from '../src/operator-runtime/hosted-task-handler.js';
@@ -116,6 +121,69 @@ test('real SEA proof executes draft-only prospect review and signed readback in 
       }
     }
     try {
+      // Exercise the actual self-host routing and browser client over loopback.
+      // Start with an explicit, isolated environment, not inherited credentials.
+      const reservation = createServer();
+      reservation.listen(0, '127.0.0.1');
+      await once(reservation, 'listening');
+      const port = reservation.address().port;
+      await new Promise(resolve => reservation.close(resolve));
+      const endpoint = 'http://127.0.0.1:' + port + '/api/hosted-operator';
+      const child = spawn(process.execPath, ['scripts/self-host-server.mjs'], {
+        cwd: new URL('../', import.meta.url),
+        env: {
+          PATH: process.env.PATH, HOME: dir, NODE_ENV: 'test', HOST: '127.0.0.1',
+          PORT: String(port), PORTAL_ROOT: dir, AUTOMATION_FUNNEL_DB: join(dir, 'funnel.sqlite'),
+          ...env, HOSTED_OPERATOR_PROSPECT_PREVIEW_ENABLED: 'true',
+          HOSTED_OPERATOR_PROSPECT_REVIEW_ENABLED: 'true',
+          HOSTED_OPERATOR_PILOT_ACCOUNTING_READY: 'true', HOSTED_OPERATOR_PILOT_RESERVATION_CENTS: '1'
+        },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      const exited = once(child, 'exit');
+      let output = '';
+      child.stdout.on('data', data => { output += data; });
+      child.stderr.on('data', data => { output += data; });
+      try {
+        for (let attempt = 0; attempt < 200 && !output.includes('listening on http://127.0.0.1:' + port); attempt++) {
+          assert.equal(child.exitCode, null, output);
+          await delay(50);
+        }
+        assert.ok(output.includes('listening on http://127.0.0.1:' + port), output);
+        const makeClient = signer => createHostedPilotClient({
+          endpoint,
+          sign: async (scope, action, fields) => ({
+            authPub: signer.pub,
+            authProof: await SEA.sign({ ...fields, scope, action, pub: signer.pub, origin, iat: Date.now() }, signer)
+          }),
+          fetchImpl: async (url, init) => {
+            assert.equal(url, endpoint);
+            const response = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(5000) });
+            assert.equal(response.headers.get('cache-control'), 'no-store');
+            return response;
+          }
+        });
+        const client = makeClient(alice);
+        const queued = await client.submitProspect(prospect, 'http-prospect-002');
+        assert.equal(queued.status, 'queued');
+        assert.notEqual(queued.id, id);
+        assert.equal((await client.status(queued.id)).status, 'queued');
+        assert.equal((await runPilotWorkerOnce({ path, options: {
+          allowProspectReview: true, fetchImpl: async () => { transports++; throw new Error('unexpected network'); }
+        } })).completed, 1);
+        assert.equal(transports, 0);
+        assert.equal((await client.status(queued.id)).status, 'completed');
+        const httpPreview = await client.previewProspect(queued.id);
+        assert.equal(httpPreview.status, 'review_required');
+        assert.equal(httpPreview.candidate.name, 'STL Sites');
+        assert.equal(httpPreview.sent, false);
+        assert.equal(httpPreview.approvalRequired, true);
+        await assert.rejects(makeClient(bob).previewProspect(queued.id), /not_found/);
+        assert.equal(ledger.prepare('SELECT COUNT(*) AS count FROM prospects').get().count, 0);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        await exited;
+      }
       const args = { store: new HostedTaskStore(path), tenantId, ledgerOwnerTenantId: tenantId, taskId: id };
       assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, ledgerOwnerTenantId: undefined }), { status: 'unauthorized' });
       assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, tenantId: 'sea:' + bob.pub }), { status: 'unauthorized' });
