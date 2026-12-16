@@ -10,6 +10,7 @@
       },
       "id": "0b8f6c9a-2d91-4a50-a4ab-2d94ceef0111",
       "name": "Webhook",
+      "webhookId": "0b8f6c9a-2d91-4a50-a4ab-2d94ceef0111",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
       "position": [
