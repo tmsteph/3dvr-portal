@@ -30,7 +30,7 @@ This keeps a portfolio demonstration honest: it proves workflow structure, valid
 Accepted:
 
 ```json
-{"leadId":"lead-1001","email":"buyer@example.com","state":"NC","source":"demo"}
+{"leadId":"lead-1001","email":"buyer@example.invalid","state":"NC","source":"demo","contactConsent":true}
 ```
 
 Duplicate: send the accepted payload again within 24 hours. It should return `status: duplicate` and not produce another mutation.
@@ -53,4 +53,22 @@ An AI enrichment step can be inserted after deterministic eligibility checks. It
 
 Use a fictional lead with `contactConsent: true` and state `NC` to see `human_review_required`; absent consent, string "true", or a non-service-area state is blocked. All outcomes have delivery disabled. Replay the same lead ID to see duplicate acknowledgement without another mutation or contact review. This is an intake proof only: no opt-out event handling, follow-up scheduler, phone calls, messaging, CRM connector, or actual booking integration is implemented. A duplicate is not a consent update; real revocation requires a separately authenticated, durable event path. Never expose the demonstration webhook to real customer records.
 
-Run `node --test tests/n8n-lead-intake-proof.test.js` to exercise the actual exported JavaScript code nodes with synthetic n8n input/static-data mocks. This does not establish n8n engine execution, HTTP routing, concurrent idempotency, or live integration. The buyer-facing demo remains inactive; a sandbox n8n import and run is required before claiming a workflow video or live example.
+Run `node --test tests/n8n-lead-intake-proof.test.js` to exercise the actual exported JavaScript code nodes with synthetic n8n input/static-data mocks. This does not establish n8n engine execution, HTTP routing, concurrent idempotency, or live integration. The buyer-facing export remains inactive; the isolated runtime verification below is not a public live endpoint or a video.
+
+## Verified runtime evidence — December 16, 2026
+
+[GitHub Actions job 153641597737](https://github.com/tmsteph/3dvr-portal/actions/runs/49859902463/job/153641597737) completed successfully after the missing webhook identifier was corrected. It imported and published the inactive fixture into a disposable n8n 3.6.5 container, started a loopback-only server with networking disabled, and issued real sequential HTTP requests using synthetic records. The logs show:
+
+| Scenario | HTTP | Observed result |
+| --- | --- | --- |
+| In-area explicit consent | 202 | Human review required; delivery disabled |
+| Replay same lead ID | 200 | Duplicate; no new mutation payload |
+| Missing lead ID | 400 | Invalid; no mutation payload |
+| String consent | 202 | Contact blocked; delivery disabled |
+| Out-of-area lead | 202 | Contact blocked; delivery disabled |
+
+The job also passed 3/3 exported code-node tests and 134/134 Money Printer regression tests. Tested image digest: `sha256:6e4fa8f08d4f8f6b338692a5ca0fa352a3ba619eeea6f0be86032a0548aec770`.
+
+### Approval-only buyer walkthrough
+
+Show the existing workflow graph, then the five HTTP outcomes above and the actual CI job log. Explain that accepted responses contain a proposed CRM payload, not a real CRM write. This is a tested synthetic intake component, not a video, phone agent, production installation, concurrency guarantee, booking integration or field-service connector. Do not imply it meets a buyer's requirement for prior Jobber, Housecall Pro or ServiceTitan experience. For a proposed $300 discovery milestone (maximum five hours at $60/hour before fees), agree on one buyer-authorized test connector, anonymized fixtures, acceptance criteria and separate implementation/support pricing; no live sends, paid services or credentials are required to review this proof.
