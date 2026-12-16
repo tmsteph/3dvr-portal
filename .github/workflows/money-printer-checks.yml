@@ -96,11 +96,21 @@ jobs:
             assert.ok(ready, "isolated n8n did not become ready");
             const base = { leadId: "synthetic-1", email: " TEST@example.invalid ", state: "nc", contactConsent: true };
             async function check(label, payload, status, verify) {
-              const r = await fetch("http://127.0.0.1:5678/webhook/3dvr-lead-intake", {
-                method: "POST", headers: { "content-type": "application/json" },
-                body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
-              });
-              const body = await r.json();
+              let r, body;
+              // Readiness can precede published webhook registration. Retry only
+              // the first synthetic request and only an explicit unregistered 404.
+              for (let attempt = 0; attempt < 15; attempt++) {
+                r = await fetch("http://127.0.0.1:5678/webhook/3dvr-lead-intake", {
+                  method: "POST", headers: { "content-type": "application/json" },
+                  body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+                });
+                body = await r.json();
+                if (label !== "consented" || r.status !== 404 ||
+                    body.code !== 404 || typeof body.message !== "string" ||
+                    !body.message.includes("is not registered.") || attempt === 14) break;
+                console.log("Waiting for published webhook registration");
+                await delay(1000);
+              }
               assert.equal(r.status, status, label + ": " + JSON.stringify(body));
               verify(body);
               console.log(label + " HTTP " + r.status + " passed");
