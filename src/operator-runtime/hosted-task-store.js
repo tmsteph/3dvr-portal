@@ -5,6 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { admitHostedTask, taskVisibleToTenant } from './hosted-task-admission.js';
 
 const cents = value => Number.isSafeInteger(value) && value >= 0;
+// Only newly admitted, server-classified deterministic prospect reviews qualify.
+// Any future network/model-backed review needs a different cost policy/task kind.
+const localOnly = task => task.kind === 'prospect-review' && task.costPolicy === 'local_only_v1';
 
 // Trusted, manually reviewed price snapshots only. Never source rates or limits
 // from request data. Reserve for the entire documented maximum billable input
@@ -158,7 +161,7 @@ export class HostedTaskStore {
         const row = db.prepare('SELECT body FROM tasks WHERE id=? AND tenant=?').get(lease.taskId, tenantId);
         const task = row ? JSON.parse(row.body) : null;
         if (!task || task.status !== 'running' || task.accountingState !== 'reserved'
-          || !lease.leaseToken || task.leaseToken !== lease.leaseToken
+          || task.kind === 'prospect-review' || !lease.leaseToken || task.leaseToken !== lease.leaseToken
           || !(Date.parse(task.leaseUntil) > Date.now())) return null;
       }
       const budget = this.budgetIn(db, tenantId);
@@ -202,7 +205,8 @@ export class HostedTaskStore {
       if (reservationCents > budget.remainingCents) return { ok: false, reason: 'budget_exhausted' };
       const now = new Date().toISOString();
       const task = { ...result.task, id: randomUUID(), createdAt: now, updatedAt: now, attempts: 0,
-        reservationCents, accountingState: 'reserved' };
+        reservationCents, accountingState: 'reserved',
+        ...(result.task.kind === 'prospect-review' ? { costPolicy: 'local_only_v1' } : {}) };
       db.prepare('UPDATE budgets SET reserved=reserved+? WHERE tenant=?').run(reservationCents, tenantId);
       this.save(db, task);
       return { ok: true, duplicate: false, task };
@@ -222,8 +226,10 @@ export class HostedTaskStore {
       if (!taskVisibleToTenant(task, tenantId)) return { ok: false, reason: 'not_found' };
       if (task.status === 'cancelled') return { ok: true, task, duplicate: true };
       if (!['queued', 'running'].includes(task.status)) return { ok: false, reason: 'task_terminal' };
-      // Recovered queued tasks may already have incurred cost on an earlier attempt.
-      if (task.status === 'queued' && task.attempts === 0 && task.accountingState === 'reserved') {
+      // Recovered paid/legacy tasks may already have incurred cost on an earlier attempt.
+      if (task.accountingState === 'reserved' && localOnly(task)) {
+        this.releaseLocalReservation(db, task);
+      } else if (task.status === 'queued' && task.attempts === 0 && task.accountingState === 'reserved') {
         db.prepare('UPDATE budgets SET reserved=reserved-? WHERE tenant=?').run(task.reservationCents, tenantId);
         task.accountingState = 'released_unstarted';
       }
@@ -248,18 +254,31 @@ export class HostedTaskStore {
       return { ...task };
     });
   }
+  // Called inside the task transaction only; never refund previously accounted work.
+  releaseLocalReservation(db, task) {
+    if (!localOnly(task) || task.accountingState !== 'reserved' || !cents(task.reservationCents) || task.reservationCents < 1) throw new Error('invalid_local_reservation');
+    const updated = db.prepare('UPDATE budgets SET reserved=reserved-? WHERE tenant=? AND reserved>=?')
+      .run(task.reservationCents, task.tenantId, task.reservationCents);
+    if (updated.changes !== 1) throw new Error('local_reservation_missing');
+    task.accountingState = 'released_local_only';
+    task.usage = { accountedCents: 0, costBasis: 'local_only_v1' };
+  }
   async complete(id, result, leaseToken) {
     return this.transaction(db => {
       const row = db.prepare('SELECT body FROM tasks WHERE id=?').get(id);
       const task = row ? JSON.parse(row.body) : null;
       if (!task || task.status !== 'running' || !leaseToken || task.leaseToken !== leaseToken
         || Date.parse(task.leaseUntil) <= Date.now() || task.accountingState !== 'reserved') return false;
-      // Conservatively account the full ceiling, never label it measured provider usage.
-      db.prepare('UPDATE budgets SET reserved=reserved-?, accounted=accounted+? WHERE tenant=?')
-        .run(task.reservationCents, task.reservationCents, task.tenantId);
+      if (localOnly(task)) {
+        this.releaseLocalReservation(db, task);
+      } else {
+        // Conservatively account the full ceiling, never label it measured provider usage.
+        db.prepare('UPDATE budgets SET reserved=reserved-?, accounted=accounted+? WHERE tenant=?')
+          .run(task.reservationCents, task.reservationCents, task.tenantId);
+        task.accountingState = 'accounted_upper_bound';
+        task.usage = { accountedCents: task.reservationCents, costBasis: 'reserved_upper_bound' };
+      }
       task.status = 'completed'; task.result = String(result).slice(0, 4000);
-      task.accountingState = 'accounted_upper_bound';
-      task.usage = { accountedCents: task.reservationCents, costBasis: 'reserved_upper_bound' };
       task.leaseUntil = null; task.leaseToken = null; task.updatedAt = new Date().toISOString();
       this.save(db, task);
       return true;
@@ -273,7 +292,8 @@ export class HostedTaskStore {
         if (task.status === 'running' && Date.parse(task.leaseUntil) <= now) {
           task.status = task.attempts >= 3 ? 'failed' : 'queued';
           task.leaseUntil = null; task.leaseToken = null; task.updatedAt = new Date(now).toISOString();
-          // Unknown execution cost remains reserved across retries and terminal failures.
+          // Keep capacity reserved during retries. Unknown cost stays reserved even on failure.
+          if (task.status === 'failed' && localOnly(task) && task.accountingState === 'reserved') this.releaseLocalReservation(db, task);
           this.save(db, task); recovered++;
         }
       }
