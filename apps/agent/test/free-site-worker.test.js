@@ -371,3 +371,57 @@ test('new corrections can reserve distinct digests; malformed or conflicting cla
     }), /request claims/);
   }
 });
+
+test('publication requires exact artifact bytes at the canonical customer URL', async () => {
+  const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const body = Buffer.from('<html><h1>Synthetic customer</h1></html>\n');
+  const expected = artifactDigest(body);
+  const canonical = 'https://www.3dvr.tech/free-sites/synthetic/';
+  let requested;
+  const fetchImpl = async (url, options) => {
+    requested = { url, options };
+    return { status: 200, url, arrayBuffer: async () => body };
+  };
+  assert.equal(await verifyLive('https://3dvr.tech/free-sites/synthetic/', expected, { fetchImpl, attempts: 1 }), true);
+  assert.equal(requested.url, canonical);
+  assert.equal(requested.options.redirect, 'manual');
+  assert.equal(requested.options.cache, 'no-store');
+  assert.equal(await verifyLive(canonical, expected, { fetchImpl, attempts: 1 }), true);
+});
+
+test('publication rejects stale or unrelated HTML, redirect and partial responses', async () => {
+  const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const body = Buffer.from('<html>Expected</html>');
+  const expected = artifactDigest(body);
+  const url = 'https://www.3dvr.tech/free-sites/synthetic/';
+  for (const result of [
+    { status: 200, url, bytes: Buffer.from('<html>Not found</html>') },
+    { status: 200, url, bytes: Buffer.from('<html>Previous version</html>') },
+    { status: 200, url: 'https://www.3dvr.tech/', bytes: body },
+    { status: 200, url: 'https://example.invalid/free-sites/synthetic/', bytes: body },
+    { status: 302, url, bytes: body },
+    { status: 206, url, bytes: body },
+  ]) {
+    const fetchImpl = async () => ({ ...result, arrayBuffer: async () => result.bytes });
+    assert.equal(await verifyLive(url, expected, { fetchImpl, attempts: 1 }), false);
+  }
+});
+
+test('publication fails closed for absent digest and retries only until exact content appears', async () => {
+  const { artifactDigest, verifyLive } = require('../thomas-agent/node/free-site-worker');
+  const url = 'https://www.3dvr.tech/free-sites/synthetic/';
+  const body = Buffer.from('<html>Expected</html>');
+  const expected = artifactDigest(body);
+  let calls = 0, pauses = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return { status: 200, url, arrayBuffer: async () => calls === 2 ? body : Buffer.from('stale') };
+  };
+  const options = { fetchImpl, attempts: 3, pause: async () => { pauses++; } };
+  assert.equal(await verifyLive(url, '', options), false);
+  assert.equal(await verifyLive('http://www.3dvr.tech/free-sites/synthetic/', expected, options), false);
+  assert.equal(calls, 0);
+  assert.equal(await verifyLive(url, expected, options), true);
+  assert.equal(calls, 2);
+  assert.equal(pauses, 1);
+});

@@ -428,16 +428,39 @@ function siteExists(webDir, slug) {
   return fs.existsSync(path.join(webDir, 'free-sites', slug, 'index.html'));
 }
 
-async function verifyLive(siteUrl) {
-  for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
+function artifactDigest(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function canonicalPublicationUrl(siteUrl) {
+  const url = new URL(siteUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid publication URL');
+  }
+  if (url.hostname === '3dvr.tech' && !url.port) url.hostname = 'www.3dvr.tech';
+  return url.href;
+}
+
+async function verifyLive(siteUrl, expectedDigest, {
+  fetchImpl = fetch, attempts = VERIFY_ATTEMPTS, delay = VERIFY_DELAY_MS,
+  pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  if (!/^[a-f0-9]{64}$/.test(expectedDigest || '')) return false;
+  let canonical;
+  try { canonical = canonicalPublicationUrl(siteUrl); } catch { return false; }
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const response = await fetch(siteUrl, { redirect: 'follow' });
-      const text = await response.text();
-      if (response.ok && /<html/i.test(text)) return true;
+      // Request the known canonical destination directly; no unrelated redirect
+      // may be followed or accepted as a successful customer publication.
+      const response = await fetchImpl(canonical, {
+        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000),
+      });
+      if (response.status === 200 && response.url === canonical &&
+          artifactDigest(Buffer.from(await response.arrayBuffer())) === expectedDigest) return true;
     } catch {
       // Deployment may still be propagating.
     }
-    await new Promise((resolve) => setTimeout(resolve, VERIFY_DELAY_MS));
+    if (attempt < attempts) await pause(delay);
   }
   return false;
 }
@@ -505,21 +528,6 @@ async function sendReplyWithCheckpoint({ state, key, siteUrl, send, persist = sa
   await send();
 }
 
-async function completeExisting({ state, key, mailAuth, request, siteUrl }) {
-  if (!(await verifyLive(siteUrl))) return { pending: true, siteUrl };
-  if (!request.seen) await sendReplyWithCheckpoint({ state, key, siteUrl, send: () => sendLiveReply(mailAuth, request, siteUrl) });
-  await markSeen(mailAuth, request.uid);
-  state.messages[key] = {
-    ...(state.messages[key] || {}),
-    status: 'processed',
-    siteUrl,
-    existingSite: true,
-    completedAt: new Date().toISOString(),
-  };
-  saveState(state);
-  return { processed: true, existing: true, siteUrl };
-}
-
 async function processRequest({ request, state, mailAuth }) {
   const key = request.messageId || `uid-${request.uid}`;
   const disposition = checkpointDisposition(state, key);
@@ -548,10 +556,12 @@ async function processRequest({ request, state, mailAuth }) {
           status: 'existing',
           siteUrl: `${PUBLIC_BASE}/${slug}/`,
           handledAt: new Date().toISOString(),
+          reason: 'existing-slug-ownership-unverified',
         };
         saveState(state);
-        deployWebProduction(webDir);
-        return completeExisting({ state, key, mailAuth, request, siteUrl: `${PUBLIC_BASE}/${slug}/` });
+        // A matching legacy slug proves neither request ownership nor prior
+        // delivery. Hold unread for reconciliation; never republish or reply.
+        return { reconciliationRequired: true };
       }
       slug = `${slug}-${shortHash(`${request.from}:${key}`)}`;
     }
@@ -560,6 +570,7 @@ async function processRequest({ request, state, mailAuth }) {
     const target = path.join(webDir, relativePath);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, generated.html.endsWith('\n') ? generated.html : `${generated.html}\n`);
+    const expectedDigest = artifactDigest(fs.readFileSync(target));
 
     const branch = `free-site/${slug}-${Date.now()}`;
     run('git', ['checkout', '-b', branch], { cwd: webDir });
@@ -581,6 +592,7 @@ async function processRequest({ request, state, mailAuth }) {
       prUrl,
       slug,
       generator: generated.generator,
+      expectedDigest,
       startedAt: new Date().toISOString(),
     };
     saveState(state);
@@ -588,7 +600,7 @@ async function processRequest({ request, state, mailAuth }) {
     mergePullRequest(prUrl, webDir);
     deployWebProduction(webDir);
 
-    if (!(await verifyLive(siteUrl))) {
+    if (!(await verifyLive(siteUrl, expectedDigest))) {
       console.log(`[free-site-worker] published pending: ${siteUrl}`);
       return { pending: true, siteUrl, prUrl };
     }
@@ -675,6 +687,7 @@ async function runLocked({
     try {
       const result = await process({ request, state, mailAuth });
       if (result?.processed || result?.pending || result?.existing) acted += 1;
+      if (result?.reconciliationRequired) reconciliationRequired += 1;
     } catch (error) {
       failed += 1;
       console.error(`[free-site-worker] ${request.from}: ${error.message || error}`);
@@ -695,6 +708,8 @@ async function runLocked({
 
 module.exports = {
   withFulfillmentLock,
+  artifactDigest,
+  verifyLive,
   runLocked,
   requestDigest,
   reserveRequest,
