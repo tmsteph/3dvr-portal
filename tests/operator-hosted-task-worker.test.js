@@ -143,3 +143,62 @@ test('signed prospect review is gated, tenant scoped, durable, draft-only and us
     assert.equal(await restarted.get('sea:bob', created.body.id), null);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('local-only prospect reviews recycle capacity without releasing paid or legacy reservations', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'operator-prospect-accounting-'));
+  try {
+    const path = join(dir, 'tasks.json');
+    const store = new HostedTaskStore(path);
+    const tenant = 'pilot-a';
+    await store.setBudget(tenant, 2);
+    const limits = { reservationCents: 1, allowProspectReview: true };
+    const request = { kind: 'prospect-review', prospect: JSON.stringify({
+      name: 'Fixture', need: 'Booking', source: 'https://example.com/request'
+    }) };
+    const submit = key => store.submit(tenant, { ...request, idempotencyKey: key }, limits);
+    const clean = { allowanceCents: 2, reservedCents: 0, accountedCents: 0, remainingCents: 2 };
+    let transports = 0;
+    for (let i = 0; i < 5; i++) {
+      const { task } = await submit('local-review-' + i);
+      assert.ok(task);
+      assert.equal((await store.budget(tenant)).reservedCents, 1);
+      assert.equal((await runHostedTaskOnce(store, task.id, {
+        allowProspectReview: true, fetchImpl: async () => { transports++; throw new Error('unexpected I/O'); }
+      })).completed, true);
+      assert.deepEqual(await new HostedTaskStore(path).budget(tenant), clean);
+      const completed = await store.get(tenant, task.id);
+      assert.deepEqual(completed.usage, { accountedCents: 0, costBasis: 'local_only_v1' });
+      assert.equal((await submit('local-review-' + i)).duplicate, true);
+      assert.equal(await store.complete(task.id, 'replay', 'stale'), false);
+    }
+    assert.equal(transports, 0);
+    const { task: cancelled } = await submit('local-cancel-1');
+    const lease = await store.claim(cancelled.id);
+    assert.equal(await store.reserveModelRequest(tenant, 1, { taskId: cancelled.id, leaseToken: lease.leaseToken }), null);
+    assert.equal((await store.cancel(tenant, cancelled.id)).ok, true);
+    assert.equal((await store.cancel(tenant, cancelled.id)).duplicate, true);
+    assert.equal(await store.complete(cancelled.id, 'late', lease.leaseToken), false);
+    assert.deepEqual(await store.budget(tenant), clean);
+    const { task: failed } = await submit('local-recovery-1');
+    for (let i = 0; i < 3; i++) {
+      const claimed = await store.claim(failed.id);
+      assert.ok(claimed);
+      assert.equal(await store.recoverExpired(Date.now() + 61000), 1);
+      assert.equal(await store.complete(failed.id, 'late', claimed.leaseToken), false);
+      assert.equal((await store.budget(tenant)).reservedCents, i < 2 ? 1 : 0);
+    }
+    assert.equal((await store.get(tenant, failed.id)).status, 'failed');
+    assert.deepEqual(await store.budget(tenant), clean);
+    const { task: legacy } = await submit('local-legacy-1');
+    // Simulate a queued record written before the local-only policy existed.
+    store.transaction(db => { delete legacy.costPolicy; store.save(db, legacy); });
+    assert.equal((await runHostedTaskOnce(store, legacy.id, { allowProspectReview: true })).completed, true);
+    assert.equal((await store.budget(tenant)).accountedCents, 1);
+    const { task: paid } = await store.submit(tenant, { kind: 'repo-status',
+      repository: 'tmsteph/3dvr-portal', idempotencyKey: 'paid-review-1', costPolicy: 'local_only_v1' }, limits);
+    const paidLease = await store.claim(paid.id);
+    assert.equal(await store.complete(paid.id, 'fixture', paidLease.leaseToken), true);
+    assert.deepEqual(await store.budget(tenant), { allowanceCents: 2, reservedCents: 0, accountedCents: 2, remainingCents: 0 });
+    assert.equal((await submit('local-exhausted-1')).ok, false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
