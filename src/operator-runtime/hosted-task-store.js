@@ -126,9 +126,14 @@ export class HostedTaskStore {
   // Bind the authenticated tenant in trusted worker code, never from a model
   // request or client field. Pricing must be supplied by a trusted server policy
   // for the exact serialized request; unknown pricing must deny the request.
-  modelCostAuthorityForTenant(tenantId, estimateCeilingCents) {
+  // Hosted workers must bind the claimed task lease as well as the tenant.
+  // The lease is checked inside the same transaction that reserves money.
+  modelCostAuthorityForTenant(tenantId, estimateCeilingCents, lease = null) {
     if (typeof tenantId !== 'string' || !/^[a-zA-Z0-9:._-]{1,256}$/.test(tenantId)
       || typeof estimateCeilingCents !== 'function') throw new Error('invalid_model_cost_authority');
+    if (lease !== null && (!lease || typeof lease.taskId !== 'string' || !lease.taskId
+      || typeof lease.leaseToken !== 'string' || !lease.leaseToken)) throw new Error('invalid_model_task_lease');
+    const boundLease = lease === null ? null : Object.freeze({ taskId: lease.taskId, leaseToken: lease.leaseToken });
     return Object.freeze({
       reserve: async ({ model, requestBody } = {}) => {
         if (typeof model !== 'string' || !model.trim() || typeof requestBody !== 'string') return null;
@@ -137,7 +142,7 @@ export class HostedTaskStore {
         if (!request || request.model !== model || !Number.isSafeInteger(request.max_output_tokens)
           || request.max_output_tokens < 16 || request.max_output_tokens > 32768) return null;
         const ceilingCents = await estimateCeilingCents({ model, requestBody });
-        return this.reserveModelRequest(tenantId, ceilingCents);
+        return this.reserveModelRequest(tenantId, ceilingCents, boundLease);
       },
       account: async ({ id } = {}) => this.accountModelRequest(tenantId, id)
     });
@@ -145,10 +150,17 @@ export class HostedTaskStore {
   // Internal trusted worker boundary only: the caller must authenticate the tenant
   // and compute a conservative ceiling for the exact request from trusted pricing.
   // Every attempt needs a fresh reservation; never fund from a client snapshot.
-  async reserveModelRequest(tenantId, ceilingCents) {
+  async reserveModelRequest(tenantId, ceilingCents, lease = null) {
     if (typeof tenantId !== 'string' || !/^[a-zA-Z0-9:._-]{1,256}$/.test(tenantId)
       || !cents(ceilingCents) || ceilingCents < 1) return null;
     return this.transaction(db => {
+      if (lease !== null) {
+        const row = db.prepare('SELECT body FROM tasks WHERE id=? AND tenant=?').get(lease.taskId, tenantId);
+        const task = row ? JSON.parse(row.body) : null;
+        if (!task || task.status !== 'running' || task.accountingState !== 'reserved'
+          || !lease.leaseToken || task.leaseToken !== lease.leaseToken
+          || !(Date.parse(task.leaseUntil) > Date.now())) return null;
+      }
       const budget = this.budgetIn(db, tenantId);
       if (!budget || !cents(budget.remainingCents) || ceilingCents > budget.remainingCents) return null;
       const id = randomUUID();
