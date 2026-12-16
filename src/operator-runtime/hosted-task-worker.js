@@ -6,14 +6,19 @@ import { createRevenueLeadWorkItem } from './revenue-workflow.js';
 function reviewProspect(task) {
   const candidate = parseProspectCandidate(task.prospect);
   if (!candidate || task.status !== 'running') throw new Error('invalid_prospect');
+  const draft = 'Could we start by confirming the workflow, expected outcome, budget and decision-maker before quoting a small discovery milestone?';
+  const nextAction = 'Verify the original public listing, buyer identity, budget, fit and permitted contact route before requesting approval.';
+  // Keep the handoff non-runnable in the existing queue adapter. This checkpoint
+  // is for reviewing the candidate, never an authorization to send the draft.
   const workItem = createRevenueLeadWorkItem({
     id: task.id, leadName: candidate.name, stage: 'research', relationship: 'unknown',
-    state: 'ready', metadata: { candidateSource: candidate.source, claimedNeed: candidate.need,
-      sourceVerified: false }
+    intent: nextAction, state: 'waiting_human',
+    humanCheckpoint: { status: 'required', reason: 'Review unverified prospect; no outbound approval granted.' },
+    metadata: { candidateSource: candidate.source, claimedNeed: candidate.need,
+      sourceVerified: false, outreachDraft: draft, approvalRequired: true, sent: false }
   });
   return JSON.stringify({ kind: 'prospect-review', workItem, qualified: false, sent: false,
-    approvalRequired: true, draft: 'Could we start by confirming the workflow, expected outcome, budget and decision-maker before quoting a small discovery milestone?',
-    nextAction: 'Verify the original public listing, buyer identity, budget, fit and permitted contact route before requesting approval.' });
+    approvalRequired: true, draft, nextAction });
 }
 
 // Single bounded worker iteration. This is intentionally not an HTTP endpoint:
