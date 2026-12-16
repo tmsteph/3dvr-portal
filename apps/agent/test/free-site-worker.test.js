@@ -473,3 +473,41 @@ test('publication rejects non-HTML matching bytes and stream failures', async ()
   }), { url });
   assert.equal(await verifyLive(url, 'a'.repeat(64), { fetchImpl, attempts: 1 }), false);
 });
+
+
+test('unmatched historical checkpoints hold all new requests even when original is absent', async () => {
+  for (const status of ['processed', 'reply_pending', 'publishing', 'failed', 'junk', 'duplicate', null]) {
+    const state = { messages: { original: { status } } };
+    const before = structuredClone(state);
+    const result = await runLocked({
+      loadState: () => state,
+      auth: async () => ({}),
+      loadRequests: async () => [claimRequest('alias'), claimRequest('different', 'A genuinely different description.')],
+      persist: () => assert.fail('unreconciled history must not be changed'),
+      process: async () => assert.fail('new requests must remain unread'),
+    });
+    assert.deepEqual(result, { requests: 2, acted: 0, failed: 0, reconciliationRequired: 2 });
+    assert.deepEqual(state, before);
+  }
+});
+
+test('fully claimed historical checkpoints allow distinct requests but not aliases', async () => {
+  const original = claimRequest('original');
+  const state = {
+    messages: { original: { status: 'processed' } },
+    requestClaims: { version: 1, byDigest: { [requestDigest(original)]: 'original' } },
+  };
+  let writes = 0;
+  const processed = [];
+  const result = await runLocked({
+    loadState: () => state,
+    auth: async () => ({}),
+    loadRequests: async () => [claimRequest('alias'), claimRequest('different', 'A genuinely different description.')],
+    persist: () => { writes++; },
+    process: async ({ request }) => { processed.push(request.messageId); return { processed: true }; },
+  });
+  assert.deepEqual(processed, ['different']);
+  assert.equal(writes, 1);
+  assert.equal(result.reconciliationRequired, 1);
+  assert.equal(result.acted, 1);
+});
