@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import SEA from 'gun/sea.js';
+import api from '../src/operator-runtime/hosted-operator-api.js';
 import { HostedTaskStore } from '../src/operator-runtime/hosted-task-store.js';
 import { createHostedTaskHandler } from '../src/operator-runtime/hosted-task-handler.js';
 import { runPilotWorkerOnce } from '../scripts/hosted-operator-worker.mjs';
@@ -75,7 +76,45 @@ test('real SEA proof executes draft-only prospect review and signed readback in 
     // The preview does not write a prospect, CRM outbox event or delivery.
     const { openLedger, createProspect, previewHostedProspectImport } =
       (await import('../apps/agent/thomas-agent/node/revenue-ledger.js')).default;
-    const ledger = openLedger({ filePath: join(dir, 'revenue.sqlite') });
+    const ledgerPath = join(dir, 'revenue.sqlite');
+    const ledger = openLedger({ filePath: ledgerPath });
+    const env = {
+      HOSTED_OPERATOR_PILOT_ENABLED: 'true',
+      HOSTED_OPERATOR_PILOT_STORE: path,
+      HOSTED_OPERATOR_PILOT_ORIGIN: origin,
+      HOSTED_OPERATOR_PROSPECT_PREVIEW_ENABLED: 'false',
+      HOSTED_OPERATOR_PROSPECT_LEDGER_OWNER: tenantId,
+      HOSTED_OPERATOR_PROSPECT_LEDGER_FILE: ledgerPath
+    };
+    const prior = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    const previewRequest = { action: 'prospect-preview', taskId: id };
+    const apiRoute = '/api/operator/hosted';
+    try {
+      assert.equal((await request(api, apiRoute, previewRequest)).statusCode, 404);
+      process.env.HOSTED_OPERATOR_PROSPECT_PREVIEW_ENABLED = 'true';
+      assert.equal((await request(api, apiRoute, previewRequest, alice, { authProof: '' })).statusCode, 401);
+      assert.equal((await request(api, apiRoute, previewRequest, bob)).statusCode, 404);
+      assert.equal((await request(api, apiRoute, previewRequest, alice, { taskId: '00000000-0000-0000-0000-000000000000' })).statusCode, 401);
+      assert.equal((await request(api, apiRoute, previewRequest, alice, {}, { action: 'status' })).statusCode, 401);
+      const absent = join(dir, 'absent.sqlite');
+      process.env.HOSTED_OPERATOR_PROSPECT_LEDGER_FILE = absent;
+      assert.equal((await request(api, apiRoute, previewRequest, bob)).statusCode, 404);
+      assert.equal((await request(api, apiRoute, previewRequest)).statusCode, 503);
+      await assert.rejects(access(absent), { code: 'ENOENT' });
+      process.env.HOSTED_OPERATOR_PROSPECT_LEDGER_FILE = ledgerPath;
+      const viaApi = await request(api, apiRoute, previewRequest);
+      assert.equal(viaApi.statusCode, 200);
+      assert.equal(viaApi.body.status, 'review_required');
+      assert.equal(viaApi.body.sent, false);
+      assert.equal(viaApi.body.approvalRequired, true);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS count FROM prospects').get().count, 0);
+    } finally {
+      for (const key of Object.keys(prior)) {
+        if (prior[key] === undefined) delete process.env[key];
+        else process.env[key] = prior[key];
+      }
+    }
     try {
       const args = { store: new HostedTaskStore(path), tenantId, ledgerOwnerTenantId: tenantId, taskId: id };
       assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, ledgerOwnerTenantId: undefined }), { status: 'unauthorized' });

@@ -21,7 +21,13 @@ export default async function handler(req, res) {
   if (body.action === 'submit' && (!Number.isSafeInteger(reservationCents) || reservationCents < 1)) {
     return send(503, 'budget_not_configured');
   }
-  const path = body.action === 'submit' ? '/tasks' : body.action === 'status' ? '/tasks/status' : body.action === 'cancel' ? '/tasks/cancel' : '';
+  // The ledger is single-owner and must be explicitly mounted on the same
+  // trusted server. Do not fall back to a default path or client-supplied owner.
+  const previewEnabled = env.HOSTED_OPERATOR_PROSPECT_PREVIEW_ENABLED === 'true' &&
+    env.HOSTED_OPERATOR_PROSPECT_LEDGER_OWNER?.startsWith('sea:') &&
+    env.HOSTED_OPERATOR_PROSPECT_LEDGER_FILE;
+  if (body.action === 'prospect-preview' && !previewEnabled) return send(404, 'not_found');
+  const path = body.action === 'submit' ? '/tasks' : body.action === 'status' ? '/tasks/status' : body.action === 'cancel' ? '/tasks/cancel' : body.action === 'prospect-preview' ? '/tasks/prospect-preview' : '';
   if (!path) return send(400, 'invalid_action');
   try {
     // Node 20 fallback can boot while the Node 22+ pilot remains disabled.
@@ -29,6 +35,16 @@ export default async function handler(req, res) {
     const store = new HostedTaskStore(env.HOSTED_OPERATOR_PILOT_STORE);
     const pilot = createHostedTaskHandler({
       store, origin: env.HOSTED_OPERATOR_PILOT_ORIGIN,
+      previewProspect: previewEnabled ? async ({ tenantId, taskId }) => {
+        const ledgerOwnerTenantId = env.HOSTED_OPERATOR_PROSPECT_LEDGER_OWNER;
+        if (tenantId !== ledgerOwnerTenantId) return { status: 'unauthorized' };
+        const { DatabaseSync } = await import('node:sqlite');
+        const { previewHostedProspectImport } = (await import('../../apps/agent/thomas-agent/node/revenue-ledger.js')).default;
+        // No schema initialization, migrations, default database or write handle.
+        const ledger = new DatabaseSync(env.HOSTED_OPERATOR_PROSPECT_LEDGER_FILE, { readOnly: true });
+        try { return await previewHostedProspectImport(ledger, { store, tenantId, ledgerOwnerTenantId, taskId }); }
+        finally { ledger.close(); }
+      } : undefined,
       limits: { maxActive: 2, reservationCents,
         allowProspectReview: env.HOSTED_OPERATOR_PROSPECT_REVIEW_ENABLED === 'true' }
     });
