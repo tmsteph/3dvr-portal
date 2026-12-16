@@ -71,6 +71,32 @@ test('real SEA proof executes draft-only prospect review and signed readback in 
     assert.equal(result.approvalRequired, true);
     // Exercise the existing handoff contract without publishing to any live queue.
     const tenantId = 'sea:' + alice.pub;
+    // Reuse the existing single-owner revenue ledger, in a disposable file.
+    // The preview does not write a prospect, CRM outbox event or delivery.
+    const { openLedger, createProspect, previewHostedProspectImport } =
+      (await import('../apps/agent/thomas-agent/node/revenue-ledger.js')).default;
+    const ledger = openLedger({ filePath: join(dir, 'revenue.sqlite') });
+    try {
+      const args = { store: new HostedTaskStore(path), tenantId, ledgerOwnerTenantId: tenantId, taskId: id };
+      assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, ledgerOwnerTenantId: undefined }), { status: 'unauthorized' });
+      assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, tenantId: 'sea:' + bob.pub }), { status: 'unauthorized' });
+      assert.deepEqual(await previewHostedProspectImport(ledger, { ...args, tenantId: 'sea:' + bob.pub, ledgerOwnerTenantId: 'sea:' + bob.pub }), { status: 'unavailable' });
+      const preview = await previewHostedProspectImport(ledger, args);
+      assert.equal(preview.status, 'review_required');
+      assert.equal(preview.candidate.name, 'STL Sites');
+      assert.equal(preview.qualified, false);
+      assert.equal(preview.sent, false);
+      assert.equal(preview.approvalRequired, true);
+      assert.deepEqual(await previewHostedProspectImport(ledger, args), preview);
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS count FROM prospects').get().count, 0);
+      const existing = createProspect(ledger, { name: 'Existing alias', sourceUrl: preview.candidate.sourceUrl + '?utm_source=test#details', contact: 'alias@example.test' });
+      assert.equal((await previewHostedProspectImport(ledger, args)).status, 'duplicate_or_review');
+      assert.equal(ledger.prepare('SELECT COUNT(*) AS count FROM prospects').get().count, 1);
+      assert.equal(ledger.prepare('SELECT state FROM prospects WHERE id = ?').get(existing.prospect.id).state, 'prospect');
+      for (const table of ['revenue_events', 'projection_outbox', 'delivery_attempts']) {
+        assert.equal(ledger.prepare('SELECT COUNT(*) AS count FROM ' + table).get().count, 0);
+      }
+    } finally { ledger.close(); }
     const queue = workItemToAgentQueueRecord(result.workItem, { tenantId });
     assert.equal(queue.tenantId, tenantId);
     assert.equal(queue.status, 'review');
