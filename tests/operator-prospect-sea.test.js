@@ -7,6 +7,8 @@ import SEA from 'gun/sea.js';
 import { HostedTaskStore } from '../src/operator-runtime/hosted-task-store.js';
 import { createHostedTaskHandler } from '../src/operator-runtime/hosted-task-handler.js';
 import { runPilotWorkerOnce } from '../scripts/hosted-operator-worker.mjs';
+import { workItemToAgentQueueRecord, queueRecordToWorkItem } from '../src/operator-runtime/task-queue-adapter.js';
+import { workItemToRuntimeSidecar, mergeQueueRuntimeRecord } from '../src/operator-runtime/runtime-sidecar.js';
 
 test('real SEA proof executes draft-only prospect review and signed readback in isolated store', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'operator-prospect-sea-'));
@@ -67,6 +69,23 @@ test('real SEA proof executes draft-only prospect review and signed readback in 
     assert.equal(result.qualified, false);
     assert.equal(result.sent, false);
     assert.equal(result.approvalRequired, true);
+    // Exercise the existing handoff contract without publishing to any live queue.
+    const tenantId = 'sea:' + alice.pub;
+    const queue = workItemToAgentQueueRecord(result.workItem, { tenantId });
+    assert.equal(queue.tenantId, tenantId);
+    assert.equal(queue.status, 'review');
+    assert.equal(queue.approvalStatus, 'required');
+    const sidecar = workItemToRuntimeSidecar(result.workItem);
+    const restored = queueRecordToWorkItem(mergeQueueRuntimeRecord(queue, sidecar));
+    assert.equal(restored.state, 'waiting_human');
+    assert.equal(restored.humanCheckpoint.status, 'required');
+    assert.equal(restored.metadata.stage, 'research');
+    assert.equal(restored.metadata.outreachDraft, result.draft);
+    assert.equal(restored.intent, result.nextAction);
+    assert.equal(restored.metadata.sent, false);
+    assert.equal(restored.metadata.approvalRequired, true);
+    assert.equal(restored.metadata.nextFollowUpAt, null);
+    assert.deepEqual(restored.evidence, []);
     assert.equal((await request(reopened, '/tasks/status', status, bob)).statusCode, 404);
     assert.equal((await runPilotWorkerOnce({ path, options: { allowProspectReview: true } })).completed, 0);
   } finally {
