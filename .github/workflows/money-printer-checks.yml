@@ -65,7 +65,8 @@ jobs:
       - name: Exercise n8n webhook in a disposable network-isolated container
         run: |
           set -euo pipefail
-          image=docker.n8n.io/n8nio/n8n:3.6.5
+          # n8n 3.6.5, verified in both isolated runs of PR #4209 (Dec 16).
+          image=docker.n8n.io/n8nio/n8n@sha256:6e4fa8f08d4f8f6b338692a5ca0fa352a3ba619eeea6f0be86032a0548aec770
           docker pull "$image"
           docker image inspect --format '{{index .RepoDigests 0}}' "$image"
           docker run --rm --network none --entrypoint /bin/sh \
