@@ -117,3 +117,61 @@ test('successful response is accounted even if output validation fails', async (
   }), /did not include output text/);
   assert.equal(accounted, 1);
 });
+
+
+test('cancelled worker does not dispatch a paid request before or after reservation', async () => {
+  for (const cancelDuringReserve of [false, true]) {
+    const controller = new AbortController();
+    const events = [];
+    if (!cancelDuringReserve) controller.abort(new Error('claim revoked'));
+    await assert.rejects(runModelPrompt('fixture', {
+      env: baseEnv, signal: controller.signal,
+      modelCostAuthority: {
+        reserve: async () => {
+          events.push('reserve');
+          controller.abort(new Error('claim revoked'));
+          return { id: 'fixture-reservation', reservedCents: 1 };
+        },
+        account: async () => { events.push('account'); return true; },
+        release: async () => { events.push('release'); }
+      },
+      fetchImpl: async () => { events.push('fetch'); throw new Error('unexpected provider fetch'); }
+    }), /claim revoked/);
+    assert.deepEqual(events, cancelDuringReserve ? ['reserve'] : []);
+  }
+});
+
+test('worker cancellation reaches transport and ambiguous charges stay reserved', async () => {
+  const controller = new AbortController();
+  let accounted = 0;
+  await assert.rejects(runModelPrompt('fixture', {
+    env: baseEnv, signal: controller.signal,
+    modelCostAuthority: { reserve: fixtureAuthority.reserve, account: async () => { accounted++; return true; } },
+    fetchImpl: async (_url, options) => {
+      assert.equal(options.signal, controller.signal);
+      controller.abort(new Error('lease expired'));
+      options.signal.throwIfAborted();
+    }
+  }), /lease expired/);
+  assert.equal(accounted, 0);
+});
+
+test('known provider response is accounted but cancelled worker receives no output', async () => {
+  const controller = new AbortController();
+  let accounted = 0;
+  await assert.rejects(runModelPrompt('fixture', {
+    env: baseEnv, signal: controller.signal,
+    modelCostAuthority: {
+      reserve: fixtureAuthority.reserve,
+      account: async () => { accounted++; return true; }
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => {
+        controller.abort(new Error('claim revoked after response'));
+        return { output_text: 'fixture' };
+      }
+    })
+  }), /claim revoked after response/);
+  assert.equal(accounted, 1);
+});
