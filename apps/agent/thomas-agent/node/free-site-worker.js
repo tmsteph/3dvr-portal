@@ -159,6 +159,46 @@ function requestFingerprint(request) {
   return `${normalizeEmail(request.from)}|${topic}|${shortHash(body)}`;
 }
 
+// Full, versioned digest; do not persist raw requester content in the claim index.
+function requestDigest(request) {
+  const topic = topicFromRequest(request.subject, request.body).toLowerCase();
+  const body = String(request.body || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return crypto.createHash('sha256').update(JSON.stringify([normalizeEmail(request.from), topic, body])).digest('hex');
+}
+
+function requestClaims(state) {
+  if (!Object.hasOwn(state, 'requestClaims')) return {};
+  const claims = state.requestClaims;
+  if (!claims || claims.version !== 1 || !claims.byDigest ||
+      typeof claims.byDigest !== 'object' || Array.isArray(claims.byDigest) ||
+      !Object.entries(claims.byDigest).every(([digest, owner]) =>
+        /^[a-f0-9]{64}$/.test(digest) && typeof owner === 'string' && owner.length > 0)) {
+    throw new Error('Invalid free-site request claims; manual reconciliation required.');
+  }
+  if (new Set(Object.values(claims.byDigest)).size !== Object.keys(claims.byDigest).length) {
+    throw new Error('Conflicting free-site request claims; manual reconciliation required.');
+  }
+  return claims.byDigest;
+}
+
+// Called under the local ledger lock, before generation, GitHub or SMTP.
+function reserveRequest({ state, request, persist = saveState }) {
+  const key = request.messageId || `uid-${request.uid}`;
+  const digest = requestDigest(request);
+  const claims = requestClaims(state);
+  if (Object.hasOwn(claims, digest) || Object.values(claims).includes(key)) return false;
+  const previous = state.requestClaims;
+  state.requestClaims = { version: 1, byDigest: { ...claims, [digest]: key } };
+  try {
+    persist(state);
+  } catch (error) {
+    if (previous === undefined) delete state.requestClaims;
+    else state.requestClaims = previous;
+    throw error; // Stop the run, not just this request.
+  }
+  return true;
+}
+
 function ensureState(stateFile = STATE_FILE) {
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
   if (!fs.existsSync(stateFile)) {
@@ -179,6 +219,7 @@ function ensureState(stateFile = STATE_FILE) {
       !parsed.messages || typeof parsed.messages !== 'object' || Array.isArray(parsed.messages)) {
     throw new Error('Invalid free-site fulfillment state; manual reconciliation required.');
   }
+  requestClaims(parsed);
   return parsed;
 }
 
@@ -599,14 +640,23 @@ async function runOnce() {
   return withFulfillmentLock(STATE_FILE, runLocked);
 }
 
-async function runLocked() {
-  const state = ensureState();
-  const mailAuth = await resolveMailAuth();
-  const requests = await loadRecentRequests(mailAuth);
+async function runLocked({
+  loadState = ensureState, auth = resolveMailAuth, loadRequests = loadRecentRequests,
+  process = processRequest, persist = saveState,
+} = {}) {
+  const state = loadState();
+  requestClaims(state);
+  const mailAuth = await auth();
+  const requests = await loadRequests(mailAuth);
   let acted = 0;
   let failed = 0;
   let reconciliationRequired = 0;
-  const seenFingerprints = new Set();
+  // Legacy checkpoints have no trustworthy persisted fingerprint. If their
+  // original message is visible in this scan, hold matching aliases even
+  // when the alias sorts first. Never silently backfill a delivery claim.
+  const observedLegacyDigests = new Set(requests.filter(request =>
+    checkpointDisposition(state, request.messageId || `uid-${request.uid}`) !== 'new'
+  ).map(requestDigest));
   for (const request of requests) {
     const key = request.messageId || `uid-${request.uid}`;
     const disposition = checkpointDisposition(state, key);
@@ -615,19 +665,15 @@ async function runLocked() {
       reconciliationRequired += 1;
       continue;
     }
-    // The same request submitted repeatedly in one window (the 2026-11-10
-    // junk arrived three times in ten seconds, each with a fresh message
-    // id) is fulfilled once; later copies are recorded as duplicates.
-    const fingerprint = requestFingerprint(request);
-    if (fingerprint && seenFingerprints.has(fingerprint)) {
-      await markSeen(mailAuth, request.uid);
-      state.messages[key] = { status: 'duplicate', handledAt: new Date().toISOString() };
-      saveState(state);
+    // Uncertain or repeated requests stay unread for reconciliation.
+    // Reservation persistence failure aborts before any external side effect.
+    if (observedLegacyDigests.has(requestDigest(request)) ||
+        !reserveRequest({ state, request, persist })) {
+      reconciliationRequired += 1;
       continue;
     }
-    if (fingerprint) seenFingerprints.add(fingerprint);
     try {
-      const result = await processRequest({ request, state, mailAuth });
+      const result = await process({ request, state, mailAuth });
       if (result?.processed || result?.pending || result?.existing) acted += 1;
     } catch (error) {
       failed += 1;
@@ -639,7 +685,7 @@ async function runLocked() {
         error: String(error.message || error).slice(0, 500),
         failedAt: new Date().toISOString(),
       };
-      saveState(state);
+      persist(state);
     }
     if (acted >= MAX_PER_RUN) break;
   }
@@ -649,6 +695,9 @@ async function runLocked() {
 
 module.exports = {
   withFulfillmentLock,
+  runLocked,
+  requestDigest,
+  reserveRequest,
   checkpointDisposition,
   ensureState,
   processRequest,
