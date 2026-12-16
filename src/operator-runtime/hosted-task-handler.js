@@ -20,14 +20,15 @@ export function createHostedTaskHandler({ store, origin, verify = async (...args
     if (!expectedAction || proof.identity.action !== expectedAction) return send(401, { error: 'unauthorized' });
     const signed = proof.verified || {};
     const signedFields = expectedAction === 'submit'
-      ? ['kind', 'repository', 'idempotencyKey'] : ['taskId'];
+      ? ['kind', 'repository', 'idempotencyKey', ...(body.kind === 'prospect-review' ? ['prospect'] : [])] : ['taskId'];
     if (signedFields.some(key => signed[key] !== body[key])) return send(401, { error: 'unauthorized' });
     // Signed POST requests carry fresh SEA proofs; GET request bodies are unreliable.
     // Never accept tenant identity from input.
     const url = new URL(req.url || '/', origin);
     if (req.method === 'POST' && url.pathname === '/tasks' && expectedAction === 'submit') {
       const result = await store.submit(tenantId, {
-        kind: body.kind, repository: body.repository, idempotencyKey: body.idempotencyKey
+        kind: body.kind, repository: body.repository, idempotencyKey: body.idempotencyKey,
+        ...(body.kind === 'prospect-review' ? { prospect: body.prospect } : {})
       }, limits);
       return send(result.ok ? 202 : 400, result.ok
         ? { id: result.task.id, status: result.task.status, duplicate: result.duplicate }

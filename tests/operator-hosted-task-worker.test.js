@@ -94,3 +94,52 @@ test('pre-aborted caller and ignored transport abort cannot publish results', as
   assert.equal(calls, 1);
   assert.equal(completions, 0);
 });
+
+test('signed prospect review is gated, tenant scoped, durable, draft-only and uses no transport', async () => {
+  const { createHostedTaskHandler } = await import('../src/operator-runtime/hosted-task-handler.js');
+  const dir = await mkdtemp(join(tmpdir(), 'operator-prospect-review-'));
+  try {
+    const path = join(dir, 'tasks.json');
+    const store = new HostedTaskStore(path);
+    await store.setBudget('sea:alice', 5);
+    const prospect = JSON.stringify({ name: 'Fixture business', need: 'Intake automation', source: 'https://example.com/request' });
+    const request = { action: 'submit', kind: 'prospect-review', prospect, idempotencyKey: 'prospect-test-123' };
+    assert.equal((await store.submit('sea:alice', request, { reservationCents: 1 })).ok, false);
+    let signed = request;
+    const handler = createHostedTaskHandler({ store, origin: 'https://portal.3dvr.tech',
+      limits: { reservationCents: 1, allowProspectReview: true },
+      verify: async () => ({ ok: true, identity: { pub: 'alice', action: 'submit' }, verified: signed }) });
+    async function submit(body) {
+      const res = { setHeader() {}, end(text) { this.body = JSON.parse(text); } };
+      await handler({ method: 'POST', url: '/tasks', body }, res);
+      return res;
+    }
+    assert.equal((await submit({ ...request, prospect: prospect + ' ' })).statusCode, 401);
+    const bad = { ...request, prospect: JSON.stringify({ name: 'x', need: 'y', source: 'file:///tmp/x' }) };
+    signed = bad;
+    assert.equal((await submit(bad)).statusCode, 400);
+    signed = request;
+    const created = await submit(request);
+    assert.equal(created.statusCode, 202);
+    assert.equal((await submit(request)).body.duplicate, true);
+    const changed = { ...request, prospect: prospect.replace('Intake', 'Billing') };
+    signed = changed;
+    assert.equal((await submit(changed)).statusCode, 400);
+    let calls = 0;
+    const outcome = await runHostedTaskOnce(store, created.body.id, {
+      allowProspectReview: true, fetchImpl: async () => { calls++; throw new Error('unexpected I/O'); }
+    });
+    assert.equal(outcome.completed, true);
+    assert.equal(calls, 0);
+    const restarted = new HostedTaskStore(path);
+    const result = JSON.parse((await restarted.get('sea:alice', created.body.id)).result);
+    assert.equal(result.workItem.id, created.body.id);
+    assert.equal(result.workItem.metadata.stage, 'research');
+    assert.equal(result.workItem.metadata.sourceVerified, false);
+    assert.deepEqual(result.workItem.evidence, []);
+    assert.equal(result.qualified, false);
+    assert.equal(result.sent, false);
+    assert.equal(result.approvalRequired, true);
+    assert.equal(await restarted.get('sea:bob', created.body.id), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

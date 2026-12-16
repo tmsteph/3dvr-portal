@@ -195,7 +195,8 @@ export class HostedTaskStore {
       const reservationCents = limits.reservationCents;
       // Caller snapshots and request fields never establish or refill the durable allowance.
       const result = admitHostedTask({ tenantId, request, existing: tasks,
-        limits: { maxActive: limits.maxActive, remainingCents: budget?.remainingCents || 0 } });
+        limits: { maxActive: limits.maxActive, remainingCents: budget?.remainingCents || 0,
+          allowProspectReview: limits.allowProspectReview === true } });
       if (!result.ok || result.duplicate) return result;
       if (!cents(reservationCents) || reservationCents < 1) return { ok: false, reason: 'invalid_reservation' };
       if (reservationCents > budget.remainingCents) return { ok: false, reason: 'budget_exhausted' };

@@ -29,7 +29,8 @@ export default async function handler(req, res) {
     const store = new HostedTaskStore(env.HOSTED_OPERATOR_PILOT_STORE);
     const pilot = createHostedTaskHandler({
       store, origin: env.HOSTED_OPERATOR_PILOT_ORIGIN,
-      limits: { maxActive: 2, reservationCents }
+      limits: { maxActive: 2, reservationCents,
+        allowProspectReview: env.HOSTED_OPERATOR_PROSPECT_REVIEW_ENABLED === 'true' }
     });
     return await pilot({ method: 'POST', url: path, body }, res);
   } catch {
