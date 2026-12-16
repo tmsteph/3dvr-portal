@@ -520,12 +520,17 @@ export async function runModelPrompt(prompt, options = {}) {
   if (typeof authority?.reserve !== 'function' || typeof authority?.account !== 'function') {
     throw new Error('Model cost authority is required before provider requests.');
   }
+  // A trusted worker can cancel an expired or revoked claim before dispatch.
+  options.signal?.throwIfAborted();
   const reservation = await authority.reserve({ model, requestBody });
   if (typeof reservation?.id !== 'string' || !reservation.id.trim()
     || !Number.isSafeInteger(reservation.reservedCents) || reservation.reservedCents < 1) {
     throw new Error('Model cost reservation denied or invalid.');
   }
 
+  // Cancellation can arrive while the durable reservation is being created.
+  // Retain the reservation conservatively; never release an uncertain charge.
+  options.signal?.throwIfAborted();
   // No automatic release: a failed or ambiguous request may have incurred cost.
   const response = await (options.fetchImpl || globalThis.fetch)('https://api.openai.com/v1/responses', {
     method: 'POST',
@@ -533,7 +538,8 @@ export async function runModelPrompt(prompt, options = {}) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`
     },
-    body: requestBody
+    body: requestBody,
+    ...(options.signal ? { signal: options.signal } : {})
   });
 
   if (!response.ok) {
@@ -547,6 +553,9 @@ export async function runModelPrompt(prompt, options = {}) {
   if (await authority.account({ id: reservation.id }) !== true) {
     throw new Error('Model cost accounting not confirmed.');
   }
+  // Account a known response even if cancellation raced with provider completion,
+  // but do not return its output to a worker whose claim was revoked.
+  options.signal?.throwIfAborted();
   const text = extractResponseText(data);
   if (!text) {
     throw new Error('OpenAI response did not include output text.');
