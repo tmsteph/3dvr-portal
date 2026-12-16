@@ -697,7 +697,11 @@ async function runLocked({
   process = processRequest, persist = saveState,
 } = {}) {
   const state = loadState();
-  requestClaims(state);
+  const claimedKeys = new Set(Object.values(requestClaims(state)));
+  // A checkpoint without a persisted claim may represent a request outside
+  // the mailbox scan. Its identity cannot be inferred from a new message.
+  // Keep all new requests unread until that historical state is reconciled.
+  const hasUnclaimedHistory = Object.keys(state.messages).some(key => !claimedKeys.has(key));
   const mailAuth = await auth();
   const requests = await loadRequests(mailAuth);
   let acted = 0;
@@ -719,7 +723,7 @@ async function runLocked({
     }
     // Uncertain or repeated requests stay unread for reconciliation.
     // Reservation persistence failure aborts before any external side effect.
-    if (observedLegacyDigests.has(requestDigest(request)) ||
+    if (hasUnclaimedHistory || observedLegacyDigests.has(requestDigest(request)) ||
         !reserveRequest({ state, request, persist })) {
       reconciliationRequired += 1;
       continue;
