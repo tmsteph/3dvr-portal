@@ -50,7 +50,7 @@ export function renderKbNote(note) {
 
 // CLI smoke check: `node kb-space-client.js [base]` lists the notes the
 // client sees and prints the first note's render lines as JSON.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (typeof process !== 'undefined' && import.meta.url === `file://${process.argv[1]}`) {
   const client = createKbClient(process.argv[2] || DEFAULT_KB_BASE);
   const notes = await client.list();
   console.log(JSON.stringify({
