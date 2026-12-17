@@ -18,7 +18,7 @@ body.quiet .caption{max-width:90vw;text-align:center;font-size:11px;letter-spaci
 @media(max-height:480px){#quiet-guide{top:72px}#quiet-title{font-size:21px;margin-bottom:3px}#quiet-copy{font-size:12px;max-width:580px}.quiet-actions button{padding:8px 14px}.bottom{gap:7px}.mode{padding:8px 18px}}
 </style></head><body>
 <canvas id="ocean" tabindex="0" aria-label="Interactive ocean. Tap or press Space to play. In Quiet ocean, return attention to your fish."></canvas>
-<header><div><h1>little <span>fish.</span></h1><small>A happy little ocean</small></div><div class="tools"><span class="points-pill" id="pointsPill" role="status" aria-label="Spinner points">0 points</span><button class="icon" id="sound" aria-label="Turn sound on" aria-pressed="false">♫</button><button class="icon" id="full" aria-label="Enter fullscreen">⛶</button></div></header>
+<header><div><h1>little <span>fish.</span></h1><small>A happy little ocean</small></div><div class="tools"><span class="points-pill" id="pointsPill" aria-label="Spinner points">0 points</span><button class="icon" id="sound" aria-label="Turn sound on" aria-pressed="false">♫</button><button class="icon" id="full" aria-label="Enter fullscreen">⛶</button></div></header>
 <div id="hint">Tap the water. Make a little friend.</div><div id="message" role="status" aria-live="polite"></div>
 <section id="quiet-guide" hidden aria-label="Meditation guide">
   <h2 id="quiet-title" aria-live="polite"></h2>
@@ -51,14 +51,15 @@ function heart(x,y){effects.push({x,y,age:0,text:'♥',color:'#ffb6c9'});}
    so mode switches, toggles, and idle swimming earn nothing. */
 const pointsPill = document.getElementById('pointsPill');
 const POINTS_KEY = 'spinner.points.v1';
-let points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+let points = 0;
+try { points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10); } catch {}
 if (!Number.isFinite(points) || points < 0) points = 0;
 const renderPoints = () => {
   if (pointsPill) pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
 };
 const awardPoint = (x, y) => {
   points += 1;
-  localStorage.setItem(POINTS_KEY, String(points));
+  try { localStorage.setItem(POINTS_KEY, String(points)); } catch {}
   renderPoints();
   if (reduced) return;
   const pop = document.createElement('span');
