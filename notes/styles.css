@@ -451,3 +451,58 @@ body.notes-page #slash-options li.empty {
     padding: 26px 20px;
   }
 }
+
+/* Knowledge base space (Goal 51, slice 1) */
+body.notes-page .kb-status {
+  margin: 6px 2px 0;
+  font-size: 0.8rem;
+  opacity: 0.75;
+  min-height: 1em;
+}
+
+body.notes-page .kb-note-button {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+}
+
+body.notes-page .kb-note-button:hover,
+body.notes-page .kb-note-button.active {
+  background: rgba(127, 127, 127, 0.18);
+}
+
+body.notes-page .kb-note-view {
+  padding: 24px 20px;
+  max-width: 760px;
+}
+
+body.notes-page .kb-note-title {
+  margin: 0 0 16px;
+}
+
+body.notes-page .kb-line {
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+
+body.notes-page .kb-line--checkbox {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+body.notes-page .kb-line--checkbox input {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  margin: 0;
+}
