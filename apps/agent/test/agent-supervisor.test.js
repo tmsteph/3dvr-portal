@@ -123,3 +123,27 @@ test('healthy service clears its failure streak', async () => {
   assert.deepEqual(report.unhealthy, []);
   assert.equal(state.failures.get('worker-router'), 0);
 });
+
+test('unresolved inbox startup is reported without blind restart; other repairs continue', async () => {
+  const state = makeSupervisorState();
+  const calls = [];
+  let inboxStatus = 2;
+  const runDaemonImpl = (service, command) => {
+    calls.push(`${service.name}:${command}`);
+    if (command === 'start') return { ok: true, status: 0 };
+    const status = service.name === 'inbox' ? inboxStatus : 1;
+    return { ok: status === 0, status };
+  };
+  const opts = { desiredState: 'running', services, state, failureThreshold: 1, runDaemonImpl };
+  for (const now of [10_000, 40_000]) {
+    const report = await runSupervisorCycle({ ...opts, now });
+    assert.equal(report.unhealthy.find(item => item.name === 'inbox').blocked, 'startup-unresolved');
+    assert.ok(!report.repaired.includes('inbox'));
+  }
+  assert.ok(!calls.includes('inbox:start'));
+  assert.ok(calls.includes('worker-router:start'));
+  assert.equal(state.lastRestartAt.has('inbox'), false);
+  inboxStatus = 1;
+  const recovered = await runSupervisorCycle({ ...opts, now: 70_000 });
+  assert.ok(recovered.repaired.includes('inbox'));
+});

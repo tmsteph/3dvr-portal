@@ -159,23 +159,68 @@ function requestFingerprint(request) {
   return `${normalizeEmail(request.from)}|${topic}|${shortHash(body)}`;
 }
 
-function ensureState() {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  if (!fs.existsSync(STATE_FILE)) {
+// Full, versioned digest; do not persist raw requester content in the claim index.
+function requestDigest(request) {
+  const topic = topicFromRequest(request.subject, request.body).toLowerCase();
+  const body = String(request.body || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return crypto.createHash('sha256').update(JSON.stringify([normalizeEmail(request.from), topic, body])).digest('hex');
+}
+
+function requestClaims(state) {
+  if (!Object.hasOwn(state, 'requestClaims')) return {};
+  const claims = state.requestClaims;
+  if (!claims || claims.version !== 1 || !claims.byDigest ||
+      typeof claims.byDigest !== 'object' || Array.isArray(claims.byDigest) ||
+      !Object.entries(claims.byDigest).every(([digest, owner]) =>
+        /^[a-f0-9]{64}$/.test(digest) && typeof owner === 'string' && owner.length > 0)) {
+    throw new Error('Invalid free-site request claims; manual reconciliation required.');
+  }
+  if (new Set(Object.values(claims.byDigest)).size !== Object.keys(claims.byDigest).length) {
+    throw new Error('Conflicting free-site request claims; manual reconciliation required.');
+  }
+  return claims.byDigest;
+}
+
+// Called under the local ledger lock, before generation, GitHub or SMTP.
+function reserveRequest({ state, request, persist = saveState }) {
+  const key = request.messageId || `uid-${request.uid}`;
+  const digest = requestDigest(request);
+  const claims = requestClaims(state);
+  if (Object.hasOwn(claims, digest) || Object.values(claims).includes(key)) return false;
+  const previous = state.requestClaims;
+  state.requestClaims = { version: 1, byDigest: { ...claims, [digest]: key } };
+  try {
+    persist(state);
+  } catch (error) {
+    if (previous === undefined) delete state.requestClaims;
+    else state.requestClaims = previous;
+    throw error; // Stop the run, not just this request.
+  }
+  return true;
+}
+
+function ensureState(stateFile = STATE_FILE) {
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  if (!fs.existsSync(stateFile)) {
     const state = { version: 1, bootstrapAt: new Date().toISOString(), messages: {} };
-    fs.writeFileSync(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+    fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' });
     return state;
   }
+  // Never silently discard fulfillment history: the next scan could publish
+  // or email a request whose previous outcome is unknown.
+  let parsed;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    return {
-      version: 1,
-      bootstrapAt: parsed.bootstrapAt || new Date().toISOString(),
-      messages: parsed.messages && typeof parsed.messages === 'object' ? parsed.messages : {},
-    };
+    parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   } catch {
-    return { version: 1, bootstrapAt: new Date().toISOString(), messages: {} };
+    throw new Error('Unreadable free-site fulfillment state; manual reconciliation required.');
   }
+  if (!parsed || parsed.version !== 1 ||
+      typeof parsed.bootstrapAt !== 'string' || !Number.isFinite(Date.parse(parsed.bootstrapAt)) ||
+      !parsed.messages || typeof parsed.messages !== 'object' || Array.isArray(parsed.messages)) {
+    throw new Error('Invalid free-site fulfillment state; manual reconciliation required.');
+  }
+  requestClaims(parsed);
+  return parsed;
 }
 
 function saveState(state) {
@@ -383,16 +428,79 @@ function siteExists(webDir, slug) {
   return fs.existsSync(path.join(webDir, 'free-sites', slug, 'index.html'));
 }
 
-async function verifyLive(siteUrl) {
-  for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
+function artifactDigest(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function canonicalPublicationUrl(siteUrl) {
+  const url = new URL(siteUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid publication URL');
+  }
+  if (url.hostname === '3dvr.tech' && !url.port) url.hostname = 'www.3dvr.tech';
+  return url.href;
+}
+
+const MAX_PUBLICATION_BYTES = 1024 * 1024;
+
+function cancelPublicationBody(body) {
+  if (body) void body.cancel().catch(() => {});
+}
+
+async function readPublicationDigest(response) {
+  const body = response.body;
+  if (!body) return null;
+  if (!/^text\/html(?:\s*;|\s*$)/i.test(response.headers.get('content-type') || '')) {
+    cancelPublicationBody(body);
+    return null;
+  }
+  const reader = body.getReader();
+  const hash = crypto.createHash('sha256');
+  const prefix = Buffer.alloc(4096);
+  let size = 0, prefixSize = 0, finished = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) { finished = true; break; }
+      if (!(value instanceof Uint8Array) || value.byteLength > MAX_PUBLICATION_BYTES - size) return null;
+      size += value.byteLength;
+      hash.update(value);
+      const take = Math.min(prefix.length - prefixSize, value.byteLength);
+      prefix.set(value.subarray(0, take), prefixSize);
+      prefixSize += take;
+    }
+    // This is a document envelope check, not a complete HTML parser.
+    if (!/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s|>)/i.test(prefix.subarray(0, prefixSize).toString('utf8'))) return null;
+    return hash.digest('hex');
+  } finally {
+    if (!finished) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function verifyLive(siteUrl, expectedDigest, {
+  fetchImpl = fetch, attempts = VERIFY_ATTEMPTS, delay = VERIFY_DELAY_MS,
+  pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  if (!/^[a-f0-9]{64}$/.test(expectedDigest || '')) return false;
+  let canonical;
+  try { canonical = canonicalPublicationUrl(siteUrl); } catch { return false; }
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const response = await fetch(siteUrl, { redirect: 'follow' });
-      const text = await response.text();
-      if (response.ok && /<html/i.test(text)) return true;
+      // Request the known canonical destination directly; no unrelated redirect
+      // may be followed or accepted as a successful customer publication.
+      const response = await fetchImpl(canonical, {
+        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000),
+      });
+      if (response.status !== 200 || response.url !== canonical) {
+        cancelPublicationBody(response.body);
+      } else if (await readPublicationDigest(response) === expectedDigest) {
+        return true;
+      }
     } catch {
       // Deployment may still be propagating.
     }
-    await new Promise((resolve) => setTimeout(resolve, VERIFY_DELAY_MS));
+    if (attempt < attempts) await pause(delay);
   }
   return false;
 }
@@ -440,25 +548,31 @@ async function markSeen(mailAuth, uid) {
   }
 }
 
-async function completeExisting({ state, key, mailAuth, request, siteUrl }) {
-  if (!(await verifyLive(siteUrl))) return { pending: true, siteUrl };
-  if (!request.seen) await sendLiveReply(mailAuth, request, siteUrl);
-  await markSeen(mailAuth, request.uid);
+// Existing checkpoints from older workers may have already sent mail or
+// published a site. Never infer delivery from IMAP Seen or a live URL.
+function checkpointDisposition(state, key) {
+  if (!Object.hasOwn(state.messages, key)) return 'new';
+  return ['processed', 'junk', 'duplicate'].includes(state.messages[key]?.status)
+    ? 'terminal' : 'reconcile';
+}
+
+async function sendReplyWithCheckpoint({ state, key, siteUrl, send, persist = saveState }) {
   state.messages[key] = {
     ...(state.messages[key] || {}),
-    status: 'processed',
+    status: 'reply_pending',
     siteUrl,
-    existingSite: true,
-    completedAt: new Date().toISOString(),
+    replyReservedAt: new Date().toISOString(),
   };
-  saveState(state);
-  return { processed: true, existing: true, siteUrl };
+  // Persist before SMTP. An uncertain outcome is held, never blindly retried.
+  persist(state);
+  await send();
 }
 
 async function processRequest({ request, state, mailAuth }) {
   const key = request.messageId || `uid-${request.uid}`;
-  const existingState = state.messages[key];
-  if (existingState?.status === 'processed') return { skipped: true };
+  const disposition = checkpointDisposition(state, key);
+  if (disposition === 'terminal') return { skipped: true };
+  if (disposition === 'reconcile') return { reconciliationRequired: true };
   const junk = junkReason(request);
   if (junk) {
     // No site, no reply, no upgrade pitch: record the reason so a human can
@@ -468,28 +582,6 @@ async function processRequest({ request, state, mailAuth }) {
     saveState(state);
     console.log(`[free-site-worker] junk skipped (${junk}): ${request.from}`);
     return { junk: true };
-  }
-  if (existingState?.status === 'existing' && existingState.siteUrl) {
-    return completeExisting({ state, key, mailAuth, request, siteUrl: existingState.siteUrl });
-  }
-  if (existingState?.status === 'publishing' && existingState.siteUrl) {
-    const { tempRoot, webDir } = cloneWebRepo();
-    try {
-      if (existingState.prUrl) {
-        mergePullRequest(existingState.prUrl, webDir);
-      }
-      deployWebProduction(webDir);
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-    }
-    if (!(await verifyLive(existingState.siteUrl))) {
-      return { pending: true, siteUrl: existingState.siteUrl };
-    }
-    await sendLiveReply(mailAuth, request, existingState.siteUrl);
-    await markSeen(mailAuth, request.uid);
-    state.messages[key] = { ...existingState, status: 'processed', completedAt: new Date().toISOString() };
-    saveState(state);
-    return { processed: true, siteUrl: existingState.siteUrl, resumed: true };
   }
 
   const generated = await generateSite(request);
@@ -504,10 +596,12 @@ async function processRequest({ request, state, mailAuth }) {
           status: 'existing',
           siteUrl: `${PUBLIC_BASE}/${slug}/`,
           handledAt: new Date().toISOString(),
+          reason: 'existing-slug-ownership-unverified',
         };
         saveState(state);
-        deployWebProduction(webDir);
-        return completeExisting({ state, key, mailAuth, request, siteUrl: `${PUBLIC_BASE}/${slug}/` });
+        // A matching legacy slug proves neither request ownership nor prior
+        // delivery. Hold unread for reconciliation; never republish or reply.
+        return { reconciliationRequired: true };
       }
       slug = `${slug}-${shortHash(`${request.from}:${key}`)}`;
     }
@@ -516,6 +610,7 @@ async function processRequest({ request, state, mailAuth }) {
     const target = path.join(webDir, relativePath);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, generated.html.endsWith('\n') ? generated.html : `${generated.html}\n`);
+    const expectedDigest = artifactDigest(fs.readFileSync(target));
 
     const branch = `free-site/${slug}-${Date.now()}`;
     run('git', ['checkout', '-b', branch], { cwd: webDir });
@@ -537,6 +632,7 @@ async function processRequest({ request, state, mailAuth }) {
       prUrl,
       slug,
       generator: generated.generator,
+      expectedDigest,
       startedAt: new Date().toISOString(),
     };
     saveState(state);
@@ -544,12 +640,12 @@ async function processRequest({ request, state, mailAuth }) {
     mergePullRequest(prUrl, webDir);
     deployWebProduction(webDir);
 
-    if (!(await verifyLive(siteUrl))) {
+    if (!(await verifyLive(siteUrl, expectedDigest))) {
       console.log(`[free-site-worker] published pending: ${siteUrl}`);
       return { pending: true, siteUrl, prUrl };
     }
 
-    await sendLiveReply(mailAuth, request, siteUrl);
+    await sendReplyWithCheckpoint({ state, key, siteUrl, send: () => sendLiveReply(mailAuth, request, siteUrl) });
     await markSeen(mailAuth, request.uid);
     state.messages[key] = { ...state.messages[key], status: 'processed', completedAt: new Date().toISOString() };
     saveState(state);
@@ -560,49 +656,111 @@ async function processRequest({ request, state, mailAuth }) {
   }
 }
 
+// A single host can still have overlapping CLI/service invocations. Acquire
+// the claim before reading the ledger or contacting external services.
+// An abandoned lock is intentionally not stolen: a child deployment or SMTP
+// side effect may outlive the process. Reconcile before removing it manually.
+async function withFulfillmentLock(stateFile, work) {
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  const lockDir = path.join(fs.realpathSync(path.dirname(stateFile)), path.basename(stateFile) + '.lock');
+  try {
+    fs.mkdirSync(lockDir);
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      throw new Error('Free-site fulfillment lock held; active or abandoned worker requires reconciliation.');
+    }
+    throw error;
+  }
+  try {
+    // A file alias can select a different lock name for the same ledger.
+    // Atomic state replacement also makes symlink/hardlink semantics unsafe.
+    // Parent-directory aliases are handled by the canonical lock directory.
+    let info;
+    try { info = fs.lstatSync(stateFile); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (info && (!info.isFile() || info.nlink !== 1)) {
+      throw new Error('Unsupported fulfillment ledger alias or file type; manual reconciliation required.');
+    }
+    return await work();
+  } finally {
+    fs.rmdirSync(lockDir);
+  }
+}
+
 async function runOnce() {
-  const state = ensureState();
-  const mailAuth = await resolveMailAuth();
-  const requests = await loadRecentRequests(mailAuth);
+  return withFulfillmentLock(STATE_FILE, runLocked);
+}
+
+async function runLocked({
+  loadState = ensureState, auth = resolveMailAuth, loadRequests = loadRecentRequests,
+  process = processRequest, persist = saveState,
+} = {}) {
+  const state = loadState();
+  const claimedKeys = new Set(Object.values(requestClaims(state)));
+  // A checkpoint without a persisted claim may represent a request outside
+  // the mailbox scan. Its identity cannot be inferred from a new message.
+  // Keep all new requests unread until that historical state is reconciled.
+  const hasUnclaimedHistory = Object.keys(state.messages).some(key => !claimedKeys.has(key));
+  const mailAuth = await auth();
+  const requests = await loadRequests(mailAuth);
   let acted = 0;
   let failed = 0;
-  const seenFingerprints = new Set();
+  let reconciliationRequired = 0;
+  // Legacy checkpoints have no trustworthy persisted fingerprint. If their
+  // original message is visible in this scan, hold matching aliases even
+  // when the alias sorts first. Never silently backfill a delivery claim.
+  const observedLegacyDigests = new Set(requests.filter(request =>
+    checkpointDisposition(state, request.messageId || `uid-${request.uid}`) !== 'new'
+  ).map(requestDigest));
   for (const request of requests) {
     const key = request.messageId || `uid-${request.uid}`;
-    if (state.messages[key]?.status === 'processed') continue;
-    // The same request submitted repeatedly in one window (the 2026-11-10
-    // junk arrived three times in ten seconds, each with a fresh message
-    // id) is fulfilled once; later copies are recorded as duplicates.
-    const fingerprint = requestFingerprint(request);
-    if (fingerprint && seenFingerprints.has(fingerprint)) {
-      await markSeen(mailAuth, request.uid);
-      state.messages[key] = { status: 'duplicate', handledAt: new Date().toISOString() };
-      saveState(state);
+    const disposition = checkpointDisposition(state, key);
+    if (disposition === 'terminal') continue;
+    if (disposition === 'reconcile') {
+      reconciliationRequired += 1;
       continue;
     }
-    if (fingerprint) seenFingerprints.add(fingerprint);
+    // Uncertain or repeated requests stay unread for reconciliation.
+    // Reservation persistence failure aborts before any external side effect.
+    if (hasUnclaimedHistory || observedLegacyDigests.has(requestDigest(request)) ||
+        !reserveRequest({ state, request, persist })) {
+      reconciliationRequired += 1;
+      continue;
+    }
     try {
-      const result = await processRequest({ request, state, mailAuth });
+      const result = await process({ request, state, mailAuth });
       if (result?.processed || result?.pending || result?.existing) acted += 1;
+      if (result?.reconciliationRequired) reconciliationRequired += 1;
     } catch (error) {
       failed += 1;
       console.error(`[free-site-worker] ${request.from}: ${error.message || error}`);
       const previous = state.messages[key] || {};
       state.messages[key] = {
         ...previous,
-        status: previous.status === 'publishing' ? 'publishing' : 'failed',
+        status: previous.status || 'failed',
         error: String(error.message || error).slice(0, 500),
         failedAt: new Date().toISOString(),
       };
-      saveState(state);
+      persist(state);
     }
     if (acted >= MAX_PER_RUN) break;
   }
-  console.log(`[free-site-worker] requests=${requests.length} acted=${acted} failed=${failed}`);
-  return { requests: requests.length, acted, failed };
+  console.log(`[free-site-worker] requests=${requests.length} acted=${acted} failed=${failed} reconciliationRequired=${reconciliationRequired}`);
+  return { requests: requests.length, acted, failed, reconciliationRequired };
 }
 
 module.exports = {
+  withFulfillmentLock,
+  artifactDigest,
+  verifyLive,
+  runLocked,
+  requestDigest,
+  reserveRequest,
+  checkpointDisposition,
+  ensureState,
+  processRequest,
+  sendReplyWithCheckpoint,
   buildFallbackHtml,
   cleanBody,
   junkReason,

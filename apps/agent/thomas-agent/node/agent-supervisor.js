@@ -81,6 +81,11 @@ async function runSupervisorCycle(options = {}) {
 
     const failures = (state.failures.get(service.name) || 0) + 1;
     state.failures.set(service.name, failures);
+    // Inbox status 2 means a prior startup is unresolved, not a stopped worker.
+    if (service.script === 'ask-inbox-daemon' && status.status === 2) {
+      unhealthy.push({ name: service.name, failures, blocked: 'startup-unresolved' });
+      continue;
+    }
     unhealthy.push({ name: service.name, failures });
 
     const lastRestartAt = state.lastRestartAt.get(service.name) || 0;
@@ -119,7 +124,7 @@ async function main() {
       metadata: {
         desiredState: report.desired,
         repaired: report.repaired.join(','),
-        unhealthy: report.unhealthy.map(item => `${item.name}:${item.failures}`).join(','),
+        unhealthy: report.unhealthy.map(item => `${item.name}:${item.failures}${item.blocked ? `:${item.blocked}` : ''}`).join(','),
         failureThreshold: FAILURE_THRESHOLD,
         restartCooldownSeconds: RESTART_COOLDOWN_SECONDS,
       },
