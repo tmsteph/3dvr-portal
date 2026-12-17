@@ -235,10 +235,6 @@
     document.addEventListener('scroll', revealAdChunks, { passive: true, capture: true });
   }
 
-  function visibleCards() {
-    return cards.filter(card => !card.hidden);
-  }
-
   function cardItem(card) {
     const link = card.querySelector('a');
     const img = card.querySelector('img');
@@ -255,7 +251,13 @@
     const link = card.querySelector('a');
     link?.addEventListener('click', event => {
       event.preventDefault();
-      const list = visibleCards();
+      /* The viewer walks the whole set the filters select, not just
+         the chunks the grid has revealed so far: a frame the visitor
+         has not scrolled to yet still belongs to the set, and the
+         viewer loads it on demand as they step to it. Building the
+         list from the unhidden cards made the viewer's length depend
+         on how far the page had scrolled. */
+      const list = cards.filter(cardMatches);
       openViewer(list.map(cardItem), list.indexOf(card), 'afterdark');
     });
   });
