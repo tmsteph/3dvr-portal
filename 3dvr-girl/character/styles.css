@@ -1051,3 +1051,56 @@ body.hud .footer p {
     min-height: 40dvh;
   }
 }
+
+/* Phone compaction (≤699px): the same slimming as the world page
+   frame — a shorter top bar, and the roster rail as one-line thumb
+   chips. Same controls in the same order; only sizing changes. */
+@media (max-width: 699px) {
+  body.hud .topbar {
+    gap: 5px;
+    padding: 8px 12px 7px;
+  }
+
+  .brand {
+    font-size: 0.94rem;
+  }
+
+  .topbar__strip {
+    padding-bottom: 0;
+  }
+
+  .topbar__nav {
+    font-size: 0.8rem;
+  }
+
+  .hud-rail {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .hud-chip {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    gap: 7px;
+    padding: 4px 11px 4px 4px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    text-align: left;
+  }
+
+  .hud-chip img {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 0;
+    border-radius: 50%;
+  }
+
+  .hud-chip__name {
+    white-space: nowrap;
+  }
+
+  .hud-chip small {
+    white-space: nowrap;
+  }
+}

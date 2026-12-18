@@ -1,3 +1,4 @@
+import { buildOperatorAppDirectoryInstruction, normalizeOperatorAppUrl } from './app-directory.js';
 import { buildOperatorGuestContext, buildOperatorMemberContext, buildOperatorOwnerContext, resolveOperatorAudience } from './context.js';
 import { DEFAULT_EXECUTIVE_PROFILE, formatExecutiveProfile } from '../money-printer/moneyPrinterExecutiveMemory.js';
 import { resolveOperatorDeveloperAccess } from './developer-access.js';
@@ -328,6 +329,7 @@ export function buildOperatorRequest({ prompt, images = [], history = [], portal
       ] : [
         'Answer questions about 3DVR, its public tools, and how to get started. Keep answers to what a public visitor can learn or do without an account.'
       ]),
+      buildOperatorAppDirectoryInstruction(),
       buildPortalSnapshotInstruction(effectivePortalContext),
       buildOperatorMemoryInstruction(effectiveMemoryContext),
       `3DVR developer access for this turn is ${ownerGithubApproved ? 'owner-approved for code edits and ordinary GitHub writes' : developerApproved ? 'approved for local code edits' : 'not approved for code edits; suggestions are allowed'}.`,
@@ -347,7 +349,7 @@ export function buildOperatorRequest({ prompt, images = [], history = [], portal
         'In this guest conversation you cannot save notes, add leads, open workspaces, queue tasks, control servers, or change code. Always use action type none. If the visitor asks for something that needs an account, explain plainly that it requires signing in with their own 3DVR account and offer the public information you can give instead.'
       ] : [
         'You may take one safe action per turn: create_note saves a note in Life Space; create_checklist saves a checklist in Life Space; save_link saves a web link in Life Space; add_lead adds a business to Lead Finder; open_app opens an existing portal workspace; delegate_task queues low-risk work into Operator Runtime; suggest_code_change records a native 3DVR Forge suggestion; request_code_change queues an approved 3DVR code task.',
-        'For create_note fill title and text. For create_checklist fill title and put one checklist item per line in text. For save_link fill title, optional text, and an absolute http or https URL. For add_lead fill business and location. For open_app use only these relative URLs: /digital-twin/, /life-space/, /lead-finder/, /crm/, /growth-operator/, /growth-desk/funnel.html, /automation-help/, /web-builder-app/, /calendar/, /finance/.',
+        'For create_note fill title and text. For create_checklist fill title and put one checklist item per line in text. For save_link fill title, optional text, and an absolute http or https URL. For add_lead fill business and location. For open_app use only an exact relative URL from the verified Portal app directory above.',
         'For delegate_task fill title and text. Use it for safe research, analysis, drafting, inspection, or bounded internal work that needs a worker and is not covered by a more specific native action. Do not use delegate_task for sending messages, payments, credentials/account changes, deploy/release, deletion, or other external writes; use none and explain the required protected capability or approval instead.',
         'For server_control, use only when the user explicitly asks to inspect or control their 3DVR servers. Fill server with ovh, hetzner, or digitalocean. Fill operation with health, service_status, or service_restart. For health leave service empty. service_status and service_restart currently apply only to OVH and only these allowlisted services: 3dvr-personal-mcp.service, 3dvr-secrets-broker.service, 3dvr-self-host-portal.service, openbao.service. Use service_restart only when developer access says role=owner and the user explicitly requested that restart or a repair that clearly requires it. Never turn deploys, arbitrary shell commands, credential changes, account changes, or destructive actions into server_control.',
         'For code actions fill title, text, and repo. Use repo=portal for Portal and apps in the portal monorepo. Use repo=agent only when the request is specifically about the 3DVR agent package. Preserve explicit GitHub intent such as create branch, commit, push, open a pull request, or merge in the action text.',
@@ -374,7 +376,7 @@ export function normalizeOperatorResult(value = {}) {
   const type = allowed.has(value?.action?.type) ? value.action.type : 'none';
   const rawUrl = clean(value?.action?.url, 500);
   const url = type === 'open_app'
-    ? (['/growth-desk/funnel.html', '/automation-help/'].includes(rawUrl) || /^\/(digital-twin|life-space|lead-finder|crm|growth-operator|web-builder-app|calendar|finance)\/$/.test(rawUrl) ? rawUrl : '')
+    ? normalizeOperatorAppUrl(rawUrl)
     : type === 'save_link' && /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : '';
   const rawRepo = clean(value?.action?.repo, 80).toLowerCase();
   const repo = ['suggest_code_change', 'request_code_change'].includes(type)

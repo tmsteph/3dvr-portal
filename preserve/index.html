@@ -94,6 +94,7 @@
       <span class="pill" id="ringPill" hidden>🌀 0/0</span>
       <button class="pill" id="raceBtn" type="button" hidden>⟳ Race</button>
       <button class="pill" id="crewBtn" type="button">🧍 Crew</button>
+      <button class="pill" id="sfxBtn" type="button" aria-pressed="false" title="Sound effects off — tap to enable">🔇</button>
     </div>
   </div>
   <div class="hint">← → wander · ↑ jump · F bow · J spear (Explore) · R restart (Race) · mouse: hold left-click = run · right-click = jump · wheel = zoom · click a critter to bonk it · touch: tap = jump, hold = steer · stop for 8 seconds and your wanderer explores on their own</div>
@@ -214,6 +215,253 @@
   </div>
 </div>
 
+<script>
+/* WorldSfx, inlined: an exact copy of /world-sfx.js (this page ships
+   with no external scripts). Keep the two copies in step. */
+'use strict';
+/* ================================================================
+   WorldSfx: tiny synthesized sound effects for the 3DVR World.
+   No audio assets, no licences to track: every sound is a few
+   oscillators and filtered noise through WebAudio, made on the fly.
+
+   Thomas's rule (2026-12-08): sound effects are MUTED BY DEFAULT.
+   The world starts silent; a listener turns sound on with the
+   toggle, and the choice persists in localStorage under
+   'world.sfx.v1' (the same device-local pattern the Preserve music
+   deck uses). Ambience and effects alike stay off until then.
+
+   Pages use it two ways, matching how this repo shares code:
+   the World shell loads this file; the Preserve inlines an exact
+   copy (its page ships with no external scripts by test). Keep the
+   two copies in step when you change a sound.
+
+   Sounds never block input: play() is fire-and-forget, everything
+   is wrapped so an audio failure is silent, and nothing schedules
+   until a real user gesture has happened (autoplay rules).
+   ================================================================ */
+(function () {
+  if (window.WorldSfx) return;
+
+  const KEY = 'world.sfx.v1';
+  const settings = { on: false, vol: 0.8 };
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p.on === 'boolean') settings.on = p.on;
+      if (p && typeof p.vol === 'number') settings.vol = Math.min(1, Math.max(0, p.vol));
+    }
+  } catch (e) { /* private mode: stay muted, toggle still works for the visit */ }
+  function persist() {
+    try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+  }
+
+  let ctx = null;          // AudioContext, created lazily after a gesture
+  let master = null;       // master gain for one-shot effects
+  let gestured = false;    // a pointer/key gesture has happened on this page
+  let noiseBuf = null;     // one shared white-noise buffer, reused by every noise sound
+  const lastPlay = {};     // per-sound throttle stamps (ms)
+  const toggles = [];      // bound toggle buttons to refresh on change
+
+  function ensureCtx() {
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return ctx; }
+    if (!gestured) return null;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = settings.vol * 0.9;
+      master.connect(ctx.destination);
+    } catch (e) { ctx = null; }
+    return ctx;
+  }
+  addEventListener('pointerdown', () => { gestured = true; if (settings.on) { ensureCtx(); startAmbienceIfWanted(); } }, true);
+  addEventListener('keydown', () => { gestured = true; if (settings.on) { ensureCtx(); startAmbienceIfWanted(); } }, true);
+
+  function noiseBuffer() {
+    if (noiseBuf) return noiseBuf;
+    const len = Math.floor(ctx.sampleRate * 1.2);
+    noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    return noiseBuf;
+  }
+
+  /* One oscillator note: freq glides f0 -> f1 over dur, gain env
+     quick attack, smooth decay. detune wobble optional. */
+  function tone(o) {
+    const t = ctx.currentTime + (o.at || 0);
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(Math.max(20, o.f0), t);
+    if (o.f1 && o.f1 !== o.f0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1), t + o.dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(o.gain, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + o.dur + 0.05);
+  }
+  /* One filtered noise burst: the thuds, whooshes and footsteps. */
+  function noise(o) {
+    const t = ctx.currentTime + (o.at || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer();
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = o.ftype || 'bandpass';
+    f.frequency.setValueAtTime(o.f0, t);
+    if (o.f1 && o.f1 !== o.f0) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.f1), t + o.dur);
+    f.Q.value = o.q || 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(o.gain, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t, Math.random() * 0.5); src.stop(t + o.dur + 0.05);
+  }
+
+  const SOUNDS = {
+    /* menus: paired with keyboard focus + activation */
+    move:   () => tone({ f0: 540, f1: 680, dur: 0.05, gain: 0.10 }),
+    select: () => { tone({ f0: 660, dur: 0.07, gain: 0.13 }); tone({ f0: 880, dur: 0.10, gain: 0.13, at: 0.06 }); },
+    back:   () => tone({ f0: 520, f1: 380, dur: 0.09, gain: 0.11 }),
+    /* movement */
+    jump:   () => tone({ f0: 280, f1: 640, dur: 0.16, gain: 0.16 }),
+    doubleJump: () => { tone({ f0: 430, f1: 940, dur: 0.15, gain: 0.15 }); tone({ f0: 1240, dur: 0.08, gain: 0.06, at: 0.05 }); },
+    land:   () => { noise({ ftype: 'lowpass', f0: 320, dur: 0.09, gain: 0.22 }); tone({ f0: 130, f1: 62, dur: 0.09, gain: 0.16 }); },
+    takeoff: () => { noise({ f0: 420, f1: 1900, dur: 0.34, gain: 0.10, q: 1.4 }); tone({ f0: 300, f1: 780, dur: 0.30, gain: 0.07 }); },
+    stall:  () => { tone({ type: 'triangle', f0: 520, f1: 170, dur: 0.28, gain: 0.13 }); tone({ type: 'triangle', f0: 390, f1: 150, dur: 0.28, gain: 0.07, at: 0.03 }); },
+    step:   () => noise({ f0: 850 + Math.random() * 250, dur: 0.035, gain: 0.045, q: 0.7 }),
+    bounce: () => tone({ f0: 190, f1: 660, dur: 0.18, gain: 0.18 }),
+    /* play */
+    bonk:   () => { tone({ type: 'square', f0: 220, f1: 105, dur: 0.08, gain: 0.14 }); noise({ f0: 1400, dur: 0.04, gain: 0.08 }); },
+    bop:    () => tone({ type: 'square', f0: 340, f1: 170, dur: 0.07, gain: 0.13 }),
+    thwip:  () => noise({ f0: 1900, f1: 620, dur: 0.12, gain: 0.10, q: 1.2 }),
+    pickup: () => { tone({ f0: 740, dur: 0.06, gain: 0.12 }); tone({ f0: 1180, dur: 0.09, gain: 0.12, at: 0.05 }); },
+    drop:   () => { tone({ f0: 620, dur: 0.06, gain: 0.10 }); tone({ f0: 930, dur: 0.09, gain: 0.10, at: 0.05 }); },
+    ring:   () => { tone({ f0: 1240, dur: 0.30, gain: 0.10 }); tone({ f0: 1860, dur: 0.22, gain: 0.05 }); },
+    gate:   () => { tone({ type: 'triangle', f0: 523, dur: 0.09, gain: 0.11 }); tone({ type: 'triangle', f0: 659, dur: 0.09, gain: 0.11, at: 0.07 }); tone({ type: 'triangle', f0: 784, dur: 0.14, gain: 0.11, at: 0.14 }); },
+    ouch:   () => tone({ type: 'sawtooth', f0: 165, f1: 92, dur: 0.15, gain: 0.09 }),
+    respawn: () => tone({ f0: 392, f1: 523, dur: 0.16, gain: 0.09 })
+  };
+  const THROTTLE = { step: 80, move: 45 };
+
+  function play(name) {
+    if (!settings.on) return;
+    const fn = SOUNDS[name];
+    if (!fn) return;
+    const now = performance.now();
+    const min = THROTTLE[name] || 0;
+    if (min && lastPlay[name] && now - lastPlay[name] < min) return;
+    lastPlay[name] = now;
+    if (!ensureCtx() || !ctx || ctx.state !== 'running') return;
+    try { fn(); } catch (e) { /* a sound must never break the game */ }
+  }
+
+  /* ---------- ambience: soft wind + occasional birds ----------
+     Runs only while sound is on, this page wants it, and the tab is
+     visible. Built from the same noise buffer; gains stay whisper
+     low so it sits under the music deck, never over it. */
+  let ambWanted = false;
+  let amb = null; // { gain, windSrc, lfo, birdTimer }
+  function startAmbienceIfWanted() {
+    if (!ambWanted || !settings.on || document.hidden) return;
+    if (!ensureCtx() || !ctx || ctx.state !== 'running' || amb) return;
+    try {
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      g.gain.linearRampToValueAtTime(0.5, ctx.currentTime + 1.2);
+      g.connect(ctx.destination);
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer(); src.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 380;
+      const windGain = ctx.createGain(); windGain.gain.value = 0.035;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
+      const lfoAmt = ctx.createGain(); lfoAmt.gain.value = 0.016;
+      lfo.connect(lfoAmt); lfoAmt.connect(windGain.gain);
+      src.connect(lp); lp.connect(windGain); windGain.connect(g);
+      src.start(); lfo.start();
+      const chirp = () => {
+        if (!amb) return;
+        if (Math.random() < 0.65) {
+          const base = 2300 + Math.random() * 700;
+          tone({ f0: base, f1: base * 1.3, dur: 0.09, gain: 0.018 });
+          tone({ f0: base * 1.1, f1: base * 0.9, dur: 0.11, gain: 0.014, at: 0.13 });
+        }
+        amb.birdTimer = setTimeout(chirp, 2600 + Math.random() * 5200);
+      };
+      amb = { gain: g, windSrc: src, lfo, birdTimer: setTimeout(chirp, 1800) };
+      /* bird chirps go through master; route their low gain via vol */
+    } catch (e) { amb = null; }
+  }
+  function stopAmbience() {
+    if (!amb) return;
+    const a = amb; amb = null;
+    clearTimeout(a.birdTimer);
+    try {
+      a.gain.gain.cancelScheduledValues(ctx.currentTime);
+      a.gain.gain.setValueAtTime(a.gain.gain.value, ctx.currentTime);
+      a.gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.4);
+      setTimeout(() => { try { a.windSrc.stop(); a.lfo.stop(); a.gain.disconnect(); } catch (e) {} }, 500);
+    } catch (e) { /* already gone */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopAmbience(); else startAmbienceIfWanted();
+  });
+
+  /* ---------- the toggle ----------
+     Off by default; the button is an enable-sound switch, not a
+     mute: 🔇 Sound off / 🔊 Sound on, aria-pressed carries state. */
+  function refreshToggles() {
+    for (const b of toggles) {
+      b.textContent = settings.on ? '🔊' : '🔇';
+      b.setAttribute('aria-pressed', settings.on ? 'true' : 'false');
+      b.title = settings.on ? 'Sound effects on — tap to silence' : 'Sound effects off — tap to enable';
+    }
+  }
+  function setEnabled(on) {
+    settings.on = !!on;
+    persist();
+    refreshToggles();
+    if (settings.on) { gestured = true; ensureCtx(); play('select'); startAmbienceIfWanted(); }
+    else stopAmbience();
+  }
+  function bindToggle(btn) {
+    if (!btn || toggles.includes(btn)) return;
+    toggles.push(btn);
+    btn.addEventListener('click', () => setEnabled(!settings.on));
+    refreshToggles();
+  }
+
+  /* Another tab or frame flipped the switch: follow along. */
+  addEventListener('storage', (e) => {
+    if (e.key !== KEY) return;
+    try {
+      const p = JSON.parse(e.newValue || '{}');
+      if (typeof p.on === 'boolean') settings.on = p.on;
+      if (typeof p.vol === 'number') settings.vol = Math.min(1, Math.max(0, p.vol));
+    } catch (err) { return; }
+    if (master) master.gain.value = settings.vol * 0.9;
+    refreshToggles();
+    if (settings.on) startAmbienceIfWanted(); else stopAmbience();
+  });
+
+  window.WorldSfx = {
+    storageKey: KEY,
+    play,
+    enabled: () => settings.on,
+    setEnabled,
+    toggle: () => setEnabled(!settings.on),
+    volume: () => settings.vol,
+    setVolume: (v) => { settings.vol = Math.min(1, Math.max(0, Number(v) || 0)); persist(); if (master) master.gain.value = settings.vol * 0.9; },
+    setAmbience: (on) => { ambWanted = !!on; if (ambWanted) startAmbienceIfWanted(); else stopAmbience(); },
+    bindToggle
+  };
+})();
+</script>
 <script>
 'use strict';
 /* ================= Characters: one parametric sprite renderer =================
@@ -503,6 +751,7 @@ document.getElementById('saveCustom').addEventListener('click', () => {
 let startModeChoice = 'explore';
 document.querySelectorAll('#modePick button').forEach((b) => {
   b.addEventListener('click', () => {
+    WorldSfx.play('move');
     startModeChoice = b.dataset.mode;
     document.querySelectorAll('#modePick button').forEach((o) => o.classList.toggle('sel', o === b));
   });
@@ -512,9 +761,14 @@ function startChosenMode() {
 }
 
 let selectOpen = false;
-function openSelect() { selectOpen = true; selectScreen.hidden = false; buildRoster(); refreshCreator(); }
+function openSelect() { WorldSfx.play('select'); selectOpen = true; selectScreen.hidden = false; buildRoster(); refreshCreator(); }
 function closeSelect() { selectOpen = false; selectScreen.hidden = true; }
 document.getElementById('crewBtn').addEventListener('click', openSelect);
+
+/* Sound toggle (WorldSfx, inlined above): off by default, the
+   choice persists and is shared with the World shell. */
+WorldSfx.bindToggle(document.getElementById('sfxBtn'));
+WorldSfx.setAmbience(true);
 </script>
 <script>
 'use strict';
@@ -615,6 +869,7 @@ function onStrip() {
 }
 function bonkCritter(e, why) {
   if (e.squash > 0) return;
+  WorldSfx.play('bonk');
   e.squash = 3.2;
   e.respawnX = e.min + Math.random() * (e.max - e.min);
   DROPS.push({ x: e.x, y: e.y - 30, vy: -120, rest: false, kind: 'orange' });
@@ -628,7 +883,7 @@ let prevJumpHeld = false;
 function pokeInput() { lastInput = performance.now(); }
 addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
-  if (selectOpen && e.code === 'Escape') { closeSelect(); return; }
+  if (selectOpen && e.code === 'Escape') { WorldSfx.play('back'); closeSelect(); return; }
   keys[e.code] = true;
   pokeInput();
 });
@@ -695,6 +950,7 @@ document.getElementById('game').addEventListener('pointerdown', (e) => {
           const sx = P.x + P.face * 18, sy = P.y + 18;
           const ang = Math.atan2((en.y - 11) - sy, en.x - sx);
           arrows.push({ x: sx, y: sy, vx: Math.cos(ang) * 680, vy: Math.sin(ang) * 680 - 70, life: 1.7 });
+          WorldSfx.play('thwip');
           bowCd = 0.35;
         }
         return;
@@ -791,6 +1047,7 @@ function respawn() {
   P.x = checkpoint.x;
   P.y = GY - P.h;
   P.vx = 0; P.vy = 0;
+  WorldSfx.play('respawn');
   say('Back to the fire 🔥');
 }
 function startGame(mode) {
@@ -813,11 +1070,15 @@ function startGame(mode) {
     if (mode === 'race') racePill.textContent = '⏱ 0.0' + (raceBest !== null ? ' · best ' + raceBest.toFixed(1) : '');
   }
   pokeInput();
+  WorldSfx.play('select');
   say(mode === 'race' ? '🏁 Race: coast to the Wild Side gate!' : mode === 'fly' ? '🪽 Fly: hold jump to rise, thread the rings' : '🍃 Explore the Preserve');
 }
 window.__startPreserveMode = startGame;
+let stepAcc = 0;      // footstep distance accumulator (sound only)
+let flyPrevJump = false; // fly-mode jump edge tracker (sound only)
 function update(dt) {
   const now = performance.now();
+  const wasGround = P.ground;
   if (mouse.down) lastInput = now;
   modeAmbient = gameMode === 'explore' && !selectOpen && (now - lastInput > 8000);
   const pill = gameMode === 'race' ? '🏁 Race' : gameMode === 'fly' ? '🪽 Fly' : (modeAmbient ? '🍃 Ambient' : '▶ You');
@@ -846,6 +1107,7 @@ function update(dt) {
       const spearHeld = !!(keys.KeyJ || touchState.spear);
       if (bowHeld && !prevBowHeld && bowCd <= 0) {
         arrows.push({ x: P.x + P.face * 18, y: P.y + 18, vx: P.face * 640, vy: -46, life: 1.7 });
+        WorldSfx.play('thwip');
         bowCd = 0.35;
       }
       if (spearHeld && !prevSpearHeld) {
@@ -874,6 +1136,11 @@ function update(dt) {
   }
   if (gameMode === 'fly') {
     // Flight: hold jump to rise, let go to sink gently, Down/S to dive.
+    // Sound edges: lifting off the hover floor whooshes; letting go
+    // while still climbing is the stall.
+    if (jumpHeld && !flyPrevJump && P.y + P.h > GY - 90) WorldSfx.play('takeoff');
+    if (!jumpHeld && flyPrevJump && P.vy < -60) WorldSfx.play('stall');
+    flyPrevJump = jumpHeld;
     const sinkHeld = !!(keys.ArrowDown || keys.KeyS || touchState.down);
     const targetVy = jumpHeld ? -255 : (sinkHeld ? 265 : 130);
     P.vy = moveToward(P.vy, targetVy, 1500 * dt);
@@ -890,6 +1157,7 @@ function update(dt) {
       P.buffer = 0;
       P.coyote = 0;
       P.ground = false;
+      WorldSfx.play('jump');
     }
   }
   const prevBottom = P.y + P.h;
@@ -908,6 +1176,11 @@ function update(dt) {
     }
   }
   if (P.ground && Math.abs(P.vx) > 20) P.runPhase += Math.abs(P.vx) * dt / 36;
+  if (!wasGround && P.ground) WorldSfx.play('land');
+  if (P.ground && Math.abs(P.vx) > 20 && !modeAmbient) {
+    stepAcc += Math.abs(P.vx) * dt;
+    if (stepAcc > 95) { stepAcc = 0; WorldSfx.play('step'); }
+  }
   P.invuln = Math.max(0, P.invuln - dt);
   P.padT = Math.max(0, P.padT - dt);
   // Springboards: standing on a pad launches you far above a normal jump.
@@ -921,6 +1194,7 @@ function update(dt) {
         P.ground = false;
         P.padT = 0.75; // full-strength arc: the tap-jump gravity cut does not apply to a bounce
         pad.t = 0.28;
+        WorldSfx.play('bounce');
         floaters.push({ x: pad.x, y: pad.y - 46, t: 'boing!', life: 0.7 });
         break;
       }
@@ -948,11 +1222,13 @@ function update(dt) {
       if (P.vy > 80 && (P.y + P.h) - (e.y - 20) < 15) {
         e.squash = 5;
         P.vy = -390;
+        WorldSfx.play('bop');
         floaters.push({ x: e.x, y: e.y - 34, t: 'bop!', life: 0.8 });
       } else if (P.invuln <= 0) {
         P.vx = (P.x < e.x ? -1 : 1) * 260;
         P.vy = -210;
         P.invuln = 1.1;
+        WorldSfx.play('ouch');
         say('Ouch — lazy critter');
       }
     }
@@ -991,6 +1267,7 @@ function update(dt) {
     if (dx * dx + dy * dy < 34 * 34) {
       DROPS.splice(i, 1);
       dropsGot++;
+      WorldSfx.play('drop');
       floaters.push({ x: d.x, y: d.y - 14, t: '+1 drop', life: 0.8 });
     }
   }
@@ -1000,6 +1277,7 @@ function update(dt) {
     if (dx * dx + dy * dy < 32 * 32) {
       f.taken = true;
       fruitGot++;
+      WorldSfx.play('pickup');
       fruitEl.textContent = fruitGot + '/' + FRUITS.length;
       floaters.push({ x: f.x, y: f.y - 12, t: '+1', life: 0.8 });
       if (fruitGot === FRUITS.length) say('Every fruit in the Preserve! 🍑');
@@ -1021,6 +1299,7 @@ function update(dt) {
       if (race.nextGate < GATES.length && P.x >= GATES[race.nextGate]) {
         checkpoint = { x: GATES[race.nextGate] };
         race.nextGate++;
+        WorldSfx.play('gate');
         if (race.nextGate >= GATES.length) {
           race.running = false;
           race.finished = true;
@@ -1043,6 +1322,7 @@ function update(dt) {
       if (P.vx !== 0 && (prevCx - r.x) * (P.x - r.x) <= 0 && Math.abs(cy - r.y) < r.r) {
         r.got = true;
         ringsGot++;
+        WorldSfx.play('ring');
         ringPill.textContent = '🌀 ' + ringsGot + '/' + RINGS.length;
         floaters.push({ x: r.x, y: r.y - 40, t: 'ring!', life: 0.8 });
         if (ringsGot === RINGS.length) say('🌀 Every ring in the Preserve!');

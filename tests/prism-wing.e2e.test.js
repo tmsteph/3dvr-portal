@@ -149,7 +149,8 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
     // Observe browser frame cadence and delivered input without changing the
-    // simulation or displacement assertion. Hold input for a fixed observed\n    // capped-frame budget rather than a variable number of simulation steps.
+    // simulation or displacement assertion. Hold input for a fixed observed
+    // capped-frame budget rather than a variable number of simulation steps.
     await strafePage.evaluate(() => {
       const frames = [];
       const input = [];
@@ -185,7 +186,9 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     });
     await strafePage.keyboard.down('KeyD');
     try {
-      // The production animation caps dt at 50 ms. Do not wait for the\n      // displacement itself: a broken D key must still fail the assertion.\n      await strafePage.waitForFunction(() => window.__strafeObservedCappedMs() >= 750,
+      // The production animation caps dt at 50 ms. Do not wait for the
+      // displacement itself: a broken D key must still fail the assertion.
+      await strafePage.waitForFunction(() => window.__strafeObservedCappedMs() >= 750,
         null, { polling: 100, timeout: 18_000 });
     } finally {
       await strafePage.keyboard.up('KeyD');
@@ -244,7 +247,13 @@ test('Prism Wing Shift boosts without changing camera-look steering', { timeout:
     await page.waitForTimeout(250);
     const afterLook = await state(page);
     assert.ok(Math.abs(afterLook.yaw) > .4, 'playtest should actually turn the camera');
-    // At boost speed, track curvature can increase absolute distance even without steering.\n    // Verify that camera look itself does not rotate the ship's travel direction.\n    const heading = afterLook.velocity;\n    const headingMagnitude = Math.hypot(heading.x, heading.y, heading.z);\n    assert.ok(headingMagnitude > 1, 'ship should still be moving after camera look');\n    assert.ok(Number.isFinite(afterLook.trackDistance), 'ship must remain on a measurable track');\n    assert.ok(afterLook.trackDistance < 10, `ship drifted excessively from the lane: ${afterLook.trackDistance}`);
+    // At boost speed, track curvature can increase absolute distance even without steering.
+    // Verify that camera look itself does not rotate the ship's travel direction.
+    const heading = afterLook.velocity;
+    const headingMagnitude = Math.hypot(heading.x, heading.y, heading.z);
+    assert.ok(headingMagnitude > 1, 'ship should still be moving after camera look');
+    assert.ok(Number.isFinite(afterLook.trackDistance), 'ship must remain on a measurable track');
+    assert.ok(afterLook.trackDistance < 10, `ship drifted excessively from the lane: ${afterLook.trackDistance}`);
   } finally {
     await browser.close();
   }

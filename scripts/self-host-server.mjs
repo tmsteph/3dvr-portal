@@ -11,6 +11,8 @@ import githubPublishHandler from '../api/github-publish.js';
 import growthHomepageHeroCronHandler from '../api/growth/homepage-hero-cron.js';
 import moneyLoopHandler from '../api/money/loop.js';
 import sessionHandler from '../api/session.js';
+import kbNotesHandler from '../kb-notes-handler.js';
+import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
 import stripeWebhookHandler from '../api/webhooks/stripe.js';
@@ -20,6 +22,13 @@ import workboardGithubHandler from '../src/workboard/github-feed.js';
 import { createOAuthProviderHandler } from '../src/oauth/provider-api.js';
 import { createOrganismBridgeHandler } from '../src/organism/bridge.js';
 import { createPresenceAudioHandler } from '../src/presence-audio/handler.js';
+import { createNamesHandler } from '../src/names/handler.js';
+import { createFinanceHandler } from '../src/finance/handler.js';
+import { createNameRegistry } from '../src/names/registry.js';
+import { decideNameHostRoute, renderNameAvailablePage, renderNameSpacePage } from '../src/names/routing.js';
+import { createSampleSitesHandler } from '../src/samples/handler.js';
+import { renderSampleSite } from '../src/samples/render.js';
+import { createSampleStore } from '../src/samples/store.js';
 
 import { createOperatorDispatchHandler } from '../src/operator-runtime/dispatch.js';
 const operatorDispatchHandler = createOperatorDispatchHandler();
@@ -54,6 +63,17 @@ const LEGACY_API_ORIGIN = String(process.env.LEGACY_API_ORIGIN || '').replace(/\
 const COMPANION_APK_PATH = resolve(process.env.COMPANION_APK_PATH || '/home/debian/.3dvr/downloads/3dvr-companion-0.4.100.apk');
 const STANDBY_MODE = /^(1|true|yes|on)$/i.test(String(process.env.PORTAL_STANDBY || '').trim());
 const oauthProviderHandler = createOAuthProviderHandler();
+const nameRegistry = createNameRegistry();
+const namesHandler = createNamesHandler({ registry: nameRegistry });
+const financeHandler = createFinanceHandler();
+const sampleStore = createSampleStore();
+const sampleSitesHandler = createSampleSitesHandler({
+  registry: nameRegistry,
+  store: sampleStore,
+  protection: publicRequestProtection,
+  sourceFor,
+  audit: entry => console.info(JSON.stringify(entry))
+});
 const organismBridgeHandler = createOrganismBridgeHandler();
 const presenceAudioHandler = createPresenceAudioHandler();
 const SECRETS_BROKER_ALLOWED_ORIGINS = new Set(String(
@@ -388,11 +408,22 @@ function rewriteForHost(url, host) {
   if (url.pathname === '/' && hostname === 'crm.3dvr.tech') return '/crm/index.html';
   if (url.pathname === '/' && hostname === 'purpose.3dvr.tech') return '/purpose/index.html';
   if (url.pathname === '/' && hostname === 'growth.3dvr.tech') return '/growth-desk/index.html';
-  if (url.pathname === '/' && hostname === 'danny.3dvr.tech') return '/danny/index.html';
+  if (url.pathname === '/' && hostname === 'danny.3dvr.tech') return '/public/danny/index.html';
   for (const [subdomain, prefix] of [['thomas-av.3dvr.tech','/thomas-av'], ['thomas-cs.3dvr.tech','/thomas-cs'], ['wenzo.3dvr.tech','/wenzo']]) {
     if (hostname === subdomain) return `${prefix}${url.pathname === '/' ? '/index.html' : url.pathname}`;
   }
   return url.pathname;
+}
+
+async function resolveNameHostRoute(host) {
+  const hostname = String(host || '').split(':')[0].toLowerCase();
+  if (!hostname.endsWith('.3dvr.tech')) return null;
+  const label = hostname.slice(0, -'.3dvr.tech'.length);
+  if (!label || label.includes('.')) return null;
+  let record = null;
+  try { record = await nameRegistry.get(label); } catch { record = null; }
+  const decision = decideNameHostRoute({ hostname, record });
+  return decision.type === 'passthrough' ? null : decision;
 }
 
 const server = createServer(async (req, res) => {
@@ -489,8 +520,17 @@ const server = createServer(async (req, res) => {
     return runWorkboardGithub(req, res, url);
   }
 
+  if (url.pathname === '/api/hosted-operator') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'pilot_unavailable' });
+    return runJsonApiHandler(hostedOperatorHandler, req, res, url, { errorMessage: 'Hosted pilot request failed' });
+  }
+
   if (url.pathname === '/api/session') {
     return runJsonApiHandler(sessionHandler, req, res, url, { errorMessage: 'Session API request failed' });
+  }
+
+  if (url.pathname === '/api/kb-notes' || url.pathname.startsWith('/api/kb-notes/')) {
+    return runJsonApiHandler(kbNotesHandler, req, res, url, { errorMessage: 'KB notes request failed' });
   }
 
   if (url.pathname === '/api/crm-check') {
@@ -543,11 +583,69 @@ const server = createServer(async (req, res) => {
     return runRawApiHandler(stripeWebhookHandler, req, res, url, { errorMessage: 'Stripe webhook failed' });
   }
 
+  if (url.pathname === '/api/samples/create') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary sample builder is unavailable.' });
+    return runJsonApiHandler(sampleSitesHandler, req, res, url, { query: { route: 'create' }, errorMessage: 'Sample site creation failed' });
+  }
+
+  if (url.pathname === '/api/names/check') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'check' }, errorMessage: 'Names check failed' });
+  }
+
+  if (url.pathname === '/api/names/tls-ask') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'tls-ask' }, errorMessage: 'Names TLS check failed' });
+  }
+
+  if (url.pathname === '/api/names/claim') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary names service is unavailable.' });
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'claim' }, errorMessage: 'Names claim failed' });
+  }
+
+  if (url.pathname === '/api/names/release') {
+    if (STANDBY_MODE) return json(res, 503, { error: 'Primary names service is unavailable.' });
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'release' }, errorMessage: 'Names release failed' });
+  }
+
+  if (url.pathname === '/api/names/mine') {
+    return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'mine' }, errorMessage: 'Names list failed' });
+  }
+
+  if (url.pathname === '/api/finance/snapshot') {
+    return runJsonApiHandler(financeHandler, req, res, url, { errorMessage: 'Finance snapshot failed' });
+  }
+
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) {
     return proxyLegacyApi(req, res, url);
   }
 
   if (!['GET', 'HEAD'].includes(req.method || '')) return json(res, 405, { error: 'Method Not Allowed' });
+
+  const nameRoute = await resolveNameHostRoute(req.headers.host);
+  if (nameRoute) {
+    if (nameRoute.type === 'redirect') {
+      res.statusCode = 302;
+      res.setHeader('Location', nameRoute.location);
+      return res.end();
+    }
+    if (nameRoute.type === 'sample') {
+      const sample = await sampleStore.get(nameRoute.name).catch(() => null);
+      if (sample) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        if (url.searchParams.get('download')) {
+          res.setHeader('Content-Disposition', `attachment; filename="${nameRoute.name}.html"`);
+        }
+        return res.end(renderSampleSite(sample));
+      }
+      // A sample record without stored content should not happen; fall
+      // through to the member space page rather than a dead end.
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.end(nameRoute.type === 'space' || nameRoute.type === 'sample'
+      ? renderNameSpacePage(nameRoute.record)
+      : renderNameAvailablePage(nameRoute.name));
+  }
 
   const pathname = rewriteForHost(url, req.headers.host);
   if (isPrivateStaticPath(pathname)) return json(res, 404, { error: 'Not found' });

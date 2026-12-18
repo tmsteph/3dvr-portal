@@ -1779,3 +1779,61 @@ body.hud .footer p {
     min-height: 58dvh;
   }
 }
+
+/* Phone compaction (≤699px): the HUD frame — title row, stage pills,
+   roster rail — shrinks to slim bars so the stage gets the screen.
+   Same controls in the same order; only sizing and spacing change. */
+@media (max-width: 699px) {
+  body.hud .topbar {
+    gap: 5px;
+    padding: 8px 12px 7px;
+  }
+
+  .brand {
+    font-size: 0.94rem;
+  }
+
+  .hud-tabs {
+    gap: 6px;
+    padding-top: 0;
+  }
+
+  .hud-tab {
+    gap: 5px;
+    padding: 5px 11px;
+    font-size: 0.78rem;
+  }
+
+  /* The roster rail becomes a row of thumb chips: small round avatar
+     with the name and note on one line, still sideways-scrolling. */
+  .hud-rail {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .hud-chip {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    gap: 7px;
+    padding: 4px 11px 4px 4px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    text-align: left;
+  }
+
+  .hud-chip img {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 0;
+    border-radius: 50%;
+  }
+
+  .hud-chip__name {
+    white-space: nowrap;
+  }
+
+  .hud-chip small {
+    white-space: nowrap;
+  }
+}

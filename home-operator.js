@@ -683,9 +683,10 @@ if (form && input && submit && status && result && reply && followUps && actionL
     title: document.title,
     heading: document.querySelector('#home-title')?.textContent?.trim() || '',
     area: 'home',
-    visibleActions: Array.from(document.querySelectorAll('.action-card strong'))
+    visibleActions: Array.from(document.querySelectorAll('#appsList .app-link strong, .guest-start__links strong, .action-card strong'))
       .map(node => node.textContent?.trim())
       .filter(Boolean)
+      .slice(0, 40)
   });
 
   const requestOperator = (payload, handlers = {}) => fetchOperatorStream(payload, handlers);
@@ -854,11 +855,12 @@ if (form && input && submit && status && result && reply && followUps && actionL
       const message = [data.reply || streamedReply, outcome?.message].filter(Boolean).join('\n\n');
       const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
       const lifeSpaceActions = new Set(['create_note', 'create_checklist', 'save_link']);
-      const storedActionLabel = lifeSpaceActions.has(data.action?.type)
+      const openAppLabel = data.action?.type === 'open_app' ? (outcome?.label || '') : '';
+      const storedActionLabel = openAppLabel || (lifeSpaceActions.has(data.action?.type)
         ? 'Life Space'
         : data.action?.type === 'add_lead'
           ? 'Lead Finder'
-          : 'workspace';
+          : 'workspace');
       const label = storedActionLabel === 'workspace' ? 'Open workspace' : `Open ${storedActionLabel}`;
 
       const assistantEntry = {
@@ -911,6 +913,11 @@ if (form && input && submit && status && result && reply && followUps && actionL
         });
       } else {
         status.textContent = '';
+      }
+
+      if (outcome?.navigate && outcome.url) {
+        status.textContent = `Opening ${outcome.label || 'workspace'}…`;
+        window.setTimeout(() => { window.location.assign(outcome.url); }, 450);
       }
     } catch (error) {
       const message = `I could not finish that: ${error.message}`;

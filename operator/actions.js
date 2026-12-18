@@ -5,6 +5,7 @@ import { revealDeveloperKeyButton } from './developer-key-ui.js';
 import { openDatabase, loadState, saveState } from '../life-space/storage.js';
 import { normalizeProspect } from '../lead-finder/core.js';
 import { persistBackgroundActionUpdate, persistQueuedOperatorAction } from './action-receipts.js';
+import { operatorAppTitle } from '../src/operator/app-directory.js';
 
 const LEADS_KEY = '3dvr.leadFinder.prospects.v1';
 const GITHUB_WRITE_PATTERN = /\b(push|merge|pull request|open a pr|create a pr|commit(?: to github)?|github branch|push to github)\b/i;
@@ -204,6 +205,9 @@ export async function runOperatorAction(action = {}, context = {}) {
     persistQueuedOperatorAction(action, queued);
     return queued;
   }
-  if (action.type === 'open_app' && action.url) return { message:'Ready to open.', url:action.url };
+  if (action.type === 'open_app' && action.url) {
+    const label = operatorAppTitle(action.url) || 'workspace';
+    return { message:`Opening ${label}.`, url:action.url, label, navigate:true };
+  }
   return null;
 }

@@ -298,6 +298,15 @@
       return false;
     }
     try {
+      // An OAuth sign-in replaces the identity alias (with the email) but must
+      // not destroy a portal (Gun) credential stored for a different alias:
+      // history sync and developer proofs restore the Gun session from it.
+      const priorAlias = normalizeText(global.localStorage.getItem('alias'));
+      const priorPassword = global.localStorage.getItem('password');
+      if (priorPassword && priorAlias && priorAlias !== alias) {
+        global.localStorage.setItem('gunAlias', priorAlias);
+        global.localStorage.setItem('gunPassword', priorPassword);
+      }
       global.localStorage.setItem('signedIn', 'true');
       global.localStorage.setItem('alias', alias);
       global.localStorage.setItem('username', username);

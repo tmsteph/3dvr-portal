@@ -462,7 +462,8 @@ describe('contacts identity flows', () => {
       await page.fill('#username', username);
       await page.fill('#password', password);
       assert.equal(await page.isChecked('#create-account'), false);
-      await page.check('#create-account');
+      await page.click('#mode-create');
+      assert.equal(await page.isChecked('#create-account'), true);
       await page.fill('#confirm-password', password);
 
       await Promise.all([

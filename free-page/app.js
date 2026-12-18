@@ -4,6 +4,10 @@ import {
 } from '../src/analytics/freePage.js';
 
 const form = document.querySelector('#freePageBrief');
+const confirmationPanel = document.querySelector('#freePageConfirmation');
+const confirmationEmail = document.querySelector('#confirmationEmail');
+const confirmationResetButton = document.querySelector('#confirmationReset');
+const emailWarning = document.querySelector('#emailWarning');
 const mailtoLink = document.querySelector('#mailtoLink');
 const handoffCopy = document.querySelector('#handoffCopy');
 const shareButton = document.querySelector('#shareFreePage');
@@ -94,7 +98,9 @@ async function saveBriefToCrm(formData) {
     email: leadEmail,
     company: name,
     role: 'Founder / operator',
-    tags: ['free-site', 'inbound', 'automated-build'],
+    // The CRM stores tags as one comma-separated string (see crm/app.js);
+    // Gun rejects raw arrays in a put, so never pass an array here.
+    tags: 'free-site, inbound, automated-build',
     status: 'new',
     warmth: 'warm',
     source: 'free-page',
@@ -169,6 +175,58 @@ async function submitDirectRequest(formData) {
   return payload;
 }
 
+let placeholderWarningEmail = '';
+
+function looksLikePlaceholderEmail(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const parts = normalized.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (/(^|\.)example\.(com|org|net|test)$/.test(domain)) return true;
+  if (domain === 'test' || domain.endsWith('.test') || domain.endsWith('.example')) return true;
+  return /^(test|testing|fake|asdf|qwerty|xxx+|none|no-?reply|placeholder|your-?email|sample|example)/.test(local);
+}
+
+function showPlaceholderEmailWarning(email) {
+  if (!emailWarning) return;
+  emailWarning.textContent = `That email looks like a placeholder. Your confirmation and live link will be sent to ${email}, so double-check it. If that address is right, tap submit again to send it anyway.`;
+  emailWarning.hidden = false;
+  emailWarning.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function hidePlaceholderEmailWarning() {
+  if (emailWarning) emailWarning.hidden = true;
+}
+
+function showConfirmation(email) {
+  if (confirmationEmail) confirmationEmail.textContent = email || '';
+  if (form) form.hidden = true;
+  if (confirmationPanel) {
+    confirmationPanel.hidden = false;
+    confirmationPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function showBriefFormAgain() {
+  placeholderWarningEmail = '';
+  hidePlaceholderEmailWarning();
+  if (confirmationPanel) confirmationPanel.hidden = true;
+  if (!form) return;
+  form.hidden = false;
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (submitButton) {
+    submitButton.disabled = false;
+    submitButton.textContent = 'Request my free live site';
+  }
+  if (handoffCopy) {
+    handoffCopy.textContent = 'Your request goes straight to the automated build queue. We’ll email you right away to confirm we got it, then email you again when the live site is ready.';
+  }
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  form.querySelector('input[name="email"]')?.focus({ preventScroll: true });
+}
+
+confirmationResetButton?.addEventListener('click', showBriefFormAgain);
+
 function trackLeadIntent() {
   if (typeof window.gtag === 'function') {
     window.gtag('event', 'generate_lead', {
@@ -208,10 +266,130 @@ copyButton?.addEventListener('click', async () => {
   }
 });
 
+function prefillOfferFromLink() {
+  if (!form || !mailtoLink) return;
+  const offer = String(new URLSearchParams(window.location.search).get('offer') || '')
+    .replace(/[\u0000-\u001f<>]/g, '')
+    .trim()
+    .slice(0, 600);
+  if (!offer) return;
+  const offerField = form.querySelector('textarea[name="offer"]');
+  if (!offerField || offerField.value.trim()) return;
+  offerField.value = offer;
+  mailtoLink.href = buildMailto(new FormData(form));
+}
+
+prefillOfferFromLink();
+
+const sampleButton = document.querySelector('#buildSampleSite');
+const sampleStatus = document.querySelector('#sampleStatus');
+
+function setSampleStatus(message) {
+  if (sampleStatus) sampleStatus.textContent = message;
+}
+
+// A signed-in visitor's public key and alias, read from the Gun session
+// this browser already holds. Cosmetic only: the sample wears their name,
+// and claiming anything real still goes through the signed names flow.
+// Resolves {} for anonymous visitors, and never blocks for long.
+function gunIdentityHint() {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value || {});
+    };
+    let user = null;
+    try {
+      user = crmGun?.user?.();
+    } catch (_error) {
+      user = null;
+    }
+    if (!user) {
+      finish({});
+      return;
+    }
+    const readIdentity = () => {
+      const is = user.is;
+      return is?.pub ? { pub: String(is.pub), alias: String(is.alias || '') } : {};
+    };
+    const timer = window.setTimeout(() => finish(readIdentity()), 1500);
+    try {
+      user.recall({ sessionStorage: false }, () => {
+        window.clearTimeout(timer);
+        finish(readIdentity());
+      });
+    } catch (_error) {
+      window.clearTimeout(timer);
+      finish(readIdentity());
+    }
+  });
+}
+
+const identityHintPromise = gunIdentityHint();
+
+async function saveSampleTouchToCrm(sample) {
+  if (!touchLogRoot) return false;
+  const now = new Date().toISOString();
+  const touch = {
+    id: `touch-sample-site-${sample.name}-${Date.now()}`,
+    recordId: `lead-sample-site-${sample.name}`,
+    contactName: sample.businessName || sample.name,
+    contactEmail: '',
+    type: 'inbound',
+    channel: 'free-page',
+    source: 'one-click-sample',
+    summary: 'One-click sample site created from the free page.',
+    outcome: `Sample live at ${sample.url}`,
+    message: JSON.stringify({ name: sample.name, url: sample.url, trade: sample.trade }),
+    created: now,
+    updated: now
+  };
+  return putGun(touchLogRoot.get(touch.id), touch);
+}
+
+sampleButton?.addEventListener('click', async () => {
+  const originalLabel = sampleButton.textContent;
+  sampleButton.disabled = true;
+  sampleButton.textContent = 'Building your site…';
+  setSampleStatus('Building your sample site…');
+  try {
+    const identity = await identityHintPromise;
+    const response = await fetch('/api/samples/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(identity)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload?.url) {
+      throw Object.assign(new Error(payload?.error || `Sample builder returned ${response.status}`), { status: response.status });
+    }
+    await Promise.race([
+      Promise.allSettled([saveSampleTouchToCrm(payload), trackFirstPartyEvent('sample_site_created')]),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+    window.location.assign(payload.url);
+  } catch (error) {
+    setSampleStatus(error.status === 429
+      ? 'So many samples are being built right now. Give it a minute and tap again.'
+      : 'The sample builder hit a snag. Try again in a moment, or use the one-minute brief below.');
+    sampleButton.disabled = false;
+    sampleButton.textContent = originalLabel;
+  }
+});
+
 if (form && mailtoLink && handoffCopy) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const formData = new FormData(form);
+    const leadEmail = valueFor(formData, 'email', '');
+    if (looksLikePlaceholderEmail(leadEmail) && placeholderWarningEmail !== leadEmail) {
+      placeholderWarningEmail = leadEmail;
+      showPlaceholderEmailWarning(leadEmail);
+      return;
+    }
+    hidePlaceholderEmailWarning();
     const href = buildMailto(formData);
     const submitButton = form.querySelector('button[type="submit"]');
     mailtoLink.href = href;
@@ -230,6 +408,7 @@ if (form && mailtoLink && handoffCopy) {
       handoffCopy.textContent = 'Request received. Check your email for confirmation now. We’ll email you again when the live site is ready.';
       if (submitButton) submitButton.textContent = 'Request received';
       form.reset();
+      showConfirmation(leadEmail);
     } catch (error) {
       handoffCopy.textContent = error.status === 400 || error.status === 429
         ? error.message
@@ -240,5 +419,13 @@ if (form && mailtoLink && handoffCopy) {
 
   form.addEventListener('input', () => {
     mailtoLink.href = buildMailto(new FormData(form));
+  });
+
+  const emailInput = form.querySelector('input[name="email"]');
+  emailInput?.addEventListener('input', () => {
+    if (placeholderWarningEmail && emailInput.value.trim().toLowerCase() !== placeholderWarningEmail) {
+      placeholderWarningEmail = '';
+      hidePlaceholderEmailWarning();
+    }
   });
 }

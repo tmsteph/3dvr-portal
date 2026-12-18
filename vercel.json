@@ -429,6 +429,14 @@
       "destination": "/api/session?route=workboard-github"
     },
     {
+      "source": "/api/kb-notes",
+      "destination": "/api/session?route=kb-notes"
+    },
+    {
+      "source": "/api/kb-notes/:slug",
+      "destination": "/api/session?route=kb-notes&slug=:slug"
+    },
+    {
       "source": "/api/crm-check",
       "destination": "/api/session?route=crm-check"
     },
@@ -549,6 +557,36 @@
     {
       "source": "/video/index.html",
       "destination": "/portal.3dvr.tech/video/index.html"
+    },
+    {
+      "source": "/dictionary",
+      "has": [
+        {
+          "type": "host",
+          "value": "danny.3dvr.tech"
+        }
+      ],
+      "destination": "/danny/dictionary/index.html"
+    },
+    {
+      "source": "/dictionary/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "danny.3dvr.tech"
+        }
+      ],
+      "destination": "/danny/dictionary/:path*"
+    },
+    {
+      "source": "/dictionary/",
+      "has": [
+        {
+          "type": "host",
+          "value": "danny.3dvr.tech"
+        }
+      ],
+      "destination": "/danny/dictionary/index.html"
     }
   ],
   "redirects": [

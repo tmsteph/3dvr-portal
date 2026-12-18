@@ -58,6 +58,18 @@ Next phase zero tasks:
 
 ## Phase 1: 3DVR Subdomain Registry
 
+Implementation status (2026-11-29, Names v1): shipped in the portal as the
+`/names/` app backed by `src/names/` in the self-host server. Members check,
+claim, list, and release names with portal signed proofs (Gun SEA, scope
+`portal-names`); claims choose a portal-space page or a redirect target.
+The registry is a JSON file (NAMES_REGISTRY_PATH, defaulting to the
+production state dir), DNS A records are created through the Vercel API
+when VERCEL_API_TOKEN is configured (otherwise claims stay `pending`), and
+`/api/names/tls-ask` gates Caddy on-demand TLS to claimed names. Record
+shape follows the minimum below, with `ownerPub`/`ownerAlias` as the owner
+identity and `targetType` of `space` or `redirect`.
+
+
 Offer names like:
 
 ```text

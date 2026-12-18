@@ -1,0 +1,115 @@
+:root {
+  --cream: #f8f3e6;
+  --ink: #1c1a17;
+  --teal: #0e6b5c;
+  --teal-bright: #1b9e8f;
+  --muted: #55534e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--cream);
+  color: var(--ink);
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 3rem;
+  text-align: center;
+}
+
+.portrait img {
+  width: min(78vw, 300px);
+  height: auto;
+  border-radius: 14px;
+  border-bottom: 5px solid var(--teal-bright);
+  display: block;
+  margin: 0 auto;
+}
+
+.portrait { margin: 0 0 1.25rem; }
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--teal);
+  margin: 0 0 0.25rem;
+}
+
+h1 {
+  font-size: 2.6rem;
+  margin: 0 0 0.35rem;
+}
+
+.services {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 0 0 0.15rem;
+}
+
+.place {
+  color: var(--muted);
+  margin: 0 0 1.1rem;
+}
+
+.intro {
+  line-height: 1.55;
+  margin: 0 auto 1.5rem;
+  max-width: 28rem;
+}
+
+.btn {
+  display: inline-block;
+  background: var(--teal);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0.8rem 1.4rem;
+  border-radius: 999px;
+}
+
+.btn:hover, .btn:focus { background: var(--teal-bright); }
+
+.muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.offshoot {
+  margin-top: 2.5rem;
+  background: #f0e7cd;
+  border-radius: 14px;
+  padding: 1.25rem 1.25rem 0.75rem;
+}
+
+.offshoot h2 {
+  font-size: 1.3rem;
+  margin: 0 0 0.4rem;
+}
+
+.offshoot p {
+  line-height: 1.55;
+  margin: 0 auto 0.6rem;
+  max-width: 28rem;
+}
+
+.offshoot a {
+  color: var(--teal);
+  font-weight: 600;
+}
+
+footer {
+  margin-top: 2.5rem;
+  border-top: 1px solid #ddd3ba;
+  padding-top: 1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+footer a { color: var(--teal); }

@@ -45,7 +45,8 @@
     .composer input{min-width:0;min-height:44px;border:0;outline:0;border-radius:12px;background:transparent;color:#f5fbff;padding:9px 10px;font-size:16px}
     .composer input::placeholder{color:#728d98}
     .composer button,.control{min-height:44px;border:1px solid rgba(177,224,229,.22);border-radius:12px;background:rgba(21,42,52,.84);color:#f4ffff;font-weight:850;cursor:pointer;padding:9px 13px}
-    .composer button:hover,.composer button:focus-visible,.control:hover,.control:focus-visible{outline:none;border-color:#9de8dd}
+    .composer button:hover,.control:hover{border-color:#9de8dd}
+    .composer button:focus-visible,.control:focus-visible,.help button:focus-visible,.brand:focus-visible,a.pill:focus-visible,.composer input:focus-visible{outline:2px solid #9de8dd;outline-offset:2px}
     .composer button{background:rgba(41,91,86,.88)}
     .controls{pointer-events:auto;display:flex;flex-wrap:wrap;justify-content:center;gap:7px}
     .control{font-size:.72rem;color:#d7e8ec;background:rgba(7,16,24,.7);backdrop-filter:blur(10px)}
@@ -123,14 +124,14 @@
         <button class="control" id="dream-button" type="button" data-active="true" hidden>World dreams</button>
         <button class="control" id="breath-button" type="button" hidden>Breathe</button>
         <button class="control" id="phone-button" type="button" hidden>Phone look</button>
-        <button class="control" id="help-button" type="button">How to fly</button>
+        <button class="control" id="help-button" type="button" aria-expanded="false" aria-controls="help-panel">How to fly</button>
       </div>
     </div>
   </div>
 
   <div class="hint">W accelerate · S brake · A/D strafe · R/Ctrl vertical · Shift boost · Q/E barrel roll · Esc releases mouse</div>
 
-  <aside class="help" id="help-panel" hidden>
+  <aside class="help" id="help-panel" role="dialog" aria-label="How to fly" hidden>
     <strong>Fly first. Everything else is optional.</strong>
     <p><code>Click the world</code> to capture the mouse for first-person look. <code>Esc</code> releases it. <code>W</code> accelerates, <code>S</code> decelerates/brakes, <code>A/D</code> strafe, and mouse/arrows aim.</p>
     <p><code>Left click</code> fires the selected toy weapon. <code>1</code> pulse, <code>2</code> beam, <code>3</code> bomb. <code>Right click</code> always throws a bomb.</p>
@@ -139,6 +140,7 @@
     <p><b>Flight line:</b> get near the glowing ribbon and it gently attracts you toward the center instead of punishing small mistakes. Stay nearby for flow points, hit the wide gates, and shoot prism targets for bonuses.</p>
     <p>The world gently evolves when <b>World dreams</b> is on. Your changes persist on this device.</p>
     <p>Try commands like <code>forest</code>, <code>ocean</code>, <code>night</code>, <code>more crystals</code>, <code>more orbs</code>, <code>faster</code>, <code>calmer</code>, or <code>surprise me</code>.</p>
+    <p>Menus: <code>Tab</code> or the <code>arrow keys</code> move between the on-screen controls, <code>Enter</code> or <code>Space</code> presses the focused one, and <code>Esc</code> closes this panel.</p>
     <button id="close-help" type="button">Got it</button>
   </aside>
   <div class="toast" id="toast" aria-live="polite"></div>
@@ -1368,8 +1370,14 @@
       reticle.removeAttribute('data-breath');
     });
 
-    helpButton.addEventListener('click',() => { helpPanel.hidden = !helpPanel.hidden; });
-    closeHelpButton.addEventListener('click',() => { helpPanel.hidden = true; });
+    function setHelpOpen(open,returnFocus = false) {
+      helpPanel.hidden = !open;
+      helpButton.setAttribute('aria-expanded',String(open));
+      if (open) closeHelpButton.focus();
+      else if (returnFocus) helpButton.focus();
+    }
+    helpButton.addEventListener('click',() => setHelpOpen(helpPanel.hidden,true));
+    closeHelpButton.addEventListener('click',() => setHelpOpen(false,true));
 
     const keys = new Set();
     const controlMotion = {
@@ -1505,8 +1513,50 @@
       }
     });
 
+    function menuControlFor(element) {
+      if (!(element instanceof Element)) return null;
+      const control = element.closest('button, a[href], input, select, textarea, [tabindex]');
+      if (!control || control === promptInput || control === canvas) return null;
+      return control.closest('.hud, .help') ? control : null;
+    }
+
+    function visibleMenuControls() {
+      return [...document.querySelectorAll('.hud button, .hud a[href], .hud input, .help button')]
+        .filter(el => !el.hidden && !el.closest('[hidden]') && el.getClientRects().length);
+    }
+
+    function moveMenuFocus(current,step) {
+      const items = visibleMenuControls();
+      if (!items.length) return;
+      const index = items.indexOf(current);
+      const next = index === -1 ? items[0] : items[(index + step + items.length) % items.length];
+      next.focus();
+    }
+
+    // When a menu control has focus, its keys belong to the menu: arrows move
+    // between controls, Enter/Space activate natively, and Escape backs out.
+    // Returning true keeps the flight keys below from stealing them.
+    function handleMenuKeydown(event) {
+      const control = menuControlFor(event.target) || menuControlFor(document.activeElement);
+      if (!control) return false;
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        if (!helpPanel.hidden) setHelpOpen(false,true);
+        else control.blur();
+        return true;
+      }
+      if (event.code.startsWith('Arrow')) {
+        event.preventDefault();
+        moveMenuFocus(control,(event.code === 'ArrowRight' || event.code === 'ArrowDown') ? 1 : -1);
+        return true;
+      }
+      if (event.code === 'Enter' || event.code === 'Space') return true;
+      return false;
+    }
+
     addEventListener('keydown',event => {
       if (document.activeElement === promptInput) return;
+      if (handleMenuKeydown(event)) return;
       keys.add(event.code);
       if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(event.code)) event.preventDefault();
       if (event.code === 'Digit1') selectWeapon(0);

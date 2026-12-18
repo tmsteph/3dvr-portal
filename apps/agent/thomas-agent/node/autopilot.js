@@ -995,12 +995,22 @@ async function putGun(node, value) {
 }
 
 async function persistGunSummary(summary) {
+  const gunDb = require('./gun-db');
   const {
     autopilotRunsNode,
     autopilotStateNode,
     slugify,
-  } = require('./gun-db');
+  } = gunDb;
   const runKey = `${Date.now()}-${slugify(summary.combo?.location || 'no-location')}-${slugify(summary.combo?.category || 'no-category')}`;
+  // Peer gate (2026-12-11 Gun writer audit): a local put ack is not
+  // delivery. Fail loudly in-band instead of reporting a phantom persist.
+  try {
+    await gunDb.waitForPeer();
+  } catch (error) {
+    console.error(`Autopilot Gun persist skipped: ${error.message || error}`);
+    const failedAck = { ok: false, err: error.message || 'gun peer not connected' };
+    return { runKey, runsAck: failedAck, stateAck: failedAck };
+  }
   const runsAck = await putGun(autopilotRunsNode().get(runKey), summary);
   const stateAck = await putGun(autopilotStateNode(), {
     lastRunAt: summary.ranAt,
@@ -1017,6 +1027,17 @@ async function persistGunSummary(summary) {
     openAiCosts: summary.openAiCosts,
     codex: summary.codex,
   });
+  const outcome = await gunDb.verifyOnWire([
+    { path: gunDb.autopilotStatePath(), field: 'lastRunAt', equals: summary.ranAt },
+  ]).catch(() => ({ ok: false }));
+  if (!outcome.ok) {
+    console.error('Autopilot Gun persist could not be verified on the relay (cross-process read-back failed).');
+    return {
+      runKey,
+      runsAck,
+      stateAck: { ...stateAck, ok: false, err: 'autopilot state write not verified on the relay' },
+    };
+  }
   return { runKey, runsAck, stateAck };
 }
 

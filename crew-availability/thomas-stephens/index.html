@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thomas Stephens · A1 Audio Engineer | Crew Availability</title>
+  <meta name="description" content="Public availability for Thomas Stephens, a San Diego A1 audio engineer and AV tech: which days are available and which are booked, with role and venue.">
+  <link rel="canonical" href="https://portal.3dvr.tech/crew-availability/thomas-stephens/">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <main>
+    <a href="../">Crew Availability</a>
+    <p class="meta">Crew Availability · San Diego</p>
+    <p class="sample-name">Thomas Stephens · A1 Audio Engineer</p>
+    <p class="sample-sub">San Diego · Pacific time</p>
+
+    <div class="calendar-controls">
+      <button id="previous" type="button" aria-label="Previous month">‹</button>
+      <h3 id="month-label" aria-live="polite"></h3>
+      <button id="next" type="button" aria-label="Next month">›</button>
+    </div>
+    <table aria-labelledby="month-label">
+      <thead><tr>
+        <th scope="col"><abbr title="Sunday">Sun</abbr></th>
+        <th scope="col"><abbr title="Monday">Mon</abbr></th>
+        <th scope="col"><abbr title="Tuesday">Tue</abbr></th>
+        <th scope="col"><abbr title="Wednesday">Wed</abbr></th>
+        <th scope="col"><abbr title="Thursday">Thu</abbr></th>
+        <th scope="col"><abbr title="Friday">Fri</abbr></th>
+        <th scope="col"><abbr title="Saturday">Sat</abbr></th>
+      </tr></thead>
+      <tbody id="days"></tbody>
+    </table>
+    <ul class="legend" aria-label="Legend">
+      <li><span class="swatch offered"></span>Available</li>
+      <li><span class="swatch booked"></span>Booked</li>
+    </ul>
+    <p id="dates-status" class="muted">Unmarked days don’t indicate availability.</p>
+
+    <div id="openings" hidden>
+      <h2>Available dates</h2>
+      <ul id="openings-list"></ul>
+    </div>
+    <div id="booked" hidden>
+      <h2>Booked dates</h2>
+      <ul id="booked-list"></ul>
+    </div>
+
+    <p>
+      Tap a green date to email a hold request for that day, or send your show
+      dates, call times, venue, role, and offered rate to check.
+    </p>
+    <p><a class="btn" href="mailto:tmsteph1290@gmail.com?subject=AV%20hold%20request&amp;body=Hi%20Thomas%2C%0D%0A%0D%0AAre%20you%20available%20for%20this%20show%3F%0D%0A%0D%0ADates%20and%20call%20times%20%28with%20time%20zone%29%3A%0D%0AVenue%20and%20city%3A%0D%0ARole%3A%0D%0AOffered%20rate%3A%0D%0A%0D%0AThanks%21">Request a hold</a></p>
+    <p class="muted">A hold is not confirmed until he replies.</p>
+
+    <footer>
+      <p>This page runs on <a href="../">Crew Availability</a>, a 3DVR project built in the open.</p>
+      <p>3DVR · A useful place on the web for everyone.</p>
+    </footer>
+  </main>
+
+  <script src="./schedule.js" defer></script>
+</body>
+</html>

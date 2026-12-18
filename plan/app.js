@@ -48,12 +48,12 @@ function resolvedToday(plan = {}) {
   return {
     date: todayId,
     dayLabel: dayLabelForDate(todayId),
-    title: 'No plan entry for today',
-    when: 'Calendar availability not verified',
-    category: 'plan',
-    categoryLabel: 'Unverified',
-    sharedDetail: '',
-    detail: '',
+    title: 'Today is open',
+    when: '',
+    category: 'open',
+    categoryLabel: 'Open',
+    sharedDetail: 'Nothing on the plan for today. A clear day counts too: rest, family, or one small good thing.',
+    detail: 'Nothing on the plan for today. A clear day counts too: rest, family, or one small good thing.',
   };
 }
 
@@ -114,7 +114,7 @@ function renderMarkers(items = []) {
 
 function renderToday(today = {}) {
   text('today-date', today.dayLabel || today.dateLabel || '');
-  text('today-title', today.title || 'No plan entry for today');
+  text('today-title', today.title || 'Today is open');
   text('today-when', today.when || '');
   text('today-detail', detailFor(today));
   text('today-category', today.categoryLabel || today.category || '');

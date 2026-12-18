@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From fader 11 to an AI-assisted panel mix | 3DVR</title>
+<link rel="stylesheet" href="./styles.css">
+<style>.scroll,pre{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.55rem;border-bottom:1px solid currentColor}pre{padding:.7rem}</style>
+</head><body><div class="wrap"><header class="top"><a class="brand" href="../">3DVR</a><nav><a href="./">Field guide</a></nav></header>
+<main><article class="article">
+<h1>How we moved fader 11 on an Allen &amp; Heath Qu-16</h1>
+<p><strong>Field note · November 30, 2026</strong></p>
+<p>On an Allen &amp; Heath Qu-16, we set input 11’s main LR fader to unity from a Linux laptop and verified the position from the console. The audio stayed on the desk. The laptop used the rear Network port for control.</p>
+<h2>Addressing the channel and mix</h2>
+<p>A Python client opened a TCP connection to the Qu on port <code>51325</code> and sent an all-call SysEx state request. The console identified itself as a Qu-16 on MIDI channel 1 and streamed its parameter values. In that stream, input 11 is strip <code>0x2A</code>. MIDI channel 1 addresses the desk; the strip and mix fields identify which fader moves.</p>
+<p>The first read showed the fader at the bottom of its travel. We nudged it from MIDI value 0 to 3 and read back 3. Then we asked for <strong>0 dB</strong>. On the Qu’s fader curve, unity is <code>0x62</code> (98 decimal). Sending a data value of zero would have taken the fader back to −∞.</p>
+<h2>The 12-byte unity move</h2>
+<p>The Qu uses an NRPN (Non-Registered Parameter Number) carried in four MIDI Control Change messages. Each line below is one message, in transmission order.</p>
+<pre><code>B0 63 2A   NRPN MSB    Input strip 11
+B0 62 17   NRPN LSB    Fader level
+B0 06 62   Data MSB    0 dB (unity)
+B0 26 07   Data LSB    Main LR fader index</code></pre>
+<p>After sending the command, the client requested system state again and matched the strip, parameter, and LR index. The returned value was 98. That verifies the input’s LR fader setting. Preamp gain, channel mute, DCA gain and the LR master all matter separately when checking level at the PA.</p>
+<details><summary>Qu-16 state request and identity reply (hex)</summary>
+<pre><code>TX  F0 00 00 1A 50 11 01 00 7F 10 00 F7
+RX  F0 00 00 1A 50 11 01 00 00 11 01 01 63 F7</code></pre>
+<p><a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Allen &amp; Heath Qu MIDI Protocol, pp. 5 and 10</a></p></details>
+<section aria-labelledby="soundcheck">
+<h2 id="soundcheck">Run the Qu-16 soundcheck yourself</h2>
+<p>Use any Windows, macOS, or Linux computer with Python 3. For the hardware test, connect it to the same network as the Qu-16. You can do step 1 without a console. For the hardware steps, use a spare, unpatched input during rehearsal. Select the <strong>LR mix</strong> and the input layer on the Qu so you can watch the same fader the script addresses.</p>
+
+<h3>Use ChatGPT from front of house</h3>
+<p>On Windows or macOS, open the <a href="https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app">ChatGPT desktop app</a> on your show computer. Choose a session that can run local commands on that computer and reach the console over the show network. In our Linux test, Desktop Commander provided that access. You can give ChatGPT this prompt, substituting your desk IP and spare input:</p>
+<blockquote>Use the OpenShow Qu-16 tool from the download links below. Run its offline tests on this computer. Then read input 11’s main LR fader at 192.168.1.60 over the wired network. Tell me the raw value and wait for my next cue.</blockquote>
+<p>Paste the two file links below with the prompt. Once ChatGPT reports the starting value, you can say <em>“Set that spare fader to unity, read it back, and tell me the elapsed time.”</em> Finish with <em>“Restore the original value and verify it.”</em> If your ChatGPT session only offers a cloud terminal, use the local commands below.</p>
+<h3>1. Get the tool and check it offline</h3>
+<p>Save <a href="https://raw.githubusercontent.com/tmsteph/3dvr-portal/2717cae6ece018118b335b2f32d2b78e0dc56a97/show-control/open-show/audio/qu16/qu16.py" download>qu16.py</a> and <a href="https://raw.githubusercontent.com/tmsteph/3dvr-portal/2717cae6ece018118b335b2f32d2b78e0dc56a97/show-control/open-show/audio/qu16/test_qu16.py" download>test_qu16.py</a> in the same folder. If your browser displays the source, use Save As and keep the <code>.py</code> extension. Open PowerShell or Terminal in that folder.</p>
+<p>On Windows, run:</p><pre><code>py -3 -m unittest -v test_qu16</code></pre>
+<p>On macOS or Linux, run:</p><pre><code>python3 -m unittest -v test_qu16</code></pre>
+<p>Look for <code>Ran 2 tests</code> followed by <code>OK</code>. These tests check the MIDI encoding and simulated desk readback.</p>
+
+<h3>2. Connect to the desk and read a fader</h3>
+<p>Plug Ethernet into the Qu’s rear <strong>Network</strong> port. On the desk, open <strong>Setup → Control → Network</strong> and read the IP address and subnet mask. Give the computer’s wired adapter a different, unused address on that subnet. For example, for a desk at <code>192.168.1.60</code> with mask <code>255.255.255.0</code>, you could use <code>192.168.1.100/24</code> if it is free. If you changed a desk setting, tap <strong>Apply</strong>.</p>
+<p>Substitute your desk’s address and spare channel in every command below. The examples use <code>192.168.1.60</code> and input <code>11</code>.</p>
+<p>Windows PowerShell:</p><pre><code>py -3 qu16.py 192.168.1.60 11</code></pre>
+<p>macOS or Linux Terminal:</p><pre><code>python3 qu16.py 192.168.1.60 11</code></pre>
+<p>This command only reads. For example, <code>Input 11 LR: 0 MIDI</code> means the fader is at the bottom. <strong>Write down the raw value you get</strong> so you can restore it. If the connection times out, check the port, route, and desk address, then disconnect any other TCP MIDI client and retry the read.</p>
+
+<h3>3. Make one move, verify it, and restore</h3>
+<p>For a visible test, start with the spare fader below unity. This command takes that input’s main LR fader to the 0 dB mark:</p>
+<p>Windows PowerShell:</p><pre><code>py -3 qu16.py 192.168.1.60 11 --set-raw 98</code></pre>
+<p>macOS or Linux Terminal:</p><pre><code>python3 qu16.py 192.168.1.60 11 --set-raw 98</code></pre>
+<p>Look for <code>Target 98, desk 98</code> and watch the motor separately. The reported milliseconds run from sending the write through receiving a fresh console snapshot. To restore the fader, repeat the same write command with <code>98</code> replaced by the raw value you wrote down in step 2. Check that the desk reports that original value.</p>
+<p><a href="https://github.com/tmsteph/3dvr-portal/issues/3991">Add your soundcheck result</a> with the firmware, computer OS, before/target/readback values, elapsed milliseconds, and whether you saw the fader move. The <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">source and tests are on GitHub</a>.</p>
+</section>
+<section aria-labelledby="second-field-test">
+<h2 id="second-field-test">December 2 field test: from one fader to sixteen</h2>
+<p>We put the laptop and Qu-16 on an isolated wired AV network, leaving Wi-Fi for internet. DHCP wasn't providing the laptop a lease. Matching static addresses on the same subnet established the connection; a router gateway was not required for the local control path.</p>
+<p>First, the console responded to two ICMP packets with an average round-trip time of 0.74 ms. Then we sent one Qu MIDI state request, read the console's reply, checked the identity, and extracted the latest main LR fader position for each of the 16 input channels.</p>
+<pre><code>Qu-16 LR snapshot: 655.7 ms
+Input 01 LR: 0 MIDI
+...
+Input 16 LR: 0 MIDI</code></pre>
+<p>All sixteen inputs returned a known value of 0 on this particular test. These are fader positions, not meter levels or proof of silence at the PA. The roughly 0.66 second snapshot time measures the state request and reply parsing, not sustained update rate or motor travel. A missing parameter is reported as unknown, never as zero.</p>
+<h3>Read the entire input layer in one command</h3>
+<p>The updated <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">OpenShow Python tool</a> supports a read-only <code>--all</code> option. Use the address of your own desk:</p>
+<pre><code>python3 qu16.py 192.168.1.60 --all</code></pre>
+<p>The new offline fixture verifies that reading the input layer sends only one state request and handles missing inputs explicitly. We ran three unit tests successfully on the FOH laptop and then verified the same tool against the physical Qu-16. No live gain, mute, fader or routing setting was changed for this snapshot.</p>
+<p>Next, the goal is to integrate this actual readback into the OpenShow playback desk, beside video switcher and lighting adapters. We will verify each device separately before trying a coordinated cue.</p>
+</section>
+<section aria-labelledby="vegas-field-test">
+<h2 id="vegas-field-test">Vegas Mode: sixteen motorized faders dancing</h2>
+<p>Remember the console light shows from audio school? We tried a fader wave on a Qu-16 sitting on a workbench with no audio inputs or outputs connected. The script captured all sixteen starting LR positions, sent bounded, staggered MIDI moves, then restored and read back the starting values.</p>
+<p>The first three-second wave succeeded. A separate, slower two-minute bench demonstration also completed; every fader returned to raw MIDI 0. That was a lot of fun. It is not a live show test. A network failure may prevent restoration, so the operator must retain manual control.</p>
+<p>The <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/audio/qu16">rehearsal utility</a> defaults to simulation unless explicitly armed. The distributed version limits each run to five seconds. Use this only on a disconnected bench desk or isolated unpatched inputs; never start a fader show on a running production mix.</p>
+</section>
+<section aria-labelledby="two-board-cue">
+<h2 id="two-board-cue">One laptop, two physical consoles, one cue</h2>
+<p>Later in the same bench session we connected an Allen &amp; Heath Qu-16, Roland V-160HD, and Jands Stage CL to the wired show network. All three responded to network checks. The Roland's normal LAN authentication succeeded. Its firmware was 3.02, which accepted the legacy newline-terminated <code>VER;</code> and <code>RQH</code> queries instead of the newer basic command syntax.</p>
+<p>We read the Qu's 16 LR fader positions and 16 mute states, plus the Roland's program and preset selections. With the desks physically disconnected from audio, video and lighting outputs, we ran a staggered fader and mute-indicator chase while the Roland changed its preset. The 12-second and 20-second coordinated runs restored all 32 Qu settings and the Roland's original preset, with the program selection unchanged. In a separate isolated Roland test, six program/preset pairs were read back and the original program, preset and A/B state were verified afterward.</p>
+<p>The Jands responded to network traffic, but we received no ArtDMX frame and did not establish a control interface for its physical panel. We did not claim a successful lighting cue. That is the next integration, using a documented lighting endpoint and explicit fixture mapping.</p>
+<p>Try the bench utility from the <a href="https://github.com/tmsteph/3dvr-portal/tree/main/show-control/open-show/bench">OpenShow source</a>. It defaults to dry run, with no hardware connections. It is not intended for a live mix. The operator must retain manual control because a cable or console failure can prevent automatic restoration. Never run it on production outputs.</p>
+<p>References: <a href="https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf">Qu MIDI implementation</a>, <a href="https://support.roland.com/hc/en-us/articles/7816887053083-V-160HD-LAN-and-RS-232-Control-Tips">Roland LAN support</a>, and the <a href="https://static.roland.com/assets/media/pdf/V-160HD_Control_jpn04_W.pdf">V-160HD legacy parameter map</a>.</p>
+</section>
+<section aria-labelledby="four-surfaces">
+<h2 id="four-surfaces">Vegas Mode: adding the show computer</h2>
+<p>We repeated the twenty-second audio/video cue twice more, including once beside our original animated Windows holding screen. Each run reported eleven verified Roland preset selections and restored all 16 Qu LR faders, all 16 input mutes, and the Roland preset. The program remained unchanged.</p>
+<div class="scroll"><table><thead><tr><th>Device</th><th>Verified control</th><th>Not established</th></tr></thead><tbody>
+<tr><td>Allen &amp; Heath Qu-16</td><td>All 16 input LR positions and mutes; bounded fader and indicator chase; verified restoration.</td><td>Live automated mixing, gain/EQ and audio feedback.</td></tr>
+<tr><td>Roland V-160HD</td><td>Firmware, program and preset; six program/preset pairs; three internal test patterns; three PinP preview sizes. Original values restored after each separate trial.</td><td>Full parameter coverage and live switching acceptance.</td></tr>
+<tr><td>Jands Stage CL</td><td>Network reachability (0.77 ms average in a two-packet check).</td><td>ArtDMX reception and remote panel control. The documented network DMX feature is output, not an established input API.</td></tr>
+<tr><td>Windows show computer</td><td>Opened PowerPoint through an explicitly connected device session; launched a new original browser holding graphic with animated meters and rotating titles.</td><td>PowerPoint editing/slideshow automation was blocked by Office activation; VLC playback not verified.</td></tr>
+</tbody></table></div>
+<p>The Windows Ethernet adapter reported a 1 Gbps link but a self-assigned IPv4 address after DHCP failed. Linux resolved its MAC over the wired interface, although ping was unanswered. This demonstrates link-layer reachability, not an authenticated computer control service. Wi-Fi remains a separate internet path.</p>
+<p>Next steps: a lightweight, explicitly paired <a href="https://github.com/tmsteph/3dvr-portal/issues/3783">3DVR Companion</a> for a single laptop or a <a href="https://github.com/tmsteph/3dvr-portal/issues/4045">fleet of show nodes</a>, original <a href="https://github.com/tmsteph/3dvr-portal/issues/4046">playback and graphics</a>, <a href="https://github.com/tmsteph/3dvr-portal/issues/4048">opt-in camera and microphone feedback</a>, and a <a href="https://github.com/tmsteph/3dvr-portal/issues/4050">lighting universe monitor</a>. We will test these in rehearsal before allowing them on live outputs. The operator always retains manual control.</p>
+<p>Stage CL reference: <a href="https://hollywoodlights.com/wp-content/uploads/2025/01/StageCL-User-Manual-V3.0.pdf#page=62">manufacturer user manual, setup and networked DMX</a>.</p>
+</section>
+<h2 id="mixing-a-panel">Could an AI mix a panel?</h2>
+<p>Imagine a moderator saying, “Sam, take this one.” The camera is still on the moderator when Sam starts answering. Could the system bring up Sam’s mic in time for the audience to hear the first word?</p>
+<p>We’d start with a recorded panel. Time-align the isolated mic tracks, stereo program return, stage-wide camera, and console state. Use the input list to map each speaker to a channel. Let it suggest fader moves. Then listen to its mix alongside the engineer’s. Did we hear Sam’s whole answer? Did the system open the wrong mic when someone applauded?</p>
+<p>If that goes well, we’d try it at rehearsal. The engineer would choose which faders the laptop could move and could take any of them back by hand. To try a different mixer, we’d first repeat the channel 11 test using that desk’s own control messages.</p>
+<p>That’s one step toward <a href="https://github.com/tmsteph/open-show">OpenShow</a>. The idea is to give the operator one laptop at front of house. For a walk-on, one rehearsed cue could fade the music, take the wide shot, and bring up the stage lights. The operator could call that cue with a button, a few typed words, or their voice.</p>
+<details>
+  <summary>Follow the work on GitHub</summary>
+  <ul>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3971">Connect to the Qu-16</a> and <a href="https://github.com/tmsteph/3dvr-portal/issues/3972">verify a fader move</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3973">Try a second mixer</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3974">Sync the microphones and camera</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3975">Suggest cues and support manual control</a></li>
+    <li><a href="https://github.com/tmsteph/3dvr-portal/issues/3976">Rehearse a panel mix</a></li>
+    <li><a href="https://github.com/tmsteph/open-show/issues/24">Rehearse a cue across audio, video, and lighting</a></li>
+  </ul>
+</details>
+</article></main></div></body></html>

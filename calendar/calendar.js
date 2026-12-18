@@ -2383,7 +2383,7 @@ function importRemoteEvents(provider, events = []) {
 async function importUpcomingScheduleFromProvider(provider, anchorDate = new Date()) {
   if (!PROVIDERS[provider]) return { added: 0, updated: 0, total: 0 };
   const connection = await getFreshConnectionOrWarn(provider, { silent: true });
-  if (!connection) return { added: 0, updated: 0, total: 0 };
+  if (!connection) throw new Error(`${PROVIDERS[provider].label} is not ready to sync.`);
   const monthStart = startOfMonth(anchorDate instanceof Date ? anchorDate : new Date());
   const windowEnd = new Date(monthStart);
   windowEnd.setMonth(windowEnd.getMonth() + 3);
@@ -2411,20 +2411,39 @@ async function importUpcomingScheduleFromProvider(provider, anchorDate = new Dat
   }
 }
 
-async function refreshConnectedProviderCalendars() {
-  if (isSharedCalendar()) return;
+let providerRefreshInFlight = null;
+
+function refreshConnectedProviderCalendars() {
+  if (isSharedCalendar()) return Promise.resolve();
+  if (providerRefreshInFlight) return providerRefreshInFlight;
+
+  const status = document.querySelector('[data-schedule-refresh-status]');
+  const button = document.querySelector('[data-action="refresh-connected-schedule"]');
   const providers = Array.from(state.connections.keys()).filter(provider => PROVIDERS[provider]);
-  if (!providers.length) return;
-  const results = await Promise.allSettled(
-    providers.map(provider => importUpcomingScheduleFromProvider(provider))
-  );
-  const imported = results.reduce((total, result) => {
-    if (result.status !== 'fulfilled') return total;
-    return total + (result.value?.total || 0);
-  }, 0);
-  if (imported) {
-    showLog(`Synced ${imported} upcoming calendar event${imported === 1 ? '' : 's'}.`, 'success');
+  if (!providers.length) {
+    if (status) status.textContent = 'No calendar connection on this browser. Connect a provider to refresh; blank dates are not confirmed availability.';
+    return Promise.resolve();
   }
+  if (status) status.textContent = 'Refreshing connected calendars…';
+  if (button) button.disabled = true;
+  providerRefreshInFlight = Promise.allSettled(
+    providers.map(provider => importUpcomingScheduleFromProvider(provider))
+  ).then(results => {
+    const successes = results.filter(result => result.status === 'fulfilled');
+    const imported = successes.reduce((total, result) => total + (result.value?.total || 0), 0);
+    const failed = providers.filter((_, index) => results[index].status !== 'fulfilled')
+      .map(provider => PROVIDERS[provider].label);
+    const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const detail = failed.length
+      ? `Refresh incomplete at ${time}: ${failed.join(', ')} could not sync. Cached events may be stale.`
+      : `Refreshed at ${time}: ${imported} event${imported === 1 ? '' : 's'} loaded or checked. Blank dates are not confirmed availability.`;
+    if (status) status.textContent = detail;
+    showLog(detail, failed.length ? 'error' : 'success');
+  }).finally(() => {
+    providerRefreshInFlight = null;
+    if (button) button.disabled = false;
+  });
+  return providerRefreshInFlight;
 }
 
 async function refreshUntitledImportedEvents() {
@@ -3223,14 +3242,7 @@ function consumePendingOauthResult() {
     const provider = result.provider === 'microsoft' ? 'outlook' : 'google';
     const providerName = provider === 'outlook' ? 'Outlook' : 'Google';
     showLog(`${providerName} connected. Importing your upcoming schedule…`, 'success');
-    importUpcomingScheduleFromProvider(provider)
-      .then(imported => {
-        const count = imported?.total || 0;
-        showLog(count
-          ? `${providerName} connected and ${count} upcoming event${count === 1 ? '' : 's'} loaded.`
-          : `${providerName} connected. Your upcoming schedule is already up to date.`, 'success');
-      })
-      .catch(err => showLog(`${providerName} connected, but the first calendar import failed: ${err.message || 'Unknown error.'}`, 'error'));
+    refreshConnectedProviderCalendars().catch(err => showLog(`${providerName} connected, but calendar refresh failed: ${err.message || 'Unknown error.'}`, 'error'));
   }
   return true;
 }
@@ -3488,6 +3500,15 @@ function bindEvents() {
   document
     .querySelectorAll('button[data-action="oauth-connect"][data-provider]')
     .forEach(button => button.addEventListener('click', handleOauthConnect));
+
+  const scheduleRefreshButton = document.querySelector('[data-action="refresh-connected-schedule"]');
+  if (scheduleRefreshButton) {
+    scheduleRefreshButton.addEventListener('click', () => {
+      if (isSharedCalendar()) return;
+      hydrateState();
+      refreshConnectedProviderCalendars().catch(err => showLog(err.message || 'Calendar refresh failed.', 'error'));
+    });
+  }
 
   if (syncForm) {
     const fetchButton = syncForm.querySelector('[data-action="fetch-events"]');

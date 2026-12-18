@@ -125,6 +125,8 @@ function createNavbar() {
     localStorage.removeItem('alias');
     localStorage.removeItem('username');
     localStorage.removeItem('password');
+    localStorage.removeItem('gunAlias');
+    localStorage.removeItem('gunPassword');
     localStorage.removeItem('guest');
     localStorage.removeItem('guestId');
     localStorage.removeItem('guestDisplayName');

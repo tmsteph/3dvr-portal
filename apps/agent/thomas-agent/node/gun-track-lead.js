@@ -1,4 +1,4 @@
-const { leadsNode, slugify } = require('./gun-db');
+const { leadsNode, slugify, waitForPeer, verifyOnWire, leadPath } = require('./gun-db');
 
 const [status, name] = process.argv.slice(2);
 
@@ -15,30 +15,55 @@ if (!allowed.has(status)) {
 
 const id = slugify(name);
 
-leadsNode().get(id).once((existing) => {
+const hardTimeout = setTimeout(() => {
+  console.error('Timed out updating lead');
+  process.exit(1);
+}, 30000);
+
+function fail(error) {
+  console.error(`Failed to update lead: ${error.message || error}`);
+  clearTimeout(hardTimeout);
+  process.exit(1);
+}
+
+(async () => {
+  // Peer gate first (2026-12-11 Gun writer audit): without a connected
+  // relay peer, the read below would answer from the local graph only and
+  // the write would be a phantom write reported as success.
+  await waitForPeer();
+
+  const existing = await new Promise((resolve) => {
+    leadsNode().get(id).once((data) => resolve(data));
+  });
   if (!existing || !existing.name) {
     console.error(`Lead not found: ${name} (${id})`);
+    clearTimeout(hardTimeout);
     process.exit(1);
   }
 
-  leadsNode().get(id).put(
-    {
-      ...existing,
-      status,
-      updatedAt: Date.now(),
-    },
-    (ack) => {
-      if (ack.err) {
-        console.error('Failed to update lead:', ack.err);
-        process.exit(1);
+  const updatedAt = Date.now();
+  await new Promise((resolve, reject) => {
+    leadsNode().get(id).put(
+      {
+        ...existing,
+        status,
+        updatedAt,
+      },
+      (ack) => {
+        if (ack && ack.err) reject(new Error(ack.err));
+        else resolve(ack || {});
       }
-      console.log(`Updated lead: ${name} -> ${status}`);
-      process.exit(0);
-    }
-  );
-});
+    );
+  });
 
-setTimeout(() => {
-  console.error('Timed out updating lead');
-  process.exit(1);
-}, 8000);
+  const outcome = await verifyOnWire([
+    { path: leadPath(id), field: 'status', equals: status },
+    { path: leadPath(id), field: 'updatedAt', equals: updatedAt },
+  ]);
+  if (!outcome.ok) {
+    throw new Error(`lead update for ${id} was not verified on the relay (cross-process read-back failed)`);
+  }
+  console.log(`Updated lead: ${name} -> ${status}`);
+  clearTimeout(hardTimeout);
+  process.exit(0);
+})().catch(fail);

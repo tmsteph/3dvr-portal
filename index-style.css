@@ -1,4 +1,6 @@
 body.landing {
+  background: #0a0f16;
+  background: var(--backdrop-dark, #0a0f16);
   display: flex;
   justify-content: center;
   align-items: stretch;
@@ -17,7 +19,7 @@ body.landing {
   padding: 2rem;
   background:
     radial-gradient(circle at 50% 38%, rgba(37, 99, 235, 0.24), transparent 30rem),
-    #07111f;
+    #0a0f16;
   color: #f8fafc;
   transition: opacity 280ms ease, visibility 280ms ease;
 }

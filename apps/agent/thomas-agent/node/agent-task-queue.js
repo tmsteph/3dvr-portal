@@ -148,6 +148,9 @@ function normalizeTaskRecord(record = {}) {
     requestedBy: normalizeText(record.requestedBy) || 'cli',
     resultSummary: normalizeText(record.resultSummary),
     ...(String(record.id || '').startsWith('operator-http-') ? {
+      // Keep claim and completion evidence when normalizing the terminal row.
+      ...(record.startedAt ? { startedAt: normalizeText(record.startedAt) } : {}),
+      ...(record.completedAt ? { completedAt: normalizeText(record.completedAt) } : {}),
       resultText: String(record.resultText || '').slice(0, 24000),
       resultSummaryTruncated: record.resultSummaryTruncated === true,
       resultTruncated: record.resultTruncated === true,
@@ -394,6 +397,21 @@ async function runQueuedTask(record, options = {}) {
   }
   try {
     let result;
+    // A health namespace must never fall through to paid/model execution,
+    // even if a row changes between worker selection and the atomic claim.
+    if (claimed.id?.startsWith('operator-http-health-') && (
+      claimed.backend !== 'health' || claimed.task !== 'operator-health-v1'
+      || claimed.queueSource !== 'operator-http' || claimed.unsafe
+      || claimed.tenantAlias !== 'operator-owner' || claimed.approvalStatus !== 'not_required'
+      || claimed.requiredCapabilities || claimed.maxRuntimeMs !== 1000
+    )) throw new Error('Invalid fixed Operator health diagnostic.');
+    // Normal signed tasks must also retain the authoritative SQLite source
+    // after claim. A stale selection must not execute a replaced row.
+    if (claimed.id?.startsWith('operator-http-') && !claimed.id.startsWith('operator-http-health-')
+      && (claimed.queueSource !== 'operator-http' || claimed.backend !== 'codex' || claimed.unsafe
+        || !canWorkerRunTask(claimed, options).ok)) {
+      throw new Error('Invalid signed Operator task after claim.');
+    }
     if (normalizeText(claimed.backend).toLowerCase() === 'health') {
       result = {
         ok: true,

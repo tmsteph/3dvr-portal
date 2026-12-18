@@ -43,7 +43,7 @@ const bootDetail = document.getElementById('boot-detail')
 
 const PLAN_LABELS = {
   free: 'Free plan',
-  starter: 'Family & Friends',
+  starter: 'Member',
   pro: 'Founder Plan',
   builder: 'Builder Plan',
   embedded: 'Embedded Plan',

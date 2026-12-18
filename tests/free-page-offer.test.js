@@ -10,9 +10,15 @@ const launchHtml = await readFile(new URL('../new-business-launch/index.html', i
 const templateHtml = await readFile(new URL('../free-sites/_template.html', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../free-page/styles.css', import.meta.url), 'utf8');
 const previewStyles = await readFile(new URL('../free-page/preview/styles.css', import.meta.url), 'utf8');
+const demoStyles = await readFile(new URL('../free-page/demo/demo.css', import.meta.url), 'utf8');
+const demoPages = {
+  'food-truck': await readFile(new URL('../free-page/demo/food-truck.html', import.meta.url), 'utf8'),
+  barber: await readFile(new URL('../free-page/demo/barber.html', import.meta.url), 'utf8'),
+  cleaning: await readFile(new URL('../free-page/demo/cleaning.html', import.meta.url), 'utf8')
+};
 
 test('free page offer promises a real free live website', () => {
-  assert.match(html, /Get a simple website live for free/);
+  assert.match(html, /Get a free one-page website/);
   assert.match(html, /publish it on a 3DVR-hosted address/);
   assert.match(html, /email you the live link/);
   assert.match(html, /Request my free live site/);
@@ -98,4 +104,112 @@ test('free page brief submits directly into the live-site build queue with email
   assert.match(script, /Lead captured for automated build and email delivery/);
   assert.match(html, /Submit once\. We’ll return with the live site/);
   assert.match(html, /name="website"[^>]*hidden/);
+});
+
+test('free page offers one-click sample sites before the brief form', () => {
+  assert.match(html, /id="demo"/);
+  assert.match(html, /See one first/);
+  assert.match(html, /Sample · Food truck/);
+  assert.match(html, /Sample · Barber shop/);
+  assert.match(html, /Sample · Home cleaning/);
+  assert.match(html, /href="\.\/demo\/food-truck\.html"/);
+  assert.match(html, /href="\.\/demo\/barber\.html"/);
+  assert.match(html, /href="\.\/demo\/cleaning\.html"/);
+  assert.ok(
+    html.indexOf('id="demo"') < html.indexOf('id="brief"'),
+    'demo section must come before the brief form in reading order'
+  );
+  assert.match(styles, /\.demo-open/);
+});
+
+test('sample demo sites are complete, noindex, clearly samples, and hand back to a prefilled brief', () => {
+  const expectations = {
+    'food-truck': { name: /Sol Taco Truck/, offer: /I run a food truck/ },
+    barber: { name: /North Park Barber Co\./, offer: /I run a barber shop/ },
+    cleaning: { name: /BrightNest Home Cleaning/, offer: /I run a home cleaning service/ }
+  };
+  for (const [slug, demoHtml] of Object.entries(demoPages)) {
+    const expected = expectations[slug];
+    assert.match(demoHtml, /noindex,nofollow/, `${slug} must be noindex`);
+    assert.match(demoHtml, /Sample website/, `${slug} must be marked as a sample`);
+    assert.match(demoHtml, /invented for demonstration/, `${slug} must say its details are invented`);
+    assert.match(demoHtml, expected.name, `${slug} must show its sample business name`);
+    assert.match(demoHtml, /Hours/, `${slug} must show hours`);
+    assert.match(demoHtml, /href="tel:\+1/, `${slug} must have a working call action`);
+    assert.match(demoHtml, /Get yours free/, `${slug} must offer the free-site call to action`);
+    const cta = demoHtml.match(/href="\.\.\/\?offer=([^"#]+)#brief"/);
+    assert.ok(cta, `${slug} must link back to the brief with an offer prefill`);
+    assert.match(decodeURIComponent(cta[1]), expected.offer, `${slug} prefill must describe its business type`);
+  }
+  assert.match(demoStyles, /\.sample-bar/);
+  assert.match(demoStyles, /overflow-x:\s*clip/);
+  assert.match(script, /prefillOfferFromLink/);
+  assert.match(script, /URLSearchParams\(window\.location\.search\)\.get\('offer'\)/);
+});
+
+test('free page leads with the samples and links them from inside the brief', () => {
+  assert.match(html, /Get a free one-page website/);
+  assert.match(html, /Tap a sample, see a finished site/);
+  assert.match(html, /class="hero-samples"/);
+  assert.ok(
+    html.indexOf('id="demo"') < html.indexOf('id="how"'),
+    'samples must sit in the hero, before the how-it-works section'
+  );
+  assert.match(html, /Not sure what to write\? Start from a sample/);
+  assert.match(styles, /\.hero-samples/);
+  assert.match(styles, /\.sample-strip/);
+});
+
+test("free page states the expanded free plan and the member lane honestly", () => {
+  assert.match(html, /id="plans"/);
+  assert.match(html, /Free forever\. Member when you want more\./);
+  assert.match(html, /Claim your name/);
+  assert.match(html, /you\.3dvr\.tech/);
+  assert.match(html, /Download your sample site and host it anywhere/);
+  assert.match(html, /A Portal account with the basic apps/);
+  assert.ok(html.includes('Member · $5/mo'));
+  assert.match(html, /mailbox at yourname@3dvr\.tech, included with the plan and set up on request/);
+  assert.match(html, /Point your name at your own hosting, set up with you on request/);
+  assert.match(html, /no sample banner/);
+});
+
+test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
+  assert.match(html, /id="freePageConfirmation"[^>]*hidden/);
+  assert.match(html, /confirm-heading">Request received/);
+  assert.match(html, /Check your email for a confirmation now/);
+  assert.match(html, /live link as soon as your site is ready/);
+  assert.match(script, /freePageConfirmation/);
+  assert.match(script, /function showConfirmation\(email\)/);
+  assert.match(script, /showConfirmation\(leadEmail\);/);
+  assert.match(styles, /\.confirm-card/);
+  assert.match(styles, /\.confirm-card\[hidden\]/);
+});
+
+test('free page confirmation echoes the delivery email and offers a wrong-email path', () => {
+  assert.match(html, /id="confirmationEmail"/);
+  assert.match(html, /We’ll send your live link to/);
+  assert.match(html, /id="confirmationReset"/);
+  assert.match(html, /Wrong email\? Submit again/);
+  assert.match(script, /confirmationReset/);
+  assert.match(script, /showBriefFormAgain/);
+  assert.match(script, /confirmationEmail\.textContent = email/);
+  assert.match(styles, /\.confirm-email/);
+});
+
+test('free page warns on placeholder emails without hard-blocking the submit', () => {
+  assert.match(html, /id="emailWarning"/);
+  assert.match(script, /function looksLikePlaceholderEmail/);
+  assert.match(script, /example\\\./);
+  assert.match(script, /showPlaceholderEmailWarning/);
+  assert.match(script, /tap submit again to send it anyway/);
+  assert.match(script, /placeholderWarningEmail !== leadEmail/);
+  assert.match(styles, /\.email-warning/);
+});
+
+test('free page signup stores tags as a comma-separated string, never an array', () => {
+  // Gun rejects raw arrays in a put ("Invalid data: Array") and the CRM
+  // reads tags as a comma-separated string. Same bug as crew-availability
+  // (PR #4019); pin the format down so it cannot regress silently.
+  assert.match(script, /tags: 'free-site, inbound, automated-build'/);
+  assert.doesNotMatch(script, /tags: \[/);
 });

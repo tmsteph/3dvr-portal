@@ -125,6 +125,28 @@ test('Prism Wing ships as a focused gentle-cruise arcade flight experience', asy
   assert.match(page, /gently attracts you toward the center/);
 });
 
+test('Prism Wing menus are fully keyboard navigable', async () => {
+  const page = await read('living-world/index.html');
+
+  // The flight key handler must hand Enter, Space, arrows, and Escape back
+  // to a focused menu control instead of stealing them for the game.
+  assert.match(page, /function handleMenuKeydown\(event\)/);
+  assert.match(page, /if \(handleMenuKeydown\(event\)\) return;/);
+  assert.match(page, /function menuControlFor\(element\)/);
+  assert.match(page, /function moveMenuFocus\(current,step\)/);
+  assert.match(page, /event\.code === 'Enter' \|\| event\.code === 'Space'\) return true;/);
+  // Help panel behaves like a dialog: focus moves in on open and returns
+  // to the help button on close.
+  assert.match(page, /id="help-button"[^>]*aria-expanded="false"[^>]*aria-controls="help-panel"/);
+  assert.match(page, /id="help-panel"[^>]*role="dialog"/);
+  assert.match(page, /function setHelpOpen\(open,returnFocus = false\)/);
+  assert.match(page, /closeHelpButton\.focus\(\)/);
+  assert.match(page, /helpButton\.focus\(\)/);
+  // Keyboard focus is clearly visible on every menu control.
+  assert.match(page, /:focus-visible\{outline:2px solid #9de8dd;outline-offset:2px\}/);
+  assert.match(page, /<code>Tab<\/code> or the <code>arrow keys<\/code> move between the on-screen controls/);
+});
+
 test('Prism Wing and split game prototypes are discoverable', async () => {
   const [labs, search] = await Promise.all([
     read('labs/index.html'),

@@ -6,7 +6,7 @@
   <title>Billing Center | 3DVR Portal</title>
   <meta
     name="description"
-    content="Manage 3DVR subscriptions, switch plans without double-subscribing, and keep billing tied to your portal account."
+    content="3DVR plans and billing: Free ($0), Member ($5/mo), Founder ($20/mo), Builder ($50/mo), Embedded ($200/mo). Manage your subscription, switch plans without double-subscribing, and keep billing tied to your portal account."
   >
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -139,6 +139,41 @@
       </div>
 
       <div class="plan-grid">
+        <article class="plan-card" data-plan-card="free">
+          <p class="plan-card__eyebrow">Free</p>
+          <h3>Starter access</h3>
+          <p class="plan-card__price">$0</p>
+          <p class="plan-card__copy">
+            Your name, a one-page website, and the portal apps. Free forever, without a card.
+          </p>
+          <ul class="plan-card__list">
+            <li>Claim your name (you.3dvr.tech)</li>
+            <li>One-page website + one-click sample builder</li>
+            <li>Download your site and host it anywhere</li>
+            <li>Portal account with the basic apps</li>
+            <li>No credit card required</li>
+          </ul>
+          <a class="button button--ghost plan-card__action" href="../free-trial.html">Start free in portal</a>
+        </article>
+
+        <article class="plan-card" data-plan-card="starter">
+          <p class="plan-card__eyebrow">Member</p>
+          <h3>Support the project</h3>
+          <p class="plan-card__price">$5<span>/mo</span></p>
+          <p class="plan-card__copy">
+            Everything in Free, plus a mailbox on your name and your name pointed where you want it.
+          </p>
+          <ul class="plan-card__list">
+            <li>Everything in Free</li>
+            <li>Mailbox at yourname@3dvr.tech (set up on request)</li>
+            <li>Point your name at your own hosting</li>
+            <li>Light monthly support</li>
+          </ul>
+          <button class="button button--primary plan-card__action" data-plan-action="starter" type="button">
+            Choose $5
+          </button>
+        </article>
+
         <article class="plan-card" data-plan-card="pro">
           <p class="plan-card__eyebrow">Founder</p>
           <h3>Build with us</h3>
@@ -154,38 +189,6 @@
           <button class="button button--primary plan-card__action" data-plan-action="pro" type="button">
             Choose $20
           </button>
-        </article>
-
-        <article class="plan-card" data-plan-card="starter">
-          <p class="plan-card__eyebrow">Family &amp; Friends</p>
-          <h3>Supporter tier</h3>
-          <p class="plan-card__price">$5<span>/mo</span></p>
-          <p class="plan-card__copy">
-            Keep your project warm with light monthly support, previews, and a cleaner upgrade path later.
-          </p>
-          <ul class="plan-card__list">
-            <li>All free features</li>
-            <li>Light monthly support</li>
-            <li>Safe future upgrades</li>
-          </ul>
-          <button class="button button--primary plan-card__action" data-plan-action="starter" type="button">
-            Choose $5
-          </button>
-        </article>
-
-        <article class="plan-card" data-plan-card="free">
-          <p class="plan-card__eyebrow">Free</p>
-          <h3>Starter access</h3>
-          <p class="plan-card__price">$0</p>
-          <p class="plan-card__copy">
-            Find your passions, organize your life, and get into the portal without a card.
-          </p>
-          <ul class="plan-card__list">
-            <li>Portal entry point</li>
-            <li>Public docs and experiments</li>
-            <li>No credit card required</li>
-          </ul>
-          <a class="button button--ghost plan-card__action" href="../free-trial.html">Start free in portal</a>
         </article>
 
         <article class="plan-card" data-plan-card="builder">
@@ -230,6 +233,7 @@
             Choose $200
           </button>
         </article>
+      
       </div>
     </section>
 

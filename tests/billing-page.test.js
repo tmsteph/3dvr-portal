@@ -36,7 +36,7 @@ describe('billing center', () => {
     assert.match(html, /Cancel renewal/);
     assert.match(html, /Cancel renewal opens Stripe's cancellation\s+confirmation/);
     assert.match(html, /You do not need to choose a free plan first/);
-    assert.match(html, /Find your passions, organize your life, and get into the portal without a card\./);
+    assert.match(html, /Your name, a one-page website, and the portal apps\. Free forever, without a card\./);
     assert.match(html, /data-plan-action="starter"/);
     assert.match(html, /data-plan-action="pro"/);
     assert.match(html, /data-plan-action="builder"/);
@@ -70,9 +70,9 @@ describe('billing center', () => {
     assert.ok(proIndex !== -1, 'Pro plan card should be present');
     assert.ok(starterIndex !== -1, 'Starter plan card should be present');
     assert.ok(freeIndex !== -1, 'Free plan card should be present');
-    assert.ok(proIndex < starterIndex, 'Pro should render before Starter');
-    assert.ok(starterIndex < freeIndex, 'Starter should render before Free');
-    assert.ok(freeIndex < builderIndex, 'Free should render before Builder');
+    assert.ok(freeIndex < starterIndex, 'Free should render before Starter');
+    assert.ok(starterIndex < proIndex, 'Starter should render before Pro');
+    assert.ok(proIndex < builderIndex, 'Pro should render before Builder');
     assert.ok(builderIndex < embeddedIndex || embeddedIndex === -1, 'Builder should render before Embedded');
   });
 

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Money | 3DVR Portal</title>
+  <meta name="description" content="Thomas's private finance dashboard: balances, cushion, income, fixed costs and recent spending. Visible only to his signed-in portal account.">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="../styles/global.css">
+  <link rel="stylesheet" href="./dashboard.css">
+  <meta name="theme-color" content="#0b1017">
+</head>
+<body>
+  <main class="fin-wrap">
+    <header class="fin-head">
+      <a class="fin-back" href="/os/">← Apps</a>
+      <h1>Money</h1>
+      <p class="fin-sub">Your finances at a glance. Only your signed-in portal account can load the numbers.</p>
+      <p class="fin-asof" id="asof" hidden>Data as of <span id="asof-time"></span></p>
+    </header>
+
+    <section class="fin-card fin-state" id="state-loading">
+      <p>Loading your numbers…</p>
+    </section>
+
+    <section class="fin-card fin-state" id="state-signedout" hidden>
+      <h2>Sign in to see this page</h2>
+      <p>This dashboard holds private financial data, so it only loads for your own portal account.</p>
+      <p><a class="fin-button" href="https://portal.3dvr.tech/">Sign in to the portal</a></p>
+      <p class="fin-note">Signed in already? Give it a few seconds and reload — the sign-in sometimes needs a moment to restore.</p>
+    </section>
+
+    <section class="fin-card fin-state" id="state-error" hidden>
+      <h2>Something went wrong</h2>
+      <p id="error-message">The numbers could not be loaded.</p>
+      <p><button class="fin-button" id="retry" type="button">Try again</button></p>
+    </section>
+
+    <div id="dashboard" hidden>
+      <section class="fin-card" aria-labelledby="balances-title">
+        <h2 id="balances-title">Balances</h2>
+        <div class="fin-balances" id="balances"></div>
+      </section>
+
+      <section class="fin-card" aria-labelledby="cushion-title">
+        <h2 id="cushion-title">Cushion</h2>
+        <p class="fin-cushion-line" id="cushion-line"></p>
+        <div class="fin-bar" role="img" id="cushion-bar">
+          <div class="fin-bar-confirmed" id="cushion-confirmed"></div>
+          <div class="fin-bar-planned" id="cushion-planned"></div>
+        </div>
+        <ul class="fin-list" id="cushion-entries"></ul>
+      </section>
+
+      <section class="fin-card" aria-labelledby="income-title">
+        <h2 id="income-title">Income</h2>
+        <h3>Recent Encore paychecks</h3>
+        <ul class="fin-list" id="deposits"></ul>
+        <h3>Coming checks <span class="fin-tag">estimates</span></h3>
+        <ul class="fin-list" id="next-checks"></ul>
+        <p class="fin-line" id="mrr"></p>
+      </section>
+
+      <section class="fin-card" aria-labelledby="fixed-title">
+        <h2 id="fixed-title">Fixed costs</h2>
+        <p class="fin-line" id="fixed-total"></p>
+        <ul class="fin-list" id="fixed-items"></ul>
+        <h3>Due in the next 14 days</h3>
+        <ul class="fin-list" id="upcoming"></ul>
+      </section>
+
+      <section class="fin-card" aria-labelledby="spending-title">
+        <h2 id="spending-title">Recent spending</h2>
+        <p class="fin-line" id="spending-line"></p>
+        <ul class="fin-list" id="spending-cats"></ul>
+      </section>
+
+      <footer class="fin-foot">
+        <p id="gap-note"></p>
+        <p>Refreshed daily with the morning brief. Balances are your bank's last reported figures and can lag a little.</p>
+      </footer>
+    </div>
+  </main>
+  <script type="module" src="./dashboard.js"></script>
+</body>
+</html>
