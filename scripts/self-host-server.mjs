@@ -11,6 +11,7 @@ import githubPublishHandler from '../api/github-publish.js';
 import growthHomepageHeroCronHandler from '../api/growth/homepage-hero-cron.js';
 import moneyLoopHandler from '../api/money/loop.js';
 import sessionHandler from '../api/session.js';
+import kbNotesHandler from '../api/kb-notes.js';
 import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
@@ -526,6 +527,10 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === '/api/session') {
     return runJsonApiHandler(sessionHandler, req, res, url, { errorMessage: 'Session API request failed' });
+  }
+
+  if (url.pathname === '/api/kb-notes' || url.pathname.startsWith('/api/kb-notes/')) {
+    return runJsonApiHandler(kbNotesHandler, req, res, url, { errorMessage: 'KB notes request failed' });
   }
 
   if (url.pathname === '/api/crm-check') {
