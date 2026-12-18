@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createKbNotesHandler } from '../api/kb-notes.js';
+import { createKbNotesHandler } from '../kb-notes-handler.js';
 
 function mockRes() {
   return {

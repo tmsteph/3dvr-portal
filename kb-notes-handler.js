@@ -67,8 +67,10 @@ export function createKbNotesHandler({ readIdentity = readPortalIdentity, dir = 
   return async function kbNotesHandler(req, res) {
     try {
       const url = new URL(req.url, 'http://localhost');
-      const isList = url.pathname === '/api/kb-notes' || url.pathname === '/api/kb-notes/';
-      const m = url.pathname.match(/^\/api\/kb-notes\/([^/]+)$/);
+      const viaSession = url.pathname === '/api/session' && url.searchParams.get('route') === 'kb-notes';
+      const sessionSlug = viaSession ? url.searchParams.get('slug') : null;
+      const isList = url.pathname === '/api/kb-notes' || url.pathname === '/api/kb-notes/' || (viaSession && !sessionSlug);
+      const m = url.pathname.match(/^\/api\/kb-notes\/([^/]+)$/) || (sessionSlug ? [null, sessionSlug] : null);
       if (!isList && !m) return sendJson(res, 404, { error: 'not found' });
       // Gate first, before any method or slug handling: guests get nothing.
       if (!readIdentity(req)) return sendJson(res, 401, { error: 'signed-in identity required' });
