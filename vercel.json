@@ -429,6 +429,14 @@
       "destination": "/api/session?route=workboard-github"
     },
     {
+      "source": "/api/kb-notes",
+      "destination": "/api/session?route=kb-notes"
+    },
+    {
+      "source": "/api/kb-notes/:slug",
+      "destination": "/api/session?route=kb-notes&slug=:slug"
+    },
+    {
       "source": "/api/crm-check",
       "destination": "/api/session?route=crm-check"
     },
