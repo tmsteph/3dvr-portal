@@ -16,6 +16,15 @@ const MIME_TYPES = {
   '.png': 'image/png'
 };
 
+// Force a deterministic software OpenGL ES driver on headless CI only.
+// Chromium documents SwANGLE for GPU-less test machines; keep the real WebGL
+// rendering path and normal browser sandbox, without unsafe fallback flags.
+const prismBrowserOptions = {
+  channel: 'chrome',
+  headless: true,
+  ...(process.env.CI ? { args: ['--use-gl=angle', '--use-angle=swiftshader'] } : {})
+};
+
 let server;
 let baseUrl;
 
@@ -45,11 +54,34 @@ after(async () => {
 
 async function openWing(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  await page.route('https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js', route =>
-    route.fulfill({ path: threeModulePath, contentType: 'text/javascript; charset=utf-8' })
-  );
-  await page.goto(`${baseUrl}/living-world/`, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => Boolean(window.__prismWingDebug?.getState), null, { timeout: 15_000 });
+  const startupDiagnostics = [];
+  const remember = message => {
+    if (startupDiagnostics.length < 12) startupDiagnostics.push(String(message).slice(0, 300));
+  };
+  page.on('pageerror', error => remember(`pageerror: ${error.message}`));
+  page.on('requestfailed', request => {
+    const url = new URL(request.url());
+    remember(`requestfailed: ${url.origin}${url.pathname} ${request.failure()?.errorText || ''}`);
+  });
+  const threeBuild = new Map([
+    ['https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js', threeModulePath],
+    ['https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.core.js',
+      resolve(projectRoot, 'node_modules/three/build/three.core.js')]
+  ]);
+  // Keep the pinned Three.js module graph local. Unexpected CDN dependencies
+  // must fail visibly instead of making the test depend on network availability.
+  await page.route('https://cdn.jsdelivr.net/**', route => {
+    const path = threeBuild.get(route.request().url());
+    return path
+      ? route.fulfill({ path, contentType: 'text/javascript; charset=utf-8' })
+      : route.abort('blockedbyclient');
+  });
+  try {
+    await page.goto(`${baseUrl}/living-world/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__prismWingDebug?.getState), null, { timeout: 15_000 });
+  } catch (error) {
+    throw new Error(`Prism Wing startup failed: ${JSON.stringify(startupDiagnostics)}`, { cause: error });
+  }
   await page.waitForTimeout(300);
   return page;
 }
@@ -58,12 +90,48 @@ async function state(page) {
   return page.evaluate(() => window.__prismWingDebug.getState());
 }
 
+// Wait for an independent frame budget, not the behavior under test.
+// Match the application's 50 ms dt cap; rAF remains a timing proxy.
+async function waitCappedFrames(page, budgetMs) {
+  await page.evaluate(async ({ budgetMs, deadlineMs }) => {
+    await new Promise((resolve, reject) => {
+      let previous;
+      let elapsed = 0;
+      let handle;
+      const timer = setTimeout(() => {
+        cancelAnimationFrame(handle);
+        reject(new Error('Prism frame budget timed out: ' + elapsed + '/' + budgetMs));
+      }, deadlineMs);
+      const tick = timestamp => {
+        if (previous !== undefined) elapsed += Math.min(timestamp - previous, 50);
+        previous = timestamp;
+        if (elapsed >= budgetMs) {
+          clearTimeout(timer);
+          resolve();
+        } else {
+          handle = requestAnimationFrame(tick);
+        }
+      };
+      handle = requestAnimationFrame(tick);
+    });
+  }, { budgetMs, deadlineMs: 18_000 });
+}
+
+async function holdForFrames(page, key, budgetMs) {
+  await page.keyboard.down(key);
+  try {
+    await waitCappedFrames(page, budgetMs);
+  } finally {
+    await page.keyboard.up(key);
+  }
+}
+
 function distance(a,b) {
   return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 }
 
 test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
     const start = await state(page);
@@ -90,7 +158,7 @@ test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, asyn
 });
 
 test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
     await page.keyboard.down('KeyW');
@@ -111,16 +179,18 @@ test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
   }
 });
 
-test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 75_000 }, async () => {
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
     // Observe browser frame cadence and delivered input without changing the
-    // simulation, input duration, or displacement assertion.
+    // simulation or displacement assertion. Hold input for a fixed observed
+    // capped-frame budget rather than a variable number of simulation steps.
     await strafePage.evaluate(() => {
       const frames = [];
       const input = [];
+      let cappedFrameMs = 0;
       const start = performance.now();
       const recordInput = event => {
         if (event.code === 'KeyD') input.push({ type: event.type, ms: performance.now() - start });
@@ -129,10 +199,12 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
       window.addEventListener('keyup', recordInput, true);
       let handle;
       const sample = timestamp => {
+        if (frames.length) cappedFrameMs += Math.min(timestamp - frames[frames.length - 1], 50);
         frames.push(timestamp);
         handle = requestAnimationFrame(sample);
       };
       handle = requestAnimationFrame(sample);
+      window.__strafeObservedCappedMs = () => cappedFrameMs;
       window.__finishStrafeTiming = () => {
         cancelAnimationFrame(handle);
         window.removeEventListener('keydown', recordInput, true);
@@ -149,12 +221,19 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
       };
     });
     await strafePage.keyboard.down('KeyD');
-    await strafePage.waitForTimeout(750);
-    await strafePage.keyboard.up('KeyD');
+    try {
+      // The production animation caps dt at 50 ms. Do not wait for the
+      // displacement itself: a broken D key must still fail the assertion.
+      await strafePage.waitForFunction(() => window.__strafeObservedCappedMs() >= 750,
+        null, { polling: 100, timeout: 18_000 });
+    } finally {
+      await strafePage.keyboard.up('KeyD');
+    }
     const strafed = await state(strafePage);
     const timing = await strafePage.evaluate(() => {
       const result = window.__finishStrafeTiming();
       delete window.__finishStrafeTiming;
+      delete window.__strafeObservedCappedMs;
       return result;
     });
     // rAF cadence is an observer estimate, not the application's actual dt.
@@ -164,18 +243,14 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
 
     const risePage = await openWing(browser);
     const riseStart = await state(risePage);
-    await risePage.keyboard.down('KeyR');
-    await risePage.waitForTimeout(700);
-    await risePage.keyboard.up('KeyR');
+    await holdForFrames(risePage, 'KeyR', 700);
     const risen = await state(risePage);
     assert.ok(risen.position.y-riseStart.position.y > .35, 'R should move the ship upward');
     await risePage.close();
 
     const downPage = await openWing(browser);
     const downStart = await state(downPage);
-    await downPage.keyboard.down('Control');
-    await downPage.waitForTimeout(700);
-    await downPage.keyboard.up('Control');
+    await holdForFrames(downPage, 'Control', 700);
     const lowered = await state(downPage);
     assert.ok(lowered.position.y < downStart.position.y-.35, 'Ctrl should move the ship downward');
   } finally {
@@ -183,42 +258,51 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
   }
 });
 
-test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 75_000 }, async () => {
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
-    await page.keyboard.down('KeyW');
-    await page.waitForTimeout(950);
-    await page.keyboard.up('KeyW');
+    // Match the original input durations in observed capped-frame time.
+    // Neither wait depends on speed or the assertion outcome.
+    await holdForFrames(page, 'KeyW', 950);
     const cruise = await state(page);
 
     await page.keyboard.down('ShiftLeft');
-    await page.waitForTimeout(700);
-    const boosted = await state(page);
-    await page.keyboard.up('ShiftLeft');
+    let boosted;
+    try {
+      await waitCappedFrames(page, 700);
+      boosted = await state(page);
+    } finally {
+      await page.keyboard.up('ShiftLeft');
+    }
     assert.ok(boosted.speed > cruise.speed + 3, `Shift should boost: ${cruise.speed} -> ${boosted.speed}`);
 
-    await page.keyboard.down('ArrowRight');
-    await page.waitForTimeout(900);
-    await page.keyboard.up('ArrowRight');
+    // Keep camera input duration independent of the yaw assertion.
+    await holdForFrames(page, 'ArrowRight', 900);
     await page.waitForTimeout(250);
     const afterLook = await state(page);
     assert.ok(Math.abs(afterLook.yaw) > .4, 'playtest should actually turn the camera');
-    // At boost speed, track curvature can increase absolute distance even without steering.\n    // Verify that camera look itself does not rotate the ship's travel direction.\n    const heading = afterLook.velocity;\n    const headingMagnitude = Math.hypot(heading.x, heading.y, heading.z);\n    assert.ok(headingMagnitude > 1, 'ship should still be moving after camera look');\n    assert.ok(Number.isFinite(afterLook.trackDistance), 'ship must remain on a measurable track');\n    assert.ok(afterLook.trackDistance < 10, `ship drifted excessively from the lane: ${afterLook.trackDistance}`);
+    // At boost speed, track curvature can increase absolute distance even without steering.
+    // Verify that camera look itself does not rotate the ship's travel direction.
+    const heading = afterLook.velocity;
+    const headingMagnitude = Math.hypot(heading.x, heading.y, heading.z);
+    assert.ok(headingMagnitude > 1, 'ship should still be moving after camera look');
+    assert.ok(Number.isFinite(afterLook.trackDistance), 'ship must remain on a measurable track');
+    assert.ok(afterLook.trackDistance < 10, `ship drifted excessively from the lane: ${afterLook.trackDistance}`);
   } finally {
     await browser.close();
   }
 });
 
-test('Prism Wing remains finite and visible after the third boost gate', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+test('Prism Wing remains finite and visible after the third boost gate', { timeout: 75_000 }, async () => {
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
 
     for (let gate = 1; gate <= 3; gate += 1) {
       const moved = await page.evaluate(() => window.__prismWingDebug.passNextGate());
       assert.equal(moved, true, `gate ${gate} should exist`);
-      await page.waitForTimeout(180);
+      await waitCappedFrames(page, 180);
       const current = await state(page);
       assert.equal(current.nextGate, gate, `gate ${gate} should register`);
       assert.ok(current.finitePosition, `camera position must remain finite after gate ${gate}`);
