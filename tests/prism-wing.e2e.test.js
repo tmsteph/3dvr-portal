@@ -90,6 +90,42 @@ async function state(page) {
   return page.evaluate(() => window.__prismWingDebug.getState());
 }
 
+// Wait for an independent frame budget, not the behavior under test.
+// Match the application's 50 ms dt cap; rAF remains a timing proxy.
+async function waitCappedFrames(page, budgetMs) {
+  await page.evaluate(async ({ budgetMs, deadlineMs }) => {
+    await new Promise((resolve, reject) => {
+      let previous;
+      let elapsed = 0;
+      let handle;
+      const timer = setTimeout(() => {
+        cancelAnimationFrame(handle);
+        reject(new Error('Prism frame budget timed out: ' + elapsed + '/' + budgetMs));
+      }, deadlineMs);
+      const tick = timestamp => {
+        if (previous !== undefined) elapsed += Math.min(timestamp - previous, 50);
+        previous = timestamp;
+        if (elapsed >= budgetMs) {
+          clearTimeout(timer);
+          resolve();
+        } else {
+          handle = requestAnimationFrame(tick);
+        }
+      };
+      handle = requestAnimationFrame(tick);
+    });
+  }, { budgetMs, deadlineMs: 18_000 });
+}
+
+async function holdForFrames(page, key, budgetMs) {
+  await page.keyboard.down(key);
+  try {
+    await waitCappedFrames(page, budgetMs);
+  } finally {
+    await page.keyboard.up(key);
+  }
+}
+
 function distance(a,b) {
   return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 }
@@ -143,7 +179,7 @@ test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
   }
 });
 
-test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45_000 }, async () => {
+test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 75_000 }, async () => {
   const browser = await chromium.launch(prismBrowserOptions);
   try {
     const strafePage = await openWing(browser);
@@ -207,18 +243,14 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
 
     const risePage = await openWing(browser);
     const riseStart = await state(risePage);
-    await risePage.keyboard.down('KeyR');
-    await risePage.waitForTimeout(700);
-    await risePage.keyboard.up('KeyR');
+    await holdForFrames(risePage, 'KeyR', 700);
     const risen = await state(risePage);
     assert.ok(risen.position.y-riseStart.position.y > .35, 'R should move the ship upward');
     await risePage.close();
 
     const downPage = await openWing(browser);
     const downStart = await state(downPage);
-    await downPage.keyboard.down('Control');
-    await downPage.waitForTimeout(700);
-    await downPage.keyboard.up('Control');
+    await holdForFrames(downPage, 'Control', 700);
     const lowered = await state(downPage);
     assert.ok(lowered.position.y < downStart.position.y-.35, 'Ctrl should move the ship downward');
   } finally {
@@ -259,7 +291,7 @@ test('Prism Wing Shift boosts without changing camera-look steering', { timeout:
   }
 });
 
-test('Prism Wing remains finite and visible after the third boost gate', { timeout: 45_000 }, async () => {
+test('Prism Wing remains finite and visible after the third boost gate', { timeout: 75_000 }, async () => {
   const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
@@ -267,7 +299,7 @@ test('Prism Wing remains finite and visible after the third boost gate', { timeo
     for (let gate = 1; gate <= 3; gate += 1) {
       const moved = await page.evaluate(() => window.__prismWingDebug.passNextGate());
       assert.equal(moved, true, `gate ${gate} should exist`);
-      await page.waitForTimeout(180);
+      await waitCappedFrames(page, 180);
       const current = await state(page);
       assert.equal(current.nextGate, gate, `gate ${gate} should register`);
       assert.ok(current.finitePosition, `camera position must remain finite after gate ${gate}`);
