@@ -75,6 +75,7 @@
           <strong id="active-note-label" class="notes-context__note">No page selected</strong>
         </div>
         <div class="notes-actionbar__actions">
+          <span class="points-pill" id="pointsPill" aria-label="Spinner points">0 points</span>
           <span id="notes-sync-status" class="notes-sync-status" aria-live="polite">Sync ready</span>
           <span id="notes-save-status" class="notes-save-status" aria-live="polite">Ready</span>
           <button id="actionbar-open-sidebar" class="secondary-button" type="button">Spaces</button>
@@ -2003,6 +2004,35 @@
     }
 
     kbRefreshList();
+  </script>
+  <script>
+    /* Notes shows the shared spinner points total, display-only: it reads
+       the same localStorage key ('spinner.points.v1') as /spinner/, the
+       homepage, /valley/, and /little-fish/, and never writes it. Notes
+       awards nothing; play surfaces stay the only earners. On any storage
+       failure the pill hides rather than showing a wrong number. */
+    (() => {
+      const pointsPill = document.getElementById('pointsPill');
+      if (!pointsPill) return;
+      const POINTS_KEY = 'spinner.points.v1';
+      const renderPoints = () => {
+        let points = 0;
+        try {
+          points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+        } catch {
+          pointsPill.hidden = true;
+          return;
+        }
+        if (!Number.isFinite(points) || points < 0) points = 0;
+        pointsPill.hidden = false;
+        pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
+      };
+      renderPoints();
+      addEventListener('focus', renderPoints);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') renderPoints();
+      });
+    })();
   </script>
 </body>
 </html>
