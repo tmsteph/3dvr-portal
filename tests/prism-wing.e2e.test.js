@@ -277,9 +277,8 @@ test('Prism Wing Shift boosts without changing camera-look steering', { timeout:
     }
     assert.ok(boosted.speed > cruise.speed + 3, `Shift should boost: ${cruise.speed} -> ${boosted.speed}`);
 
-    await page.keyboard.down('ArrowRight');
-    await page.waitForTimeout(900);
-    await page.keyboard.up('ArrowRight');
+    // Keep camera input duration independent of the yaw assertion.
+    await holdForFrames(page, 'ArrowRight', 900);
     await page.waitForTimeout(250);
     const afterLook = await state(page);
     assert.ok(Math.abs(afterLook.yaw) > .4, 'playtest should actually turn the camera');
