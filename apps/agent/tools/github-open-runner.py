@@ -100,7 +100,12 @@ def admission_reason(profile, available_mib=None, memory_pressure=None):
         if path.exists():
             for line in path.read_text().splitlines():
                 if line.startswith('full '):
-                    memory_pressure = float(dict(x.split('=') for x in line.split()[1:])['avg10'])
+                    windows = dict(x.split('=') for x in line.split()[1:])
+                    for window in ('avg10', 'avg60', 'avg300'):
+                        pressure = float(windows[window])
+                        if pressure > 20:
+                            return f"memory stalls: full {window}={pressure}%"
+                    break
     if memory_pressure > 20:
         return f"memory stalls: full avg10={memory_pressure}%"
     return ''
