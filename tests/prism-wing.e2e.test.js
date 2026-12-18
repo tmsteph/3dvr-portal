@@ -45,11 +45,34 @@ after(async () => {
 
 async function openWing(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  await page.route('https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js', route =>
-    route.fulfill({ path: threeModulePath, contentType: 'text/javascript; charset=utf-8' })
-  );
-  await page.goto(`${baseUrl}/living-world/`, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => Boolean(window.__prismWingDebug?.getState), null, { timeout: 15_000 });
+  const startupDiagnostics = [];
+  const remember = message => {
+    if (startupDiagnostics.length < 12) startupDiagnostics.push(String(message).slice(0, 300));
+  };
+  page.on('pageerror', error => remember(`pageerror: ${error.message}`));
+  page.on('requestfailed', request => {
+    const url = new URL(request.url());
+    remember(`requestfailed: ${url.origin}${url.pathname} ${request.failure()?.errorText || ''}`);
+  });
+  const threeBuild = new Map([
+    ['https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js', threeModulePath],
+    ['https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.core.js',
+      resolve(projectRoot, 'node_modules/three/build/three.core.js')]
+  ]);
+  // Keep the pinned Three.js module graph local. Unexpected CDN dependencies
+  // must fail visibly instead of making the test depend on network availability.
+  await page.route('https://cdn.jsdelivr.net/**', route => {
+    const path = threeBuild.get(route.request().url());
+    return path
+      ? route.fulfill({ path, contentType: 'text/javascript; charset=utf-8' })
+      : route.abort('blockedbyclient');
+  });
+  try {
+    await page.goto(`${baseUrl}/living-world/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__prismWingDebug?.getState), null, { timeout: 15_000 });
+  } catch (error) {
+    throw new Error(`Prism Wing startup failed: ${JSON.stringify(startupDiagnostics)}`, { cause: error });
+  }
   await page.waitForTimeout(300);
   return page;
 }
