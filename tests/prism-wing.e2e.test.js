@@ -258,19 +258,23 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 75
   }
 });
 
-test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 45_000 }, async () => {
+test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 75_000 }, async () => {
   const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
-    await page.keyboard.down('KeyW');
-    await page.waitForTimeout(950);
-    await page.keyboard.up('KeyW');
+    // Match the original input durations in observed capped-frame time.
+    // Neither wait depends on speed or the assertion outcome.
+    await holdForFrames(page, 'KeyW', 950);
     const cruise = await state(page);
 
     await page.keyboard.down('ShiftLeft');
-    await page.waitForTimeout(700);
-    const boosted = await state(page);
-    await page.keyboard.up('ShiftLeft');
+    let boosted;
+    try {
+      await waitCappedFrames(page, 700);
+      boosted = await state(page);
+    } finally {
+      await page.keyboard.up('ShiftLeft');
+    }
     assert.ok(boosted.speed > cruise.speed + 3, `Shift should boost: ${cruise.speed} -> ${boosted.speed}`);
 
     await page.keyboard.down('ArrowRight');
