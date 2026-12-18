@@ -16,6 +16,15 @@ const MIME_TYPES = {
   '.png': 'image/png'
 };
 
+// Force a deterministic software OpenGL ES driver on headless CI only.
+// Chromium documents SwANGLE for GPU-less test machines; keep the real WebGL
+// rendering path and normal browser sandbox, without unsafe fallback flags.
+const prismBrowserOptions = {
+  channel: 'chrome',
+  headless: true,
+  ...(process.env.CI ? { args: ['--use-gl=angle', '--use-angle=swiftshader'] } : {})
+};
+
 let server;
 let baseUrl;
 
@@ -86,7 +95,7 @@ function distance(a,b) {
 }
 
 test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
     const start = await state(page);
@@ -113,7 +122,7 @@ test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, asyn
 });
 
 test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
     await page.keyboard.down('KeyW');
@@ -135,7 +144,7 @@ test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
 });
 
 test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
@@ -207,7 +216,7 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
 });
 
 test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
     await page.keyboard.down('KeyW');
@@ -234,7 +243,7 @@ test('Prism Wing Shift boosts without changing camera-look steering', { timeout:
 });
 
 test('Prism Wing remains finite and visible after the third boost gate', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(prismBrowserOptions);
   try {
     const page = await openWing(browser);
 
