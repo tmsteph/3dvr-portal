@@ -29,19 +29,19 @@ test('Stripe revenue is summarized by canonical opportunity as well as by offer'
     ],
     sessions: [
       {
-        payment_status: 'paid',
+        id: 'cs_test_1', currency: 'usd', payment_status: 'paid',
         amount_total: 500,
         client_reference_id: 'money-run-1__free-page-starter',
         created: 10,
       },
       {
-        payment_status: 'paid',
+        id: 'cs_test_2', currency: 'usd', payment_status: 'paid',
         amount_total: 700,
         client_reference_id: 'money-run-2__free-page-starter',
         created: 20,
       },
       {
-        payment_status: 'paid',
+        id: 'cs_test_3', currency: 'usd', payment_status: 'paid',
         amount_total: 9900,
         payment_link: 'plink_upgrade',
         created: 30,
@@ -70,8 +70,8 @@ test('arbitrary client references and unknown offers never become opportunity re
       { id: 'plink_unknown', metadata: { offer: 'mystery-offer' } },
     ],
     sessions: [
-      { payment_status: 'paid', amount_total: 10000, client_reference_id: 'portal-user-public-key', created: 10 },
-      { payment_status: 'paid', amount_total: 2500, payment_link: 'plink_unknown', created: 20 },
+      { id: 'cs_test_4', currency: 'usd', payment_status: 'paid', amount_total: 10000, client_reference_id: 'portal-user-public-key', created: 10 },
+      { id: 'cs_test_5', currency: 'usd', payment_status: 'paid', amount_total: 2500, payment_link: 'plink_unknown', created: 20 },
     ],
   });
 
@@ -84,8 +84,8 @@ test('arbitrary client references and unknown offers never become opportunity re
 test('prototype property names cannot become canonical opportunity evidence', () => {
   const result = summarizeStripeRevenue({
     sessions: [
-      { payment_status: 'paid', amount_total: 5000, client_reference_id: 'money-run-3__constructor', created: 40 },
-      { payment_status: 'paid', amount_total: 5000, client_reference_id: 'money-run-4__toString', created: 50 },
+      { id: 'cs_test_6', currency: 'usd', payment_status: 'paid', amount_total: 5000, client_reference_id: 'money-run-3__constructor', created: 40 },
+      { id: 'cs_test_7', currency: 'usd', payment_status: 'paid', amount_total: 5000, client_reference_id: 'money-run-4__toString', created: 50 },
     ],
   });
 

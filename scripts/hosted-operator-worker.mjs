@@ -8,7 +8,8 @@ export async function runPilotWorkerOnce({ path = process.env.HOSTED_OPERATOR_PI
   const taskStore = store || new HostedTaskStore(path);
   const recovered = await taskStore.recoverExpired();
   const snapshot = await taskStore.read();
-  const queued = snapshot.filter(task => task.status === 'queued').slice(0, 10);
+  const queued = snapshot.filter(task => task.status === 'queued' &&
+    (task.kind !== 'prospect-review' || options?.allowProspectReview === true)).slice(0, 10);
   const outcomes = [];
   for (const task of queued) {
     outcomes.push(await runHostedTaskOnce(taskStore, task.id, options));
@@ -17,7 +18,7 @@ export async function runPilotWorkerOnce({ path = process.env.HOSTED_OPERATOR_PI
 }
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
-  runPilotWorkerOnce().then(
+  runPilotWorkerOnce({ options: { allowProspectReview: process.env.HOSTED_OPERATOR_PROSPECT_REVIEW_ENABLED === 'true' } }).then(
     result => { process.stdout.write(JSON.stringify(result) + '\n'); },
     error => { process.stderr.write('hosted_pilot_worker_failed\n'); process.exitCode = 1; }
   );

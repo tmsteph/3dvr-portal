@@ -78,7 +78,7 @@ Usage:
 
 Flags:
   --root <dir>           Repository root, defaults to current directory
-  --ai                   Use configured AI provider, falling back to mock
+  --ai                   Use configured AI provider; unavailable live planning blocks execution
   --mock                 Force mock mode
   --execute-approved     Execute locally approved operations if connector env flags allow it
   --auto-approve-green   Auto-approve bounded green operations before execution
@@ -119,18 +119,20 @@ export async function runMoneyPrinterSupervisor(options = {}) {
   const persistedLearning = daemon?.learning || await updateLearningLedger({ rootDir });
 
   const learningBudgetExhausted = Boolean(
-    persistedLearning?.ledger?.progress?.economics?.budget_exhausted
+    persistedLearning?.ledger?.progress?.economics?.budget_exhausted !== false
     || daemon?.report?.executionBlockedByBudget
   );
+  const planningFallback = daemon?.report?.executionBlockedByPlanningFallback === true;
+  const executionAllowed = !learningBudgetExhausted && !planningFallback && !options.healthOnly;
   const afterPlanOperations = await loadMoneyPrinterOperations(rootDir);
-  const autoApprovedOperations = !learningBudgetExhausted
+  const autoApprovedOperations = executionAllowed
     && (options.autoApproveGreen || process.env.MONEY_PRINTER_AUTO_APPROVE_GREEN === 'true')
     ? await autoApproveMoneyPrinterOperations(rootDir, {
       ...runOptions,
       autoApproveGreen: true
     })
     : [];
-  const executedOperations = options.executeApproved && !learningBudgetExhausted
+  const executedOperations = options.executeApproved && executionAllowed
     ? await executeApprovedMoneyPrinterOperations(rootDir, {
       ...runOptions,
       execute: true
@@ -143,7 +145,8 @@ export async function runMoneyPrinterSupervisor(options = {}) {
     startedAt,
     finishedAt: new Date().toISOString(),
     rootDir,
-    mode: providerStatus.mode,
+    mode: daemon?.report?.aiMode || providerStatus.mode,
+    liveModelBlockedByBudget: daemon?.report?.liveModelBlockedByBudget ?? false,
     model: providerStatus.model,
     healthOnly: Boolean(options.healthOnly),
     daemonReportPath: daemon?.reportPath || '',
@@ -161,6 +164,8 @@ export async function runMoneyPrinterSupervisor(options = {}) {
     learning: daemon?.report?.learning || persistedLearning?.summary || null,
     learningDirective: daemon?.report?.learningDirective || '',
     executionBlockedByBudget: learningBudgetExhausted,
+    executionBlockedByPlanningFallback: planningFallback,
+    executionBlockedByHealthOnly: Boolean(options.healthOnly),
     runtime: {
       openAiKeyPresent: providerStatus.openAiKeyPresent,
       liveConnectorsEnabled: providerStatus.liveConnectorsEnabled,
@@ -177,7 +182,7 @@ export async function runMoneyPrinterSupervisor(options = {}) {
       changesDns: false,
       mergesProduction: false,
       executesCodeWithoutExplicitFlag: false,
-      executesOnlyApprovedOperations: Boolean(options.executeApproved && !learningBudgetExhausted),
+      executesOnlyApprovedOperations: Boolean(options.executeApproved && executionAllowed),
       blocksExecutionWhenLearningBudgetExhausted: true
     }
   };
@@ -190,7 +195,9 @@ export async function runMoneyPrinterSupervisor(options = {}) {
     inputSummary: options.healthOnly ? 'health-only' : 'scheduled cycle',
     outputSummary: learningBudgetExhausted
       ? `${summary.operationsAddedThisCycle} operation(s) added; execution blocked because the learning budget is exhausted.`
-      : `${summary.operationsAddedThisCycle} operation(s) added; ${summary.executedApprovedCount} approved operation(s) executed.`,
+      : !executionAllowed
+        ? 'Operation execution blocked by health-only mode or failed live planning.'
+        : `${summary.operationsAddedThisCycle} operation(s) added; ${summary.executedApprovedCount} approved operation(s) executed.`,
     nextAction: summary.nextBestMoneyAction || 'Review supervisor-latest.json and approve or reject planned operations.',
     aiMode: summary.mode,
     model: summary.model,

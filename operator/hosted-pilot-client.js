@@ -18,6 +18,11 @@ export function createHostedPilotClient({ sign, fetchImpl = fetch, endpoint = '/
     submit(repository, idempotencyKey) {
       return request('submit', { kind: 'repo-status', repository, idempotencyKey });
     },
+    submitProspect(prospect, idempotencyKey) {
+      if (typeof prospect !== 'string') throw new TypeError('prospect_snapshot_string_required');
+      return request('submit', { kind: 'prospect-review', prospect, idempotencyKey });
+    },
+    previewProspect(taskId) { return request('prospect-preview', { taskId }); },
     status(taskId) { return request('status', { taskId }); },
     cancel(taskId) { return request('cancel', { taskId }); }
   };

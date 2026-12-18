@@ -85,7 +85,11 @@ function buildEconomics(signals = {}, budget = {}) {
   const current = normalizeSignals(signals);
   const revenueCents = measuredRevenueCents(current);
   const costCents = current.agent_cost_cents;
-  const weeklyBudgetCents = numberOrZero(budget.weekly_budget_cents || DEFAULT_WEEKLY_BUDGET_CENTS);
+  // An explicit zero means no budget, not the default allowance. Invalid caps fail closed.
+  const configuredBudget = budget.weekly_budget_cents;
+  const weeklyBudgetCents = configuredBudget === undefined
+    ? DEFAULT_WEEKLY_BUDGET_CENTS
+    : Number.isSafeInteger(configuredBudget) && configuredBudget >= 0 ? configuredBudget : 0;
   return {
     revenue_cents: revenueCents,
     agent_cost_cents: costCents,
@@ -94,7 +98,7 @@ function buildEconomics(signals = {}, budget = {}) {
     self_sustaining: costCents > 0 && revenueCents > costCents,
     weekly_budget_cents: weeklyBudgetCents,
     budget_remaining_cents: Math.max(0, weeklyBudgetCents - costCents),
-    budget_exhausted: weeklyBudgetCents > 0 && costCents >= weeklyBudgetCents
+    budget_exhausted: costCents >= weeklyBudgetCents
   };
 }
 
@@ -262,12 +266,41 @@ function hasMeaningfulProgress(delta = {}, successMetric = '') {
 }
 
 export function applyMeasurement(ledger = createLearningLedger(), measurement = {}, options = {}) {
+  const incoming = measurement.signals || measurement;
+  const rawCost = Object.hasOwn(incoming, 'agent_cost_cents')
+    ? incoming.agent_cost_cents : ledger.current_signals?.agent_cost_cents;
+  // Do not turn malformed cost evidence into zero and silently replenish the budget.
+  if ((Object.hasOwn(incoming, 'agent_cost_cents') || Object.hasOwn(ledger.current_signals || {}, 'agent_cost_cents'))
+      && (!Number.isSafeInteger(rawCost) || rawCost < 0)) {
+    throw new Error('invalid_agent_cost_cents');
+  }
   const previous = normalizeSignals(ledger.current_signals);
-  const current = normalizeSignals({ ...previous, ...(measurement.signals || measurement) });
+  // Until cost evidence carries an authenticated accounting period and correction,
+  // a lower cumulative snapshot must not replenish spending authority.
+  if (rawCost < previous.agent_cost_cents) {
+    throw new Error('agent_cost_cents_decreased');
+  }
+  const current = normalizeSignals({ ...previous, ...incoming });
   const delta = Object.fromEntries(SIGNAL_KEYS.map(key => [key, current[key] - previous[key]]));
   const signalsChanged = SIGNAL_KEYS.some(key => delta[key] !== 0);
   const recordObservation = Boolean(options.recordObservation || measurement.record_observation || measurement.recordObservation);
-  if (!signalsChanged && !recordObservation) return { changed: false, ledger };
+  if (!signalsChanged && !recordObservation) {
+    // A cap can change without any new observation (including health-only runs).
+    // Refresh persisted budget gates without inventing an outcome or wake cycle.
+    const progress = buildLearningProgress(current, ledger.progress || {}, ledger.budget || {});
+    const prior = ledger.progress?.economics || {};
+    const next = progress.economics;
+    if (['weekly_budget_cents', 'budget_remaining_cents', 'budget_exhausted']
+      .some(key => prior[key] !== next[key])) {
+      return {
+        changed: true,
+        signalsChanged: false,
+        observationRecorded: false,
+        ledger: { ...ledger, progress, decision: buildLearningDecision(ledger, current, progress) }
+      };
+    }
+    return { changed: false, ledger };
+  }
 
   const priorStalledCycles = numberOrZero(ledger.progress?.stalled_cycles);
   const stalledCycles = hasMeaningfulProgress(delta, ledger.decision?.success_metric) ? 0 : priorStalledCycles + 1;
@@ -322,7 +355,7 @@ export function applyEvidence(ledger = createLearningLedger(), evidence = {}, op
     return [key, stable];
   }));
   const sourcesChanged = Boolean(evidence.sources && JSON.stringify(comparableSources(evidence.sources)) !== JSON.stringify(comparableSources(ledger.sources)));
-  if (measurement.changed || researchChanged || sourcesChanged) next = { ...next, sources: evidence.sources || {} };
+  if (measurement.changed || researchChanged || sourcesChanged) next = { ...next, sources: evidence.sources || next.sources || {} };
   return {
     changed: measurement.changed || researchChanged || sourcesChanged,
     signalsChanged: Boolean(measurement.signalsChanged),

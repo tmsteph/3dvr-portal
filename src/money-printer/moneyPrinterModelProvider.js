@@ -203,6 +203,12 @@ function resolveAiMode(options = {}, env = process.env) {
   return 'mock';
 }
 
+function parseMaxOutputTokens(env = {}) {
+  const raw = env.MONEY_PRINTER_MAX_OUTPUT_TOKENS ?? '2500';
+  const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(value) && value >= 16 && value <= 32768 ? value : null;
+}
+
 export function getModelProviderStatus(options = {}, env = process.env) {
   const mode = resolveAiMode(options, env);
   const apiKeyPresent = Boolean(String(options.apiKey || env.OPENAI_API_KEY || '').trim());
@@ -228,7 +234,7 @@ export function getModelProviderStatus(options = {}, env = process.env) {
     fastModel,
     reasoningModel,
     temperature: Number.parseFloat(env.MONEY_PRINTER_TEMPERATURE || '0.25'),
-    maxOutputTokens: Number.parseInt(env.MONEY_PRINTER_MAX_OUTPUT_TOKENS || '2500', 10),
+    maxOutputTokens: parseMaxOutputTokens(env),
     liveConnectorsEnabled: parseBoolean(env.MONEY_PRINTER_LIVE_CONNECTORS, false),
     allowGithubWrite: parseBoolean(env.MONEY_PRINTER_ALLOW_GITHUB_WRITE, false),
     allowVercelWrite: parseBoolean(env.MONEY_PRINTER_ALLOW_VERCEL_WRITE, false),
@@ -460,10 +466,11 @@ function buildResponseRequest({ model, prompt, schema, env = process.env }) {
     };
   }
 
-  const maxTokens = Number.parseInt(env.MONEY_PRINTER_MAX_OUTPUT_TOKENS || '2500', 10);
-  if (Number.isFinite(maxTokens) && maxTokens > 0) {
-    request.max_output_tokens = maxTokens;
+  const maxTokens = parseMaxOutputTokens(env);
+  if (maxTokens === null) {
+    throw new RangeError('MONEY_PRINTER_MAX_OUTPUT_TOKENS must be an integer from 16 to 32768.');
   }
+  request.max_output_tokens = maxTokens;
 
   const temperature = Number.parseFloat(env.MONEY_PRINTER_TEMPERATURE || '0.25');
   if (!isGpt5FamilyModel(model) && Number.isFinite(temperature)) {
@@ -500,18 +507,39 @@ export async function runModelPrompt(prompt, options = {}) {
   }
 
   const model = String(options.model || status.model || DEFAULT_MONEY_PRINTER_MODEL).trim();
+  const requestBody = JSON.stringify(buildResponseRequest({
+    model,
+    prompt,
+    schema: options.schema,
+    env
+  }));
+  // An authenticated server-side authority must durably reserve a conservative
+  // upper bound for this exact request before any billable provider I/O.
+  // A configured API key or learning-budget snapshot is not spending authority.
+  const authority = options.modelCostAuthority;
+  if (typeof authority?.reserve !== 'function' || typeof authority?.account !== 'function') {
+    throw new Error('Model cost authority is required before provider requests.');
+  }
+  // A trusted worker can cancel an expired or revoked claim before dispatch.
+  options.signal?.throwIfAborted();
+  const reservation = await authority.reserve({ model, requestBody });
+  if (typeof reservation?.id !== 'string' || !reservation.id.trim()
+    || !Number.isSafeInteger(reservation.reservedCents) || reservation.reservedCents < 1) {
+    throw new Error('Model cost reservation denied or invalid.');
+  }
+
+  // Cancellation can arrive while the durable reservation is being created.
+  // Retain the reservation conservatively; never release an uncertain charge.
+  options.signal?.throwIfAborted();
+  // No automatic release: a failed or ambiguous request may have incurred cost.
   const response = await (options.fetchImpl || globalThis.fetch)('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`
     },
-    body: JSON.stringify(buildResponseRequest({
-      model,
-      prompt,
-      schema: options.schema,
-      env
-    }))
+    body: requestBody,
+    ...(options.signal ? { signal: options.signal } : {})
   });
 
   if (!response.ok) {
@@ -520,6 +548,14 @@ export async function runModelPrompt(prompt, options = {}) {
   }
 
   const data = await response.json();
+  // Account the full reserved ceiling, even if output validation later fails.
+  // Measured usage reconciliation belongs in the durable authority.
+  if (await authority.account({ id: reservation.id }) !== true) {
+    throw new Error('Model cost accounting not confirmed.');
+  }
+  // Account a known response even if cancellation raced with provider completion,
+  // but do not return its output to a worker whose claim was revoked.
+  options.signal?.throwIfAborted();
   const text = extractResponseText(data);
   if (!text) {
     throw new Error('OpenAI response did not include output text.');

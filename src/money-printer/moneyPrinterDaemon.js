@@ -102,15 +102,18 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     }
   };
 
-  const providerStatus = getModelProviderStatus(options, env);
-  const botOutput = options.ai
-    ? await runBotWithModel(botId, planningState, { ...options, rootDir })
+  // A depleted learning budget must also stop billable model planning, not only connector execution.
+  const budgetExhausted = learning.ledger?.progress?.economics?.budget_exhausted !== false;
+  const planningOptions = budgetExhausted ? { ...options, ai: false, mock: true } : options;
+  const providerStatus = getModelProviderStatus(planningOptions, env);
+  const botOutput = planningOptions.ai
+    ? await runBotWithModel(botId, planningState, { ...planningOptions, rootDir })
     : runBotLoop(botId, planningState);
   const ideaResult = planningState.ideas.length
     ? { ideas: planningState.ideas, aiMode: 'existing' }
-    : await generateStructuredIdeasWithModel(planningState, { ...options, rootDir, count: 5 });
-  const founderBriefResult = options.ai
-    ? await generateFounderBriefWithModel(planningState, { ...options, rootDir })
+    : await generateStructuredIdeasWithModel(planningState, { ...planningOptions, rootDir, count: 5 });
+  const founderBriefResult = planningOptions.ai
+    ? await generateFounderBriefWithModel(planningState, { ...planningOptions, rootDir })
     : { brief: generateFounderCommandBrief(planningState), aiMode: 'mock' };
   const founderBrief = founderBriefResult.brief;
   const metrics = buildMetrics(planningState);
@@ -135,28 +138,41 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
   const connectorPlan = await generateConnectorPlanWithModel({
     ...planningState,
     ideas: ideaResult.ideas || planningState.ideas
-  }, { ...options, rootDir });
-  const operationsWrite = await addMoneyPrinterOperations(rootDir, [
+  }, { ...planningOptions, rootDir });
+  // Failed live planning is diagnostic output, not authority to enqueue or execute
+  // the synthetic fallback plans. Preserve the queue for explicit human review.
+  const livePlanningRequested = options.mock !== true && (
+    options.ai === true
+    || String(options.mode || env.MONEY_PRINTER_AI_MODE || '').trim().toLowerCase() === 'openai'
+  );
+  const planningFallback = (livePlanningRequested && providerStatus.mode !== 'openai')
+    || [botOutput, ideaResult, founderBriefResult, connectorPlan]
+      .some(result => result?.modelFallback === true);
+  const actualAiMode = planningFallback ? 'mock' : providerStatus.mode;
+  const operationsWrite = planningFallback ? { added: [] } : await addMoneyPrinterOperations(rootDir, [
     ...(botOutput.connectorOperations || []),
     ...(connectorPlan.operations || [])
   ]);
-  const budgetExhausted = Boolean(learning.ledger?.progress?.economics?.budget_exhausted);
-  const executedOperations = options.execute && !budgetExhausted
+  const executedOperations = options.execute && !budgetExhausted && !planningFallback
     ? await executeApprovedMoneyPrinterOperations(rootDir, { ...options, execute: true })
     : [];
   const codexPrompt = await generateAndSaveCodexPrompt(rootDir, {
     ...planningState,
     ideas: ideaResult.ideas || planningState.ideas
   }, {
-    ...options,
+    ...planningOptions,
+    ...(planningFallback ? { ai: false, mock: true } : {}),
     bot: botId,
     learningDirective
   });
 
   const report = {
     generatedAt: new Date().toISOString(),
-    mode: providerStatus.mode === 'openai' ? 'openai' : 'dry-run',
-    aiMode: providerStatus.mode,
+    mode: actualAiMode === 'openai' ? 'openai' : 'dry-run',
+    aiMode: actualAiMode,
+    configuredAiMode: providerStatus.mode,
+    planningFallback,
+    executionBlockedByPlanningFallback: planningFallback,
     model: botOutput.model || providerStatus.model,
     command,
     botId,
@@ -170,6 +186,7 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     ideas: ideaResult.ideas || [],
     connectorOperationsPlanned: operationsWrite.added,
     connectorOperationsExecuted: executedOperations,
+    liveModelBlockedByBudget: budgetExhausted,
     executionBlockedByBudget: Boolean(options.execute && budgetExhausted),
     nextCodexPrompt: codexPrompt.prompt,
     codexPromptPath: codexPrompt.promptPath,
@@ -191,7 +208,10 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     inputSummary: loaded.state.businessConfig.mission,
     outputSummary: botOutput.summary,
     nextAction: nextBestMoneyAction,
-    aiMode: providerStatus.mode,
+    aiMode: actualAiMode,
+    configuredAiMode: providerStatus.mode,
+    planningFallback,
+    executionBlockedByPlanningFallback: planningFallback,
     model: botOutput.model || providerStatus.model,
     operationsPlanned: operationsWrite.added.length,
     operationsExecuted: executedOperations.length,
@@ -200,6 +220,7 @@ export async function runMoneyPrinterDaemonCycle(options = {}) {
     learningStalledCycles: learning.summary.stalledCycles,
     learningChangeDimension: learning.summary.nextExperiment?.change_dimension || '',
     learningObservationDeferred: deferLearningObservation,
+    liveModelBlockedByBudget: budgetExhausted,
     executionBlockedByBudget: Boolean(options.execute && budgetExhausted)
   });
 

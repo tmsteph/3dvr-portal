@@ -754,13 +754,26 @@ export function addCheckoutAttribution(checkoutUrl = '', { runId = '', offerProf
   }
 }
 
-export function selectRevenueBackedOffer(configuredProfile = 'auto', revenue = {}) {
+const REVENUE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function hasFreshRevenueEvidence(revenue, now) {
+  if (revenue?.enabled !== true || typeof revenue.generatedAt !== 'string') return false;
+  const observed = Date.parse(revenue.generatedAt);
+  const current = now instanceof Date ? now.getTime() : NaN;
+  if (!Number.isFinite(observed) || !Number.isFinite(current)) return false;
+  if (new Date(observed).toISOString() !== revenue.generatedAt) return false;
+  const age = current - observed;
+  return age >= 0 && age <= REVENUE_MAX_AGE_MS;
+}
+
+export function selectRevenueBackedOffer(configuredProfile = 'auto', revenue = {}, now = new Date()) {
   const requested = String(configuredProfile || '').trim() || 'auto';
   if (requested !== 'auto') {
     return { profile: requested, source: 'configured', checkoutUrl: '', evidence: null };
   }
 
-  const candidates = (Array.isArray(revenue?.byOffer) ? revenue.byOffer : [])
+  // Disabled or unverified observations may contain stale cached rows.
+  const candidates = (hasFreshRevenueEvidence(revenue, now) && Array.isArray(revenue.byOffer) ? revenue.byOffer : [])
     .map(item => ({ ...item, profile: REVENUE_OFFER_ALIASES[item?.offer] || '' }))
     .filter(item => item.profile && (Number(item.paidCheckouts) >= 2 || Number(item.grossRevenueCents) >= 20000))
     .sort((a, b) => Number(b.grossRevenueCents || 0) - Number(a.grossRevenueCents || 0));
@@ -1207,7 +1220,11 @@ export async function runAutopilotCycle(options = {}) {
     openAiModel: config.openAiModel
   });
 
-  const offerSelection = selectRevenueBackedOffer(config.offerProfile, revenue);
+  const decisionTime = now();
+  const offerSelection = selectRevenueBackedOffer(config.offerProfile, revenue, decisionTime);
+  if (config.offerProfile === 'auto' && revenue?.enabled === true && !hasFreshRevenueEvidence(revenue, decisionTime)) {
+    warnings.push('Stripe revenue evidence missing, invalid, future-dated or older than 24 hours; ignored for offer selection.');
+  }
   const profiledReport = applyFirstPartyOfferProfile(report, offerSelection.profile);
   const baseCheckoutUrl = offerSelection.checkoutUrl || config.monetization.checkoutUrl;
   const attributedCheckoutUrl = addCheckoutAttribution(baseCheckoutUrl, {

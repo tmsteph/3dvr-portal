@@ -92,7 +92,7 @@ export function buildCycleEvidence(report = {}, previousSignals = {}) {
     outbound: {
       generatedAt: report.generatedAt || new Date().toISOString(),
       autopilotRunId: report.autopilot?.runId || '',
-      dispatch: { sentCount: Number(report.outreach?.sent || 0) },
+      dispatch: { sentCount: report.outreach?.sent },
       queue: [],
       revenue: report.autopilot?.revenue || null
     },
@@ -101,9 +101,12 @@ export function buildCycleEvidence(report = {}, previousSignals = {}) {
   });
 
   const previous = previousSignals || {};
-  const currentOutreach = Number(previous.outreach_sent || 0);
-  const sentThisCycle = Number(report.outreach?.sent || 0);
-  evidence.signals.outreach_sent = currentOutreach + Math.max(0, sentThisCycle);
+  // The cycle only reports aggregate dispatches, not distinct recorded contacts.
+  // Preserve historical counts without incrementing them on dispatch or replay.
+  const priorOutreach = previous.outreach_sent;
+  evidence.signals.outreach_sent = Number.isSafeInteger(priorOutreach) && priorOutreach >= 0
+    ? priorOutreach
+    : 0;
 
   // Funnel and revenue signals are cumulative learning evidence. Never let a source
   // that only reports its latest window erase previously observed progress.
@@ -219,7 +222,7 @@ async function main() {
   console.log(`Top opportunity: ${report.autopilot?.topOpportunity?.title || report.marketPulse?.topOpportunity?.title || 'none'}`);
   console.log(`Selected market: ${report.marketResearch?.selectedMarket || report.config.market}`);
   console.log(`Facebook jobs queued: ${report.facebook?.queued || 0}/${report.facebook?.drafted || 0}`);
-  console.log(`Outreach sent: ${report.outreach?.sent || 0}`);
+  console.log(`Outreach dispatches reported (delivery unverified): ${report.outreach?.sent || 0}`);
   console.log(`Learning milestone: ${report.learning?.milestone || 'pre-revenue'}`);
   console.log(`Stranger customers: ${report.learning?.strangerCustomers || 0}/${report.learning?.strangerCustomerGoal || 10}`);
   console.log(`Next experiment: ${report.learning?.nextExperiment?.change_dimension || 'measurement'}`);
