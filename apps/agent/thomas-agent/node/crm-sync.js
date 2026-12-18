@@ -99,7 +99,14 @@ function contactIdentity(value = {}) {
 }
 
 function contactsMatch(left = {}, right = {}) {
-  if (contactIdentity(left) === contactIdentity(right)) return true;
+  const leftEmail = normalizeEmail(left.contact || left.email);
+  const rightEmail = normalizeEmail(right.contact || right.email);
+  if (leftEmail && rightEmail) return leftEmail === rightEmail;
+  const leftIdentity = contactIdentity(left);
+  const rightIdentity = contactIdentity(right);
+  if (leftIdentity === rightIdentity) return true;
+  // Distinct explicit contacts must never match by display name alone.
+  if (!leftIdentity.startsWith('name:') && !rightIdentity.startsWith('name:')) return false;
   const leftName = normalizeLower(left.name);
   const rightName = normalizeLower(right.name);
   return Boolean(leftName && rightName && leftName === rightName);
@@ -118,12 +125,19 @@ function leadFromOutreachEntry(entry = {}) {
   };
 }
 
+function latestDated(events) {
+  return events.reduce((best, event) => {
+    const time = Date.parse(event.timestamp);
+    return Number.isFinite(time) && (!best || time >= Date.parse(best.timestamp)) ? event : best;
+  }, null);
+}
+
 function mergeOutreachIntoLead(lead, entries = []) {
   const relevant = entries.filter(entry => contactsMatch(entry, lead));
   if (!relevant.length) return lead;
   const successful = relevant.filter(entry => ['sent', 'submitted', 'replied'].includes(normalizeLower(entry.status)));
   const replied = relevant.filter(entry => normalizeLower(entry.status) === 'replied');
-  const latest = (successful.length ? successful : relevant).slice().sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || ''))).pop();
+  const latest = latestDated(successful.length ? successful : relevant);
   return {
     ...lead,
     status: replied.length ? 'replied' : successful.length ? 'contacted' : lead.status,
@@ -276,7 +290,7 @@ function buildLeadTouch(lead, record, options = {}) {
 
 function buildOutreachTouch(entry, record, options = {}) {
   const now = normalizeText(options.now) || new Date().toISOString();
-  const status = normalizeLower(entry.status) || 'sent';
+  const status = normalizeLower(entry.status) || 'unknown';
   const kind = normalizeLower(entry.kind) || 'message';
   const id = `touch-agent-outreach-${stableHash([
     entry.timestamp,
@@ -324,13 +338,40 @@ function buildCrmSyncPayload({
   limit = 0,
   includeAll = false,
 } = {}) {
+  // Legacy name-only entries cannot identify a person when multiple
+  // explicit identities share that name. Resolve against the full input,
+  // before applying a preview limit, and leave ambiguous rows in the log.
+  const identitiesByName = new Map();
+  for (const candidate of [...leads, ...outreach]) {
+    const name = normalizeLower(candidate.name);
+    const identity = contactIdentity(candidate);
+    if (!name || identity.startsWith('name:')) continue;
+    if (!identitiesByName.has(name)) identitiesByName.set(name, new Set());
+    identitiesByName.get(name).add(identity);
+  }
+  outreach = outreach.filter(entry =>
+    normalizeText(entry.contact || entry.email || entry.site || entry.link)
+    || (identitiesByName.get(normalizeLower(entry.name))?.size || 0) < 2
+  );
+  const seenOutreachIdentities = new Set();
   const outreachOnlyLeads = outreach
     .filter(entry => normalizeText(entry.name) || normalizeText(entry.contact))
     .filter(entry => normalizeText(entry.contact) || normalizeText(entry.site))
     .filter(entry => !leads.some(lead => contactsMatch(lead, entry)))
-    .map(leadFromOutreachEntry);
-  const qualifiedLeads = [...leads, ...outreachOnlyLeads]
-    .filter((lead) => shouldSyncLeadToCrm(lead, { includeAll }));
+    .map(leadFromOutreachEntry)
+    .filter(lead => shouldSyncLeadToCrm(lead, { includeAll }))
+    .filter(lead => {
+      // A site-based lead already has one CRM identity, just like email.
+      const identity = contactIdentity(lead);
+      if (identity.startsWith('name:')) return true;
+      if (seenOutreachIdentities.has(identity)) return false;
+      seenOutreachIdentities.add(identity);
+      return true;
+    });
+  const qualifiedLeads = [
+    ...leads.filter(lead => shouldSyncLeadToCrm(lead, { includeAll })),
+    ...outreachOnlyLeads,
+  ];
   const selectedLeads = limit > 0 ? qualifiedLeads.slice(0, limit) : qualifiedLeads;
   const records = selectedLeads.map((lead) => buildCrmRecord(mergeOutreachIntoLead(lead, outreach), { now }));
   const byIdentity = new Map();
@@ -344,21 +385,26 @@ function buildCrmSyncPayload({
 
   const touches = records.map((record) => buildLeadTouch(byId.get(record.id).lead, record, { now }));
   for (const entry of outreach) {
-    const match = byIdentity.get(contactIdentity(entry)) || byName.get(normalizeLower(entry.name));
+    const fallback = byName.get(normalizeLower(entry.name));
+    const match = byIdentity.get(contactIdentity(entry)) || (fallback && contactsMatch(entry, fallback.lead) ? fallback : null);
     if (!match) continue;
     touches.push(buildOutreachTouch(entry, match.record, { now }));
   }
 
   for (const record of records) {
-    const entries = outreach.filter(entry => contactsMatch(entry, record));
+    // The projected record does not carry the source site's identity.
+    const entries = outreach.filter(entry => contactsMatch(entry, byId.get(record.id).lead));
     const successful = entries.filter(entry => ['sent', 'submitted'].includes(normalizeLower(entry.status)));
     const replies = entries.filter(entry => normalizeLower(entry.status) === 'replied');
-    const latest = entries.slice().sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || ''))).pop();
-    if (!latest) continue;
-    record.lastContacted = successful.length ? isoDate(latest.timestamp, new Date(now)) : record.lastContacted;
-    record.lastTouchType = replies.length ? 'reply-received' : 'outreach-sent';
+    const latest = latestDated(entries);
+    if (!entries.length) continue;
+    const lastSent = latestDated(successful);
+    const lastReply = latestDated(replies);
+    record.lastContacted = lastSent ? isoDate(lastSent.timestamp, new Date(now)) : record.lastContacted;
+    record.lastTouchType = replies.length ? 'reply-received' : successful.length ? 'outreach-sent' : 'outreach-failed';
     record.replyCount = replies.length;
-    record.lastReplyAt = replies.length ? replies[replies.length - 1].timestamp : '';
+    record.lastReplyAt = lastReply?.timestamp || '';
+    if (!latest) continue;
     record.lastCampaign = normalizeText(latest.campaignId || latest.experiment || latest.experimentId);
     record.lastVariant = normalizeText(latest.variant);
     record.lastMessageSubject = normalizeText(latest.subject);
