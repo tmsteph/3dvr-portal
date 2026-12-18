@@ -56,6 +56,24 @@ body.notes-page .note-content:focus-visible {
   border-radius: 8px;
 }
 
+body.notes-page .points-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgba(215, 170, 98, 0.4);
+  border-radius: 999px;
+  background: rgba(215, 170, 98, 0.12);
+  color: var(--notes-warn);
+  font-weight: 700;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+body.notes-page .points-pill[hidden] {
+  display: none;
+}
+
 body.notes-page .notes-actionbar {
   position: sticky;
   top: 0;
