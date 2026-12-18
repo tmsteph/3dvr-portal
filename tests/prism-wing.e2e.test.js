@@ -149,10 +149,11 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
     // Observe browser frame cadence and delivered input without changing the
-    // simulation, input duration, or displacement assertion.
+    // simulation or displacement assertion. Hold input for a fixed observed\n    // capped-frame budget rather than a variable number of simulation steps.
     await strafePage.evaluate(() => {
       const frames = [];
       const input = [];
+      let cappedFrameMs = 0;
       const start = performance.now();
       const recordInput = event => {
         if (event.code === 'KeyD') input.push({ type: event.type, ms: performance.now() - start });
@@ -161,10 +162,12 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
       window.addEventListener('keyup', recordInput, true);
       let handle;
       const sample = timestamp => {
+        if (frames.length) cappedFrameMs += Math.min(timestamp - frames[frames.length - 1], 50);
         frames.push(timestamp);
         handle = requestAnimationFrame(sample);
       };
       handle = requestAnimationFrame(sample);
+      window.__strafeObservedCappedMs = () => cappedFrameMs;
       window.__finishStrafeTiming = () => {
         cancelAnimationFrame(handle);
         window.removeEventListener('keydown', recordInput, true);
@@ -181,12 +184,17 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
       };
     });
     await strafePage.keyboard.down('KeyD');
-    await strafePage.waitForTimeout(750);
-    await strafePage.keyboard.up('KeyD');
+    try {
+      // The production animation caps dt at 50 ms. Do not wait for the\n      // displacement itself: a broken D key must still fail the assertion.\n      await strafePage.waitForFunction(() => window.__strafeObservedCappedMs() >= 750,
+        null, { polling: 100, timeout: 18_000 });
+    } finally {
+      await strafePage.keyboard.up('KeyD');
+    }
     const strafed = await state(strafePage);
     const timing = await strafePage.evaluate(() => {
       const result = window.__finishStrafeTiming();
       delete window.__finishStrafeTiming;
+      delete window.__strafeObservedCappedMs;
       return result;
     });
     // rAF cadence is an observer estimate, not the application's actual dt.
