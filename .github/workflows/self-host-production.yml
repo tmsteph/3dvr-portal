@@ -2,6 +2,11 @@ name: 3DVR Self-Hosted Production
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/self-host-production.yml'
+      - 'scripts/ops/deploy-headroom.mjs'
+      - 'tests/deploy-headroom.test.js'
   push:
     branches: [main]
 
@@ -17,9 +22,29 @@ env:
   PRIMARY_HOST: 40.160.137.41
 
 jobs:
+  headroom-tests:
+    name: Validate read-only deployment headroom policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+      - name: Run headroom regression tests without production credentials
+        run: |
+          set -euo pipefail
+          node --check scripts/ops/deploy-headroom.mjs
+          node --test tests/deploy-headroom.test.js
+
   deploy:
+    needs: headroom-tests
     name: Deploy portal to OVH-first 3DVR production
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -45,8 +70,6 @@ jobs:
           bash -n scripts/ops/install-organism-owner-bridge.sh
           bash -n scripts/ops/install-mark-chat-tracker.sh
           node --check scripts/ops/mark-chat-tracker.mjs
-          node --check scripts/ops/deploy-headroom.mjs
-          node --test tests/deploy-headroom.test.js
           node --test tests/operator-developer-access.test.js tests/organism-access.test.js tests/self-host-deploy-persistent-tunnel.test.js tests/self-host-deploy-safety.test.js tests/self-host-pipeline.test.js tests/self-host-transaction.test.js tests/needle-edge-browser.test.js
 
       - name: Resolve OVH-first portal credentials
