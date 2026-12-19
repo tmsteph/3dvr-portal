@@ -2,11 +2,6 @@ name: 3DVR Self-Hosted Production
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/self-host-production.yml'
-      - 'scripts/ops/deploy-headroom.mjs'
-      - 'tests/deploy-headroom.test.js'
   push:
     branches: [main]
 
@@ -15,7 +10,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('3dvr-headroom-pr-{0}', github.event.pull_request.number) || '3dvr-self-host-production' }}
+  group: 3dvr-self-host-production
   cancel-in-progress: false
 
 env:
