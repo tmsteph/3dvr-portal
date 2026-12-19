@@ -30,6 +30,8 @@ export function assessHeadroom(rows, ramKiB) {
   for (const d of devices.values()) {
     if (d.usedPct >= 90) reasons.push("device " + d.device + " at " + d.usedPct + "%");
     if (d.freeKiB < d.requiredKiB) reasons.push("device " + d.device + " below measured budget");
+    // Provisional emergency reserve: measured build budget must not consume the last 512 MiB.
+    else if (d.freeKiB - d.requiredKiB < 524288) reasons.push("device " + d.device + " below 512 MiB post-build reserve");
   }
   if (!Number.isSafeInteger(ramKiB) || ramKiB < 2097152) reasons.push("RAM evidence missing, invalid or below 2 GiB");
   return {state:reasons.length ? "HOLD" : "REVIEW", reasons, devices:[...devices.values()]};
