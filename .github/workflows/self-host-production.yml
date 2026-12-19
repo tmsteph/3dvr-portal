@@ -15,7 +15,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: 3dvr-self-host-production
+  group: ${{ github.event_name == 'pull_request' && format('3dvr-headroom-pr-{0}', github.event.pull_request.number) || '3dvr-self-host-production' }}
   cancel-in-progress: false
 
 env:
