@@ -5,6 +5,7 @@ import { buildTurnCredentialPayload } from '../src/webrtc/turn-credentials.js';
 import { createWorkboardGithubHandler } from '../src/workboard/github-feed.js';
 import { createAvFreelanceKitHandler } from '../src/av-freelance-kit.js';
 import { createCrmCheckHandler } from '../src/crm-check-handler.js';
+import { createKbNotesHandler } from '../kb-notes-handler.js';
 
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -134,6 +135,33 @@ function isCrmCheckRequest(req) {
   return route === 'crm-check';
 }
 
+function isKbNotesRequest(req) {
+  const requestUrl = getRequestUrl(req);
+  const route = normalizeText(requestUrl.searchParams.get('route'));
+  return route === 'kb-notes';
+}
+
+// The kb-notes handler speaks raw writeHead/end (its self-host dispatch
+// shape); session handlers speak res.status().json(). This adapter lets
+// the same handler run under both without converting either side.
+function adaptRawJsonRes(res) {
+  let status = 200;
+  const adapter = {
+    setHeader(key, value) { try { res.setHeader(key, value); } catch (_e) { /* header already sent */ } },
+    writeHead(nextStatus, headers = {}) {
+      status = nextStatus;
+      for (const [key, value] of Object.entries(headers || {})) adapter.setHeader(key, value);
+      return adapter;
+    },
+    end(body = '') {
+      let payload = null;
+      try { payload = body ? JSON.parse(body) : null; } catch (_e) { payload = null; }
+      return res.status(status).json(payload);
+    }
+  };
+  return adapter;
+}
+
 function resolveDeviceHints(req, body = {}) {
   const source = body?.device && typeof body.device === 'object' ? body.device : {};
   return normalizeDeviceHints({
@@ -190,6 +218,7 @@ export function createSessionHandler(options = {}) {
   const workboardGithub = createWorkboardGithubHandler({ config, fetchImpl });
   const avFreelanceKit = createAvFreelanceKitHandler({ config });
   const crmCheck = createCrmCheckHandler({ config });
+  const kbNotes = createKbNotesHandler({ readIdentity: readSessionIdentity });
 
   return async function handler(req, res) {
     setCorsHeaders(res);
@@ -197,6 +226,7 @@ export function createSessionHandler(options = {}) {
     if (req.method === 'GET' && isWorkboardGithubRequest(req)) return workboardGithub(req, res);
     if (req.method === 'GET' && isAvFreelanceKitRequest(req)) return avFreelanceKit(req, res);
     if (req.method === 'GET' && isCrmCheckRequest(req)) return crmCheck(req, res);
+    if (req.method === 'GET' && isKbNotesRequest(req)) return kbNotes(req, adaptRawJsonRes(res));
     if (req.method === 'GET' && isTurnCredentialRequest(req)) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(200).json(buildTurnCredentialPayload({ config }));

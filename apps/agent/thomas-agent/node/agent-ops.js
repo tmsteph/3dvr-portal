@@ -55,6 +55,14 @@ function deviceId(options = {}) {
   return normalizeText(options.deviceId) || DEFAULT_DEVICE_ID;
 }
 
+// Peer gate (2026-12-11 Gun writer audit): with the real relay-backed
+// graph, refuse to write unconnected; a local put ack is not delivery.
+// Injected rootNode (unit tests) skips the gate.
+async function ensurePeer(options = {}) {
+  if (options.rootNode) return;
+  await require('./gun-db').waitForPeer(options.peerTimeoutMs);
+}
+
 function putGun(node, payload, { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -100,6 +108,8 @@ async function writeHeartbeat(service = 'agent', options = {}) {
     return { ok: false, skipped: true, reason: 'agent ops disabled' };
   }
 
+  await ensurePeer(options);
+
   const now = options.now || Date.now();
   const id = deviceId(options);
   const payload = {
@@ -124,6 +134,8 @@ async function claimLease(resource, options = {}) {
   if (!COORDINATION_ENABLED && !options.force) {
     return { acquired: true, skipped: true, reason: 'agent ops disabled' };
   }
+
+  await ensurePeer(options);
 
   const id = scopedKey('lease', resource);
   const now = options.now || Date.now();
@@ -166,6 +178,8 @@ async function releaseLease(resource, token, options = {}) {
     return { released: false, skipped: true, reason: 'agent ops disabled' };
   }
 
+  await ensurePeer(options);
+
   const id = scopedKey('lease', resource);
   const node = ownerNode(options).get('leases').get(id);
   const current = await onceGun(node, options);
@@ -199,6 +213,8 @@ async function markHandled(kind, id, details = {}, options = {}) {
   if (!COORDINATION_ENABLED && !options.force) {
     return { marked: false, skipped: true, reason: 'agent ops disabled' };
   }
+
+  await ensurePeer(options);
 
   const key = scopedKey(kind, id);
   const record = {

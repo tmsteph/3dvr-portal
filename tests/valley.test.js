@@ -115,10 +115,10 @@ test('valley embodies one sprite: Pip, Wander\u2019s body, from a dated snapshot
   assert.match(html, /sprite: 'wander'/);
   assert.match(html, /petName: 'Pip'/);
   assert.match(html, /form: 'fox'/);
-  assert.match(html, /lastTickAt: '2026-11-16T04:54:18\.839Z'/);
+  assert.match(html, /lastTickAt: '2026-11-19T05:41:59\.248Z'/);
   assert.match(html, /mood: 'curious'/);
   assert.match(html, /heldQuestion:/);
-  assert.match(html, /snapshotAt: '2026-11-16'/);
+  assert.match(html, /snapshotAt: '2026-12-13'/);
   // the body runs in the same loop and draw pass as everything else
   assert.match(html, /function updatePet\(dt\)/);
   assert.match(html, /function drawPet\(\)/);

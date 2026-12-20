@@ -3,32 +3,52 @@ const { buildLeadId, writeCrmSync } = require('./crm-sync');
 
 function remoteProjectionRoots() {
   const Gun = require('gun');
-  const gun = Gun({
-    peers: [process.env.THREEDVR_GUN_RELAY || 'wss://portal.3dvr.tech/gun-relay'],
+  const { createPeerTools, RELAY } = require('./gun-db');
+  const relay = process.env.THREEDVR_GUN_RELAY || RELAY;
+  let WebSocketImpl = null;
+  try { WebSocketImpl = require('ws'); } catch { WebSocketImpl = null; }
+  const gunOptions = {
+    peers: [relay],
     axe: false,
     multicast: false,
     rad: false,
     radisk: false,
     localStorage: false,
     stats: false,
-  });
+  };
+  if (WebSocketImpl) gunOptions.WebSocket = WebSocketImpl;
+  const gun = Gun(gunOptions);
+  // Peer gate + cross-process verification for this instance, handed to
+  // writeCrmSync so projection writes fail loudly instead of counting
+  // local put acks as delivery (2026-12-11 Gun writer audit).
+  const tools = createPeerTools(gun, relay);
   return {
     crmRoot: gun.get('3dvr-crm'),
     touchRoot: gun.get(process.env.THREEDVR_GUN_PORTAL_ROOT || '3dvr-portal').get('crm-touch-log'),
+    peerGate: tools.waitForPeer,
+    verify: tools.verifyOnWire,
   };
 }
 
 function paymentReceiptFor(event = {}) {
-  let payload = {};
-  try { payload = JSON.parse(event.payload_json || '{}'); } catch {}
-  const payment = payload.payment && typeof payload.payment === 'object' ? payload.payment : payload;
-  const amountCents = Number(payment.amount_cents ?? payment.amountCents ?? payment.amount_paid ?? payment.amount_total);
+  // A quote, proposal, subscription ID or arbitrary amount is not a payment.
+  // The canonical producer must authenticate the receipt before recording this event.
+  if (event.type !== 'payment_succeeded') return null;
+  let payload;
+  try { payload = JSON.parse(event.payload_json || '{}'); } catch { return null; }
+  const payment = payload?.payment;
+  if (!payment || typeof payment !== 'object' || Array.isArray(payment)) return null;
+  const rawAmount = payment.amount_cents ?? payment.amountCents ?? payment.amount_paid;
+  const amountCents = typeof rawAmount === 'number' ? rawAmount : NaN;
   const currency = String(payment.currency || 'usd').trim().toUpperCase();
-  const paidAt = String(payment.paid_at || payment.paidAt || payment.created_at || event.created_at || '').trim();
+  const rawPaidAt = payment.paid_at ?? payment.paidAt;
+  const rawIntentId = payment.payment_intent_id ?? payment.paymentIntentId;
+  const paidAt = typeof rawPaidAt === 'string' ? rawPaidAt.trim() : '';
+  const paymentIntentId = typeof rawIntentId === 'string' ? rawIntentId.trim() : '';
   const recurringCents = Number(payment.recurring_cents ?? payment.recurringCents ?? payment.plan_amount_cents);
-  const hasAmount = Number.isFinite(amountCents) && amountCents >= 0;
-  const hasRecurring = Number.isFinite(recurringCents) && recurringCents >= 0;
-  if (!hasAmount && !payment.payment_intent_id && !payment.subscription_id && !payment.plan) return null;
+  const hasAmount = Number.isSafeInteger(amountCents) && amountCents > 0;
+  const hasRecurring = Number.isSafeInteger(recurringCents) && recurringCents >= 0;
+  if (!hasAmount || !paymentIntentId || !paidAt || !Number.isFinite(Date.parse(paidAt))) return null;
   return {
     amountCents: hasAmount ? amountCents : null,
     amount: hasAmount ? `${currency} ${(amountCents / 100).toFixed(2)}` : '',
@@ -37,7 +57,7 @@ function paymentReceiptFor(event = {}) {
     recurringCents: hasRecurring ? recurringCents : null,
     recurringValue: hasRecurring ? `${currency} ${(recurringCents / 100).toFixed(2)}` : '',
     plan: String(payment.plan || payment.plan_name || '').trim(),
-    paymentIntentId: String(payment.payment_intent_id || payment.paymentIntentId || '').trim(),
+    paymentIntentId,
     subscriptionId: String(payment.subscription_id || payment.subscriptionId || '').trim(),
   };
 }
@@ -118,6 +138,9 @@ async function projectPendingCrm(db, options = {}) {
       const now = new Date().toISOString();
       const response = await write({ records: [recordFor(prospect, event, now)], touches: [touchFor(prospect, event, now)] }, writeOptions);
       if (response?.errors?.length) throw new Error(response.errors.join('; '));
+      if (response?.records !== 1 || response?.touches !== 1) {
+        throw new Error('CRM projection incomplete: expected one record and one touch receipt');
+      }
       finishProjection(db, { id: row.id, status: 'succeeded' });
       result.succeeded += 1;
     } catch (error) {

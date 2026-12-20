@@ -44,6 +44,9 @@ jobs:
       - name: Run Operator business system regression tests
         run: node --test tests/operator-business-system.test.js tests/operator-runtime-resources.test.js tests/growth-desk.test.js
 
+      - name: Verify outreach approval and recipient containment (mock mail)
+        run: node --test tests/account-recovery-email.test.js tests/outreach-suppression.test.js
+
       - name: Run browser lane regression tests
         run: node --test tests/browser-lane-lease.test.js
 

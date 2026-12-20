@@ -25,14 +25,19 @@ try {
     });
     await page.goto(`${origin}/operator/`);
     // Confirm modules have loaded, including the search UI.
+    await page.locator('#operator-input').fill('open helm');
+    await page.locator('.app-search-result[data-top-result]').waitFor();
+    // Plain chat text must not activate app search; explicit slash intent still does.
     await page.locator('#operator-input').fill('helm');
+    await page.locator('#app-search-results').waitFor({ state: 'hidden' });
+    await page.locator('#operator-input').fill('/helm');
     await page.locator('.app-search-result[data-top-result]').waitFor();
     for (const selector of ['.header-actions a[href="/helm/"]', '.app-search-result[data-top-result]']) {
       await page.locator(selector).click();
       await page.waitForURL(`${origin}/helm/`);
       assert.equal(page.frames().length, 1, 'Helm is the top-level page');
       await page.goBack();
-      await page.locator('#operator-input').fill('helm');
+      await page.locator('#operator-input').fill('open helm');
       await page.locator('.app-search-result[data-top-result]').waitFor();
     }
     await page.locator('#app-search-close').click();
