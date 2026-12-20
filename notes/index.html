@@ -46,6 +46,15 @@
         <ul id="folders" class="folders-list" aria-label="Folder list"></ul>
       </div>
 
+      <div class="sidebar-section" id="kb-space">
+        <div class="section-heading">
+          <span>Knowledge base</span>
+        </div>
+        <input type="text" id="kb-capture-input" class="sidebar-input" placeholder="Quick capture & press Enter" aria-label="Quick capture to knowledge base inbox">
+        <ul id="kb-notes-list" class="notes-list" aria-label="Knowledge base notes"></ul>
+        <p id="kb-status" class="kb-status" aria-live="polite"></p>
+      </div>
+
       <div class="sidebar-section">
         <div class="section-heading">
           <span>Pages</span>
@@ -66,6 +75,7 @@
           <strong id="active-note-label" class="notes-context__note">No page selected</strong>
         </div>
         <div class="notes-actionbar__actions">
+          <span class="points-pill" id="pointsPill" aria-label="Spinner points">0 points</span>
           <span id="notes-sync-status" class="notes-sync-status" aria-live="polite">Sync ready</span>
           <span id="notes-save-status" class="notes-save-status" aria-live="polite">Ready</span>
           <button id="actionbar-open-sidebar" class="secondary-button" type="button">Spaces</button>
@@ -118,6 +128,11 @@
         </div>
         <input type="file" id="image-upload-input" class="note-image-input" accept="image/*" aria-hidden="true" tabindex="-1">
         <div id="note-content" class="note-content" contenteditable="true" data-placeholder="Start writing or type / for commands"></div>
+      </div>
+
+      <div id="kb-note-view" class="kb-note-view hidden" aria-label="Knowledge base note">
+        <h2 id="kb-note-title" class="kb-note-title"></h2>
+        <div id="kb-note-lines" class="kb-note-lines"></div>
       </div>
 
       <div id="slash-menu" class="slash-menu" role="menu" aria-hidden="true">
@@ -1872,5 +1887,152 @@
     updateWorkspaceSummary();
   </script>
   <script defer src="/issue-launcher.js"></script>
+  <script type="module">
+    import { createKbClient, renderKbNote } from './kb-space-client.js';
+
+    // Knowledge base space (Goal 51, slice 1): the markdown files in the
+    // knowledge base stay the source of truth; this view reads and writes
+    // them through the local bridge only, never through Gun.
+    const kbListEl = document.getElementById('kb-notes-list');
+    const kbStatusEl = document.getElementById('kb-status');
+    const kbCaptureEl = document.getElementById('kb-capture-input');
+    const kbViewEl = document.getElementById('kb-note-view');
+    const kbTitleEl = document.getElementById('kb-note-title');
+    const kbLinesEl = document.getElementById('kb-note-lines');
+    const emptyStateEl = document.getElementById('empty-state');
+    const editorWrapperEl = document.getElementById('editor-wrapper');
+    const kbClient = createKbClient(window.KB_NOTES_BASE || undefined);
+    let kbActiveSlug = null;
+
+    function kbSetStatus(text) {
+      if (kbStatusEl) kbStatusEl.textContent = text || '';
+    }
+
+    function kbShowView() {
+      kbViewEl.classList.remove('hidden');
+      if (emptyStateEl) emptyStateEl.classList.add('hidden');
+      if (editorWrapperEl) editorWrapperEl.classList.add('hidden');
+    }
+
+    function kbRenderNote(note) {
+      kbTitleEl.textContent = note.title || note.slug;
+      kbLinesEl.replaceChildren();
+      for (const line of renderKbNote(note)) {
+        if (line.kind === 'title') continue;
+        if (line.kind === 'checkbox') {
+          const label = document.createElement('label');
+          label.className = 'kb-line kb-line--checkbox';
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = line.checked;
+          box.addEventListener('change', async () => {
+            box.disabled = true;
+            try {
+              const updated = await kbClient.toggle(note.slug, line.index);
+              kbRenderNote(updated);
+              kbSetStatus('Saved to the knowledge base file.');
+            } catch (err) {
+              box.disabled = false;
+              box.checked = !box.checked;
+              kbSetStatus('Knowledge base unreachable; change not saved.');
+            }
+          });
+          const text = document.createElement('span');
+          text.textContent = line.text;
+          label.append(box, text);
+          kbLinesEl.append(label);
+        } else {
+          const p = document.createElement('p');
+          p.className = 'kb-line';
+          p.textContent = line.text;
+          kbLinesEl.append(p);
+        }
+      }
+    }
+
+    async function kbOpenNote(slug) {
+      kbActiveSlug = slug;
+      try {
+        const note = await kbClient.read(slug);
+        kbShowView();
+        kbRenderNote(note);
+        kbSetStatus('');
+      } catch (err) {
+        kbSetStatus('Knowledge base unreachable.');
+      }
+    }
+
+    async function kbRefreshList() {
+      if (!kbListEl) return;
+      try {
+        const notes = await kbClient.list();
+        kbListEl.replaceChildren();
+        for (const note of notes) {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'kb-note-button';
+          btn.textContent = note.title || note.slug;
+          if (note.slug === kbActiveSlug) btn.classList.add('active');
+          btn.addEventListener('click', () => kbOpenNote(note.slug));
+          li.append(btn);
+          kbListEl.append(li);
+        }
+        kbSetStatus(notes.length ? '' : 'No knowledge base notes yet.');
+      } catch (err) {
+        kbSetStatus('Knowledge base offline (bridge not running).');
+      }
+    }
+
+    if (kbCaptureEl) {
+      kbCaptureEl.addEventListener('keydown', async (event) => {
+        if (event.key !== 'Enter') return;
+        const text = kbCaptureEl.value.trim();
+        if (!text) return;
+        kbCaptureEl.disabled = true;
+        try {
+          await kbClient.capture(text);
+          kbCaptureEl.value = '';
+          kbSetStatus('Captured to the knowledge base inbox.');
+          await kbRefreshList();
+        } catch (err) {
+          kbSetStatus('Knowledge base unreachable; not captured.');
+        } finally {
+          kbCaptureEl.disabled = false;
+        }
+      });
+    }
+
+    kbRefreshList();
+  </script>
+  <script>
+    /* Notes shows the shared spinner points total, display-only: it reads
+       the same localStorage key ('spinner.points.v1') as /spinner/, the
+       homepage, /valley/, and /little-fish/, and never writes it. Notes
+       awards nothing; play surfaces stay the only earners. On any storage
+       failure the pill hides rather than showing a wrong number. */
+    (() => {
+      const pointsPill = document.getElementById('pointsPill');
+      if (!pointsPill) return;
+      const POINTS_KEY = 'spinner.points.v1';
+      const renderPoints = () => {
+        let points = 0;
+        try {
+          points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+        } catch {
+          pointsPill.hidden = true;
+          return;
+        }
+        if (!Number.isFinite(points) || points < 0) points = 0;
+        pointsPill.hidden = false;
+        pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
+      };
+      renderPoints();
+      addEventListener('focus', renderPoints);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') renderPoints();
+      });
+    })();
+  </script>
 </body>
 </html>

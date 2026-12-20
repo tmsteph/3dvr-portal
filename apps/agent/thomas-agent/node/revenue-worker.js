@@ -1,12 +1,10 @@
 const fs = require('node:fs');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { acknowledgedDeliveryCount, createProspect, getProspect, openLedger, startRun, finishRun, transitionProspect } = require('./revenue-ledger');
 const { deliverProspect } = require('./revenue-delivery');
 const { consumeInboxState } = require('./revenue-inbox-consumer');
 const { projectPendingCrm } = require('./revenue-crm-projection');
 
-const execFileAsync = promisify(execFile);
+const DELIVERY_BLOCKED = 'Revenue delivery blocked: message-specific human approval and an attributable provider receipt are not wired.';
 
 function releaseSha() {
   return String(process.env.THREEDVR_RELEASE_SHA || 'unknown').trim();
@@ -57,13 +55,8 @@ function prepareCandidate(db, candidate) {
   return { prospect: getProspect(db, prospect.id), eligible: prospect.state === 'eligible' };
 }
 
-async function sendCandidate(candidate) {
-  const script = require.resolve('./send-outreach-email');
-  const contact = String(candidate.contact).replace(/^mailto:/i, '');
-  const result = await execFileAsync(process.execPath, [
-    script, '--to', contact, '--subject', candidate.subject, '--text', candidate.body,
-  ], { timeout: Number.parseInt(process.env.THREEDVR_REVENUE_SEND_TIMEOUT_MS || '30000', 10) });
-  return { acknowledged: true, messageId: '', transport: 'portal', stdout: result.stdout };
+async function sendCandidate() {
+  throw new Error(DELIVERY_BLOCKED);
 }
 
 async function deliverCandidate(db, options = {}) {
@@ -72,10 +65,19 @@ async function deliverCandidate(db, options = {}) {
   }
   const candidate = loadCandidate();
   if (!candidate) return { attempted: 0, sends: 0, reason: 'no candidate' };
+  // The legacy CLI is approval-blocked and cannot return a provider receipt.
+  // Stop before prospect transitions or a delivery reservation; injected senders
+  // are for controlled tests, not a production approval mechanism.
+  if (typeof options.send !== 'function') {
+    return { attempted: 0, sends: 0, error: DELIVERY_BLOCKED };
+  }
   const startOfUtcDay = new Date();
   startOfUtcDay.setUTCHours(0, 0, 0, 0);
-  const dailyLimit = Number.parseInt(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT || '1', 10);
-  const campaignLimit = Number.parseInt(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT || '10', 10);
+  const dailyLimit = Number(process.env.THREEDVR_REVENUE_DAILY_SEND_LIMIT ?? '1');
+  const campaignLimit = Number(process.env.THREEDVR_REVENUE_CAMPAIGN_SEND_LIMIT ?? '10');
+  if (![dailyLimit, campaignLimit].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    return { attempted: 0, sends: 0, error: 'Invalid delivery quota' };
+  }
   const dailySent = acknowledgedDeliveryCount(db, { since: startOfUtcDay.toISOString() });
   const campaignSent = acknowledgedDeliveryCount(db, { since: '1970-01-01T00:00:00.000Z', campaignId: candidate.campaignId || 'market-research' });
   if (dailySent >= dailyLimit || campaignSent >= campaignLimit) {
@@ -87,12 +89,14 @@ async function deliverCandidate(db, options = {}) {
   }
   const result = await deliverProspect(
     db,
-    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId },
-    () => (options.send || sendCandidate)(candidate),
+    { prospectId: prepared.prospect.id, attemptId: candidate.attemptId, quota: { dailyLimit, campaignLimit } },
+    () => options.send(candidate),
   );
+  if (result.blocked) return { attempted: 0, sends: 0, reason: result.reason, dailyUsed: result.dailyUsed, campaignUsed: result.campaignUsed };
   return {
-    attempted: 1,
-    sends: result.prospect.state === 'sent' && !result.replayed ? 1 : 0,
+    attempted: result.replayed ? 0 : 1,
+    sends: !result.error && !result.replayed && result.attempt?.status === 'acknowledged' &&
+      result.attempt.message_id && result.attempt.transport ? 1 : 0,
     prospectId: prepared.prospect.id,
     state: result.prospect.state,
     error: result.error || '',
@@ -104,23 +108,35 @@ async function run(triggerId = process.env.THREEDVR_TRIGGER_ID || `manual:${Date
   try {
     const started = startRun(db, { triggerId, releaseSha: releaseSha() });
     if (started.replayed) return { ...started.run, replayed: true };
-    const inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
-    const delivery = await deliverCandidate(db, options);
-    const crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
-      ? await projectPendingCrm(db, options.crm || {})
-      : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
-    const failed = inbox.errors.length || crm.failed || delivery.error;
-    const finished = finishRun(db, {
-      runId: started.run.id,
-      status: failed ? 'failed' : 'succeeded',
-      summary: {
-        mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery',
-        sends: delivery.sends,
-        delivery,
-        inbox,
-        crm,
-      },
-    });
+    let phase = 'inbox';
+    let inbox, delivery, crm;
+    let status, summary;
+    try {
+      inbox = consumeInboxState(db, process.env.THREEDVR_INBOX_STATE_FILE);
+      phase = 'delivery';
+      delivery = await deliverCandidate(db, options);
+      phase = 'crm';
+      crm = /^(1|true|yes|on)$/i.test(String(process.env.THREEDVR_CRM_PROJECTION_ENABLED || ''))
+        ? await projectPendingCrm(db, options.crm || {})
+        : { attempted: 0, succeeded: 0, failed: 0, disabled: true };
+      phase = 'summary';
+      const failed = inbox.errors.length || crm.failed || delivery.error;
+      status = failed ? 'failed' : 'succeeded';
+      summary = { mode: delivery.disabled ? 'no-send-canary' : 'bounded-delivery', sends: delivery.sends, delivery, inbox, crm };
+    } catch {
+      // Record the failure rather than leaving this trigger permanently running.
+      // Never infer zero sends when delivery started but did not return a result.
+      // Do not persist arbitrary exception text (candidate data may be sensitive).
+      status = 'failed';
+      summary = {
+        mode: 'interrupted', failedPhase: phase,
+        sends: delivery?.sends ?? (phase === 'inbox' ? 0 : null),
+        ...(inbox ? { inbox } : {}),
+        ...(delivery ? { delivery } : {}),
+        ...(crm ? { crm } : {}),
+      };
+    }
+    const finished = finishRun(db, { runId: started.run.id, status, summary });
     return { ...finished, replayed: false };
   } finally {
     db.close();

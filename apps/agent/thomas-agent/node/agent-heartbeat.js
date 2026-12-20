@@ -1,6 +1,16 @@
 const { execFileSync } = require('child_process');
 const os = require('os');
-const { writeHeartbeat: writeAgentOpsHeartbeat, onceGun, putGun } = require('./agent-ops');
+const { writeHeartbeat: writeAgentOpsHeartbeat, onceGun, putGun: agentOpsPutGun } = require('./agent-ops');
+
+// Peer gate (2026-12-11 Gun writer audit): every direct Gun write in this
+// file goes through the real relay-backed graph, so refuse to write
+// unconnected; a local put ack is not delivery. Callers already catch and
+// log these rejections as skipped heartbeats, which keeps the failure loud
+// without crashing the heartbeat loop.
+async function putGun(node, payload, options = {}) {
+  await require('./gun-db').waitForPeer(options.peerTimeoutMs);
+  return agentOpsPutGun(node, payload, options);
+}
 const { buildSalesSummary, gunSafe } = require('./sales-summary');
 
 const OWNER_ALIAS = process.env.THREEDVR_AGENT_OWNER_ALIAS || 'tmsteph@3dvr';

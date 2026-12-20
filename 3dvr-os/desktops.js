@@ -31,6 +31,27 @@
     state.activeId = desktop.id;
     return desktop;
   }
+  // The front mirror of addDesktop: insert at the beginning of the order,
+  // so a desktop can be opened ahead of the existing ones and the rest
+  // rearranged around it. Ids are stable, so nothing renumbers.
+  function addDesktopAtFront(state, name, id) {
+    const desktop = { id: id || genId(), name: String(name || 'Desktop ' + state.desktops.length).slice(0, 40) };
+    state.desktops.unshift(desktop);
+    return desktop;
+  }
+  // The front mirror of createAndActivate: insert at the beginning and
+  // land on the new desktop in a single step.
+  function createAndActivateAtFront(state, name, id) {
+    const desktop = addDesktopAtFront(state, name, id);
+    state.activeId = desktop.id;
+    return desktop;
+  }
+  // A desktop counts as holding windows when any window is assigned to it
+  // (the same notion the desktops view renders as chips). The blank-spare
+  // rule in the shell wiring keys off this.
+  function hasWindows(state, id) {
+    return Object.values(state.assignments).includes(id);
+  }
   function renameDesktop(state, id, name) {
     const desktop = state.desktops.find(d => d.id === id);
     const clean = String(name || '').trim().slice(0, 40);
@@ -161,7 +182,7 @@
       };
     } catch { return fallback; }
   }
-  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, WALLPAPERS, SHUFFLE_INTERVAL_MS, backgroundById, isValidBackground, parseBackgroundPref, serializeBackgroundPref, pickWallpaperId, initialBackgroundId, createState, isValid, addDesktop, createAndActivate, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
+  const model = { STORAGE_KEY, BACKGROUND_KEY, HINT_KEY, BACKGROUNDS, WALLPAPERS, SHUFFLE_INTERVAL_MS, backgroundById, isValidBackground, parseBackgroundPref, serializeBackgroundPref, pickWallpaperId, initialBackgroundId, createState, isValid, addDesktop, createAndActivate, addDesktopAtFront, createAndActivateAtFront, hasWindows, renameDesktop, removeDesktop, moveDesktop, setActive, adjacentId, classifySwipe, assignWindow, desktopOf, serialize, deserialize };
   if (typeof module !== 'undefined') module.exports = model;
   root.DaedalosDesktops = model;
   if (!root.document) return;
@@ -235,7 +256,25 @@
     render(); save();
   }
   function stepDesktop(dir, moveFocused) {
-    const next = adjacentId(state, dir);
+    let next = adjacentId(state, dir);
+    let created = false;
+    if (!next && dir < 0) {
+      // Going left past the first desktop creates a fresh blank one at the
+      // front (Thomas, 2026-12-11: "go left to create new blank workspace
+      // as well. This allows us to re-arange more easily."), mirroring how
+      // new desktops have always appeared at the right end. One spare
+      // blank only: a blank first desktop never grows another blank in
+      // front of itself, so blanks cannot pile up at the front. With
+      // Shift held, creation needs a focused window to carry onto it.
+      const focused = moveFocused ? workspace.querySelector('.window.open.focused') : null;
+      const canCreate = moveFocused
+        ? Boolean(focused) && desktopOf(state, focused.dataset.app) === state.activeId
+        : hasWindows(state, state.activeId);
+      if (canCreate) {
+        next = addDesktopAtFront(state, 'Desktop ' + state.desktops.length).id;
+        created = true;
+      }
+    }
     if (!next) { toast(dir > 0 ? 'Last desktop' : 'First desktop'); return; }
     if (moveFocused) {
       const focused = workspace.querySelector('.window.open.focused');
@@ -243,6 +282,7 @@
       assignWindow(state, focused.dataset.app, next);
     }
     switchDesktop(next);
+    if (created) toast(state.desktops[0].name + ' — a fresh desktop at the front');
   }
 
   /* ----- overlay ----- */

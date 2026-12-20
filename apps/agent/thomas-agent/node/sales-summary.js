@@ -226,9 +226,29 @@ function putGun(node, payload, timeoutMs = 2500) {
 }
 
 async function writeSalesSummary(summary = buildSalesSummary(), options = {}) {
-  const { portalAgentOpsNode } = require('./gun-db');
+  const gunDb = require('./gun-db');
+  const { portalAgentOpsNode } = gunDb;
   const ownerAlias = normalizeText(options.ownerAlias || summary.ownerAlias) || DEFAULT_OWNER_ALIAS;
+  // Peer gate + cross-process verification (2026-12-11 Gun writer audit):
+  // a local put ack is not delivery. Fail loudly in-band via the ack.
+  try {
+    await gunDb.waitForPeer(options.peerTimeoutMs);
+  } catch (error) {
+    console.error(`Sales summary write skipped: ${error.message || error}`);
+    return { ownerAlias, ack: { ok: false, err: error.message || 'gun peer not connected' } };
+  }
   const ack = await putGun(portalAgentOpsNode().get(ownerAlias).get('sales'), summary, options.timeoutMs || DEFAULT_WRITE_TIMEOUT_MS);
+  if (!ack?.err) {
+    const outcome = await gunDb.verifyOnWire([{
+      path: gunDb.portalAgentOpsPath(ownerAlias, 'sales'),
+      field: 'generatedAt',
+      equals: summary.generatedAt,
+    }]).catch(() => ({ ok: false }));
+    if (!outcome.ok) {
+      console.error('Sales summary write could not be verified on the relay (cross-process read-back failed).');
+      return { ownerAlias, ack: { ok: false, err: 'sales summary write not verified on the relay' } };
+    }
+  }
   return { ownerAlias, ack };
 }
 

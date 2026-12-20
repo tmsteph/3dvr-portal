@@ -15,6 +15,9 @@ canvas#scene.cursor-idle{cursor:none}
 .bar>*{pointer-events:auto}
 .pill,.back{display:inline-flex;align-items:center;gap:6px;background:#101c2ad9;border:1px solid #ffffff2e;border-radius:999px;padding:7px 12px;color:#fff;text-decoration:none;font-weight:700;font-size:.78rem;backdrop-filter:blur(10px)}
 button.pill{cursor:pointer;font-family:inherit}
+.points-pill{color:#f0ca63}
+.point-pop{position:fixed;z-index:30;color:#f0ca63;font-weight:900;font-size:1.35rem;text-shadow:0 2px 14px #0009;pointer-events:none;animation:point-pop 820ms cubic-bezier(.16,1,.3,1) forwards}
+@keyframes point-pop{from{transform:translate(-50%,-50%) scale(.7);opacity:0}18%{transform:translate(-50%,-78%) scale(1.15);opacity:1}to{transform:translate(-50%,-190%) scale(1);opacity:0}}
 .title{font-weight:950;letter-spacing:.04em;text-shadow:0 2px 12px #0009}
 .stats{margin-left:auto;display:flex;gap:7px;align-items:center}
 .dot{width:8px;height:8px;border-radius:50%;background:#8be08b;box-shadow:0 0 8px #8be08baa}
@@ -65,7 +68,7 @@ button.pill{cursor:pointer;font-family:inherit}
 .seg button{background:#ffffff12;border:1px solid #ffffff35;color:#fff;border-radius:999px;padding:6px 11px;font-size:.78rem;font-weight:700;cursor:pointer}
 .seg button.sel{background:#57b6ff;color:#0b1526;border-color:#57b6ff}
 #creatorPreview{background:#ffffff0d;border:1px solid #ffffff1f;border-radius:14px}
-@media(max-width:640px){.hint{bottom:118px;font-size:.68rem;max-width:92vw;white-space:normal;text-align:center}.deck{gap:6px;flex-wrap:nowrap;max-width:98vw;padding:6px 8px}.deck.yt{flex-wrap:wrap}.deck button{min-width:34px;height:34px}.deck select{max-width:34vw;height:34px}.deck input[type=range]{width:54px}.deck input[type=text]{width:104px}.bar{gap:5px;padding:8px}.pill,.back{padding:6px 9px;font-size:.72rem}.title{display:none}}
+@media(max-width:640px){.hint{bottom:118px;font-size:.68rem;max-width:92vw;white-space:normal;text-align:center}.deck{gap:6px;flex-wrap:nowrap;max-width:98vw;padding:6px 8px}.deck.yt{flex-wrap:wrap}.deck button{min-width:34px;height:34px}.deck select{max-width:34vw;height:34px}.deck input[type=range]{width:54px}.deck input[type=text]{width:104px}.bar{gap:5px;padding:8px;flex-wrap:wrap}.stats{flex-wrap:wrap;justify-content:flex-end;gap:5px}.pill,.back{padding:6px 9px;font-size:.72rem}.title{display:none}}
 </style>
 </head>
 <body>
@@ -78,6 +81,7 @@ button.pill{cursor:pointer;font-family:inherit}
     <span class="pill"><span class="dot" id="modeDot"></span><span id="modeLabel">living</span></span>
     <span class="pill">Day <b id="hudDay">1</b></span>
     <span class="pill">🍎 <b id="hudFruit">0</b></span>
+    <span class="pill points-pill" id="pointsPill" role="status" aria-label="Spinner points">0 points</span>
     <button class="pill" id="castBtn" type="button">Cast</button>
   </div>
 </div>
@@ -510,13 +514,13 @@ const PET_SNAPSHOT = {
   sprite: 'wander',
   petName: 'Pip',
   form: 'fox',
-  ticks: 1,
-  spentUsd: 0.000244,
-  budgetUsd: 3,
-  lastTickAt: '2026-11-16T04:54:18.839Z',
+  ticks: 26,
+  spentUsd: 0.099488,
+  budgetUsd: 0.099488,
+  lastTickAt: '2026-11-19T05:41:59.248Z',
   mood: 'curious',
   heldQuestion: 'Is "selects rather than decides" the true shared skeleton?',
-  snapshotAt: '2026-11-16'
+  snapshotAt: '2026-12-13'
 };
 const pet = { x: 420, dir: 1, phase: 0, state: 'idle', timer: 0.8, targetX: 420 };
 function petPickNext() {
@@ -861,6 +865,49 @@ window.addEventListener('keyup', e => {
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
   if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
 });
+/* Valley plays earn the same spinner points as /spinner/ and the
+   homepage: one shared total in localStorage under
+   'spinner.points.v1', never a second counter. +1 only for a
+   deliberate play: a right-click hop, or a click/tap stroll that
+   completes on pointerup without turning into a drag. Wheel zoom,
+   drag/arrow steering, and idle wandering earn nothing. */
+const pointsPill = document.getElementById('pointsPill');
+const POINTS_KEY = 'spinner.points.v1';
+let points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+if (!Number.isFinite(points) || points < 0) points = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const renderPoints = () => {
+  if (pointsPill) pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
+};
+const awardPoint = (x, y) => {
+  points += 1;
+  localStorage.setItem(POINTS_KEY, String(points));
+  renderPoints();
+  if (reduceMotion) return;
+  const pop = document.createElement('span');
+  pop.className = 'point-pop';
+  pop.textContent = '+1';
+  pop.style.left = x + 'px';
+  pop.style.top = y + 'px';
+  document.body.appendChild(pop);
+  setTimeout(() => pop.remove(), 860);
+};
+renderPoints();
+let strollPending = null;
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button === 2) { awardPoint(e.clientX, e.clientY); return; }
+  if (e.button !== undefined && e.button !== 0) return;
+  strollPending = { x: e.clientX, y: e.clientY };
+});
+canvas.addEventListener('pointermove', e => {
+  if (strollPending && Math.abs(e.clientX - strollPending.x) > 14) strollPending = null;
+});
+canvas.addEventListener('pointerup', e => {
+  if (!strollPending) return;
+  strollPending = null;
+  awardPoint(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointercancel', () => { strollPending = null; });
 let touchStart = null;
 canvas.addEventListener('pointerdown', e => {
   takeOver();

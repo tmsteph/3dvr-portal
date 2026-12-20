@@ -104,6 +104,31 @@
       outline: none;
     }
 
+    .points-pill {
+      min-height: 42px;
+      padding: 9px 13px;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid rgba(240, 202, 99, 0.28);
+      border-radius: 999px;
+      background: rgba(7, 17, 31, 0.64);
+      color: #f0ca63;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      backdrop-filter: blur(14px);
+    }
+
+    .point-pop {
+      position: fixed;
+      z-index: 30;
+      color: #f0ca63;
+      font-weight: 900;
+      font-size: 1.35rem;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+      animation: point-pop 820ms cubic-bezier(.16,1,.3,1) forwards;
+    }
+
     main {
       min-height: 100dvh;
       display: grid;
@@ -229,6 +254,12 @@
       to { transform: scale(18); opacity: 0; }
     }
 
+    @keyframes point-pop {
+      from { transform: translate(-50%, -50%) scale(0.7); opacity: 0; }
+      18% { transform: translate(-50%, -78%) scale(1.15); opacity: 1; }
+      to { transform: translate(-50%, -190%) scale(1); opacity: 0; }
+    }
+
     @media (max-width: 640px) {
       .play-stage { width: min(92vw, 32rem); }
       .portal-swirl-logo { width: min(86vw, 29rem); }
@@ -248,6 +279,7 @@
 <body data-hyper="false">
   <div class="topbar">
     <a href="/" aria-label="Back to 3DVR Portal">← Portal</a>
+    <span class="points-pill" id="pointsPill" role="status" aria-label="Spinner points">0 points</span>
     <button id="resetPlay" type="button">Reset</button>
   </div>
 
@@ -277,6 +309,10 @@
       const stage = document.getElementById('playStage');
       const reset = document.getElementById('resetPlay');
       const hint = document.getElementById('playHint');
+      const pointsPill = document.getElementById('pointsPill');
+      const POINTS_KEY = 'spinner.points.v1';
+      let points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+      if (!Number.isFinite(points) || points < 0) points = 0;
       const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       let scale = 1;
       let energy = 0;
@@ -300,6 +336,26 @@
         setTimeout(() => pulse.remove(), 820);
       };
 
+      const renderPoints = () => {
+        pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
+      };
+
+      const awardPoint = (x, y) => {
+        points += 1;
+        localStorage.setItem(POINTS_KEY, String(points));
+        renderPoints();
+        if (reduceMotion) return;
+        const pop = document.createElement('span');
+        pop.className = 'point-pop';
+        pop.textContent = '+1';
+        pop.style.left = x + 'px';
+        pop.style.top = y + 'px';
+        document.body.appendChild(pop);
+        setTimeout(() => pop.remove(), 860);
+      };
+
+      renderPoints();
+
       const wake = (amount = 1) => {
         energy = Math.min(12, energy + amount);
         if (energy >= 8) body.dataset.hyper = 'true';
@@ -316,6 +372,7 @@
       stage.addEventListener('pointerup', (event) => {
         wake(1);
         addPulse(event.clientX, event.clientY);
+        awardPoint(event.clientX, event.clientY);
       });
 
       stage.addEventListener('dblclick', (event) => {
