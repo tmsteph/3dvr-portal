@@ -5,10 +5,9 @@ import { readFile } from 'node:fs/promises';
 const releasesDir = new URL('../releases/', import.meta.url);
 
 describe('road to 1.0: campaign 1 public face (v0.0.65-v0.0.72)', () => {
-  it('shows v0.0.72 as the latest release and groups the road to 1.0 into campaigns', async () => {
+  it('groups the road to 1.0 into campaigns', async () => {
     const index = await readFile(new URL('index.html', releasesDir), 'utf8');
 
-    assert.match(index, /<h2>Latest Release<\/h2>[\s\S]*href="v0\.0\.72\.html">v0\.0\.72/);
     assert.match(index, /<h2>Road to 1\.0<\/h2>/);
     assert.match(index, /Campaign 1: Public Face\. Shipped\./);
     assert.match(index, /Campaign 2: The Daily Tool\. In progress\./);
@@ -28,7 +27,7 @@ describe('road to 1.0: campaign 1 public face (v0.0.65-v0.0.72)', () => {
       ['v0.0.69.html', 'v0.0.68.html', 'v0.0.70.html', /portal\.3dvr\.tech\/portfolio\//],
       ['v0.0.70.html', 'v0.0.69.html', 'v0.0.71.html', /portal\.3dvr\.tech\/timeline\//],
       ['v0.0.71.html', 'v0.0.70.html', 'v0.0.72.html', /portal\.3dvr\.tech\/law-office-automation\//],
-      ['v0.0.72.html', 'v0.0.71.html', null, /portal\.3dvr\.tech\/services\//],
+      ['v0.0.72.html', 'v0.0.71.html', 'v0.0.73.html', /portal\.3dvr\.tech\/services\//],
     ];
 
     for (const [filename, previous, next, liveUrl] of pages) {
