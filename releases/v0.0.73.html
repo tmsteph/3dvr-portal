@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.73 (December 21, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+  <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.72.html">Previous release</a>
+    <span>Latest release</span>
+  </nav>
+
+  <h1>Release v0.0.73</h1>
+  <div class="tag">December 21, 2026</div>
+
+  <div class="section">
+    <h2>What shipped</h2>
+    <p>
+      <strong>The Danny dead end is fixed:</strong> visitors who went to
+      <a href="https://portal.3dvr.tech/danny">portal.3dvr.tech/danny</a> hit a 404, because
+      Danny Gomez's stagehand page lives at
+      <a href="https://danny.3dvr.tech/">danny.3dvr.tech</a>. Both /danny and /danny/ on the
+      portal now redirect there.
+    </p>
+    <ul>
+      <li>Traffic evidence: the portal traffic aggregates for December 7 to 20, 2026 counted 8 filtered document requests to /danny and /danny/ that ended in a 404, the most-hit real dead end on the portal in that window. Filtered counts are an upper bound on human traffic.</li>
+      <li>Test evidence: before the fix both paths returned 404; after it, both return a 302 to danny.3dvr.tech and following the redirect lands on the live page with a 200.</li>
+      <li>Nothing else moved: the portal home, releases, and the other public pages were re-checked after the change and all answer as before.</li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>Road to 1.0</h2>
+    <p>
+      This is a traffic-driven fix from the portal traffic loop: real dead ends visitors hit
+      rank first. The campaigns ahead are on the releases index, under
+      <a href="index.html">Road to 1.0</a>.
+    </p>
+  </div>
+
+  <div class="section">
+    <h2>In short</h2>
+    <p>
+      v0.0.73 shipped December 21, 2026: portal.3dvr.tech/danny no longer dead-ends; it sends
+      visitors straight to Danny's page.
+    </p>
+  </div>
+
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+  <script defer src="/issue-launcher.js"></script>
+</body>
+</html>
