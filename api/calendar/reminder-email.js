@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 import { createBookingRequestHandler } from '../../src/calendar/booking-request-email.js';
@@ -1207,6 +1207,88 @@ export function createMakeMoneyIntakeEmailHandler(options = {}) {
   };
 }
 
+// Private crew intake: a named member sends gig screenshots/notes with a
+// personal access code. Only the SHA-256 hash of each code lives here;
+// rotate a code by replacing its hash. Submissions email the 3DVR inbox
+// with the screenshot attached and are never posted publicly.
+const CREW_INTAKE_MEMBERS = {
+  mark: { name: 'Mark New', codeHash: '8d02b017aa08d28f0dcf54c92ce8323b13b6db356e5d58a55bf28a02dd37b47f' }
+};
+
+export function createCrewIntakeEmailHandler(options = {}) {
+  const { config = process.env, mailTransport, protection = createPublicRequestProtection(), sourceFor = requestSource, audit } = options;
+  function getTransport() { return mailTransport || createTransport(config); }
+  return async function crewIntakeEmailHandler(req, res) {
+    setCorsHeaders(res);
+    if (req.method === 'OPTIONS') return res.status(200).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+    if (normalizeText(req.body?.website)) return res.status(200).json({ success: true, mode: 'crew-intake' });
+    const source = sourceFor(req);
+    function checkLimit(buckets) {
+      try {
+        const retryAfter = protection.consume(buckets);
+        if (!retryAfter) return false;
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Too many requests. Please try again later.' });
+      } catch { res.status(503).json({ error: 'Intake is temporarily unavailable.' }); }
+      return true;
+    }
+    if (checkLimit([{ key: `crew-intake:ip:${source}`, limit: 10, windowMs: 600_000 }])) return res;
+    const member = CREW_INTAKE_MEMBERS[normalizeText(req.body?.member).toLowerCase()];
+    const code = normalizeText(req.body?.code);
+    const expected = member ? Buffer.from(member.codeHash, 'hex') : Buffer.alloc(32);
+    const plainHash = createHash('sha256').update(code).digest();
+    if (!member || !code || plainHash.length !== expected.length || !timingSafeEqual(plainHash, expected)) {
+      audit?.('crew-intake-denied', protection.fingerprint(req, source));
+      return res.status(403).json({ error: 'Access code not recognized.' });
+    }
+    const kind = ['offer', 'confirmed', 'availability', 'other'].includes(req.body?.kind) ? req.body.kind : 'other';
+    const notes = normalizeText(req.body?.notes).slice(0, 2000);
+    const imageRaw = typeof req.body?.image === 'string' ? req.body.image : '';
+    let attachment = null;
+    if (imageRaw) {
+      const match = imageRaw.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) return res.status(400).json({ error: 'Screenshot must be a JPEG, PNG, or WebP image.' });
+      const buffer = Buffer.from(match[2], 'base64');
+      if (!buffer.length || buffer.length > 600_000) return res.status(400).json({ error: 'Screenshot is too large. Try again; it is resized automatically.' });
+      const magicOk = match[1] === 'jpeg'
+        ? buffer[0] === 0xff && buffer[1] === 0xd8
+        : match[1] === 'png'
+          ? buffer[0] === 0x89 && buffer[1] === 0x50
+          : buffer.toString('ascii', 0, 4) === 'RIFF';
+      if (!magicOk) return res.status(400).json({ error: 'Screenshot file did not look like an image.' });
+      attachment = { filename: `gig-${kind}.${match[1] === 'jpeg' ? 'jpg' : match[1]}`, content: buffer, contentType: `image/${match[1]}` };
+    }
+    if (!attachment && !notes) return res.status(400).json({ error: 'Add a screenshot or a note.' });
+    const inbox = normalizeEmail(config.GMAIL_USER);
+    if (!inbox) return res.status(503).json({ error: 'Intake email is not configured.' });
+    let transport;
+    try { transport = getTransport(); } catch (error) { return res.status(503).json({ error: error.message || 'Intake email is unavailable.' }); }
+    if (checkLimit([{ key: 'crew-intake:global', limit: 30, windowMs: 3_600_000 }])) return res;
+    const text = [
+      `Private crew intake from ${member.name}`, '',
+      `Kind: ${kind}`,
+      `Screenshot: ${attachment ? 'attached' : '(none)'}`,
+      '', 'Notes:', notes || '(none)', '',
+      'Track date, venue, role, rate, call time. Never accept or decline without the member saying yes.'
+    ].join('\n');
+    try {
+      await transport.sendMail({
+        from: `"3DVR Crew Intake" <${inbox}>`,
+        to: [inbox],
+        subject: `Crew intake — ${member.name} — ${kind}`,
+        text,
+        attachments: attachment ? [attachment] : []
+      });
+      audit?.('crew-intake-queued', protection.fingerprint(req, source));
+      return res.status(200).json({ success: true, mode: 'crew-intake' });
+    } catch {
+      audit?.('crew-intake-mail-failed', protection.fingerprint(req, source));
+      return res.status(500).json({ error: 'Unable to queue the intake.' });
+    }
+  };
+}
+
 export function createUnifiedEmailHandler(options = {}) {
   const {
     config = process.env,
@@ -1220,6 +1302,7 @@ export function createUnifiedEmailHandler(options = {}) {
   const bookingRequestHandler = createBookingRequestHandler({ config, mailTransport });
   const freeSiteRequestHandler = createFreeSiteRequestEmailHandler({ config, mailTransport, ...options.freeSite });
   const makeMoneyIntakeHandler = createMakeMoneyIntakeEmailHandler({ config, mailTransport, ...options.makeMoney });
+  const crewIntakeHandler = createCrewIntakeEmailHandler({ config, mailTransport, ...options.crewIntake });
 
   return async function unifiedEmailHandler(req, res) {
     setCorsHeaders(res);
@@ -1241,6 +1324,9 @@ export function createUnifiedEmailHandler(options = {}) {
     }
     if (mode === 'make-money-intake') {
       return makeMoneyIntakeHandler(req, res);
+    }
+    if (mode === 'crew-intake') {
+      return crewIntakeHandler(req, res);
     }
     if (
       mode === 'lookup'

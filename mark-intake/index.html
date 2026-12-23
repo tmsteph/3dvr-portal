@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Private gig intake — 3DVR</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1220;color:#e8eef7}
+  main{max-width:560px;margin:0 auto;padding:28px 20px 48px}
+  h1{font-size:28px;margin:0 0 8px}
+  p{color:#b9c6d8;line-height:1.5}
+  label{display:block;margin:18px 0 6px;font-weight:600}
+  input,select,textarea{width:100%;padding:14px;border-radius:12px;border:1px solid #2b3a52;background:#111c2e;color:#e8eef7;font-size:16px}
+  button{width:100%;margin-top:24px;padding:16px;border:0;border-radius:12px;background:#2f9e6e;color:#fff;font-size:17px;font-weight:700}
+  button:disabled{opacity:.5}
+  .note{font-size:14px;color:#8fa3bb}
+  #status{margin-top:16px;min-height:24px;font-weight:600}
+  .ok{color:#5fd598}.err{color:#ff8f8f}
+  img#preview{max-width:100%;border-radius:12px;margin-top:10px;display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Private gig intake</h1>
+  <p>Mark, this is your private route. Send Lasso offers or confirmed calls here instead of the group chat. Peter tracks date, venue, role, rate, and call time, and never accepts or declines anything without your yes.</p>
+  <form id="crewIntake">
+    <label for="code">Access code</label>
+    <input id="code" name="code" autocomplete="off" required placeholder="From your DM">
+    <label for="kind">What is this?</label>
+    <select id="kind" name="kind">
+      <option value="offer">Lasso offer</option>
+      <option value="confirmed">Confirmed call</option>
+      <option value="availability">Availability / schedule</option>
+      <option value="other">Other</option>
+    </select>
+    <label for="shot">Screenshot</label>
+    <input id="shot" name="shot" type="file" accept="image/png,image/jpeg,image/webp">
+    <img id="preview" alt="Screenshot preview">
+    <label for="notes">Notes</label>
+    <textarea id="notes" name="notes" rows="4" placeholder="Anything Peter should know: pay, travel, conflicts, questions"></textarea>
+    <input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+    <button id="send" type="submit">Send privately</button>
+    <div id="status" role="status"></div>
+    <p class="note">Private to you and 3DVR. Never send passwords or bank details here. 3DVR does not guarantee income or bookings; we track, test, and report.</p>
+  </form>
+</main>
+<script>
+  const codeInput = document.getElementById('code');
+  if (location.hash.length > 1) {
+    codeInput.value = decodeURIComponent(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname);
+  }
+  let imageData = '';
+  document.getElementById('shot').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    imageData = '';
+    if (!file) return;
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1200 / bitmap.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    imageData = canvas.toDataURL('image/jpeg', 0.82);
+    const preview = document.getElementById('preview');
+    preview.src = imageData;
+    preview.style.display = 'block';
+  });
+  document.getElementById('crewIntake').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const status = document.getElementById('status');
+    const button = document.getElementById('send');
+    button.disabled = true;
+    status.className = '';
+    status.textContent = 'Sending...';
+    try {
+      const data = {
+        mode: 'crew-intake',
+        member: 'mark',
+        code: codeInput.value.trim(),
+        kind: document.getElementById('kind').value,
+        notes: document.getElementById('notes').value.trim(),
+        image: imageData,
+        website: e.target.website.value
+      };
+      const response = await fetch('/api/calendar/reminder-email', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Send failed. Try again.');
+      status.className = 'ok';
+      status.textContent = 'Got it. Peter will track it and check back before anything is accepted.';
+      e.target.reset();
+      document.getElementById('preview').style.display = 'none';
+      imageData = '';
+    } catch (error) {
+      status.className = 'err';
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
