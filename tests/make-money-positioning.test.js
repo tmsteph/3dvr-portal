@@ -19,3 +19,18 @@ test('make-money positioning states the goal without guaranteeing outcomes', asy
   assert.match(landing, /headline.*websites/);
   assert.doesNotMatch(landing, /Tom Butcher|Pakk|Jason|CTUS/);
 });
+
+test('make-money intake form and backend are wired with safeguards', async () => {
+  const [landing, api] = await Promise.all([
+    read('make-money/index.html'),
+    read('api/calendar/reminder-email.js')
+  ]);
+  assert.match(landing, /id="makeMoneyIntake"/);
+  assert.match(landing, /name="identity"/);
+  assert.match(landing, /value="quiet"/);
+  assert.match(landing, /make-money-intake/);
+  assert.match(api, /createMakeMoneyIntakeEmailHandler/);
+  assert.match(api, /make-money:global/);
+  assert.match(api, /Consent to contact is required/);
+  assert.doesNotMatch(landing, /type="password"|name="bank|name="ssn/i);
+});

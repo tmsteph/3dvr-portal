@@ -1143,6 +1143,70 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
   };
 }
 
+
+export function createMakeMoneyIntakeEmailHandler(options = {}) {
+  const { config = process.env, mailTransport, protection = createPublicRequestProtection(), sourceFor = requestSource, audit } = options;
+  function getTransport() { return mailTransport || createTransport(config); }
+  return async function makeMoneyIntakeEmailHandler(req, res) {
+    setCorsHeaders(res);
+    if (req.method === 'OPTIONS') return res.status(200).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+    if (normalizeText(req.body?.website)) return res.status(200).json({ success: true, mode: 'make-money-intake' });
+    const source = sourceFor(req);
+    function checkLimit(buckets) {
+      try {
+        const retryAfter = protection.consume(buckets);
+        if (!retryAfter) return false;
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Too many requests. Please try again later.' });
+      } catch { res.status(503).json({ error: 'Intake is temporarily unavailable.' }); }
+      return true;
+    }
+    if (checkLimit([{ key: `make-money:ip:${source}`, limit: 8, windowMs: 600_000 }])) return res;
+    const clean = (v, max) => normalizeText(v).replace(/\s+/g, ' ').slice(0, max);
+    const name = clean(req.body?.name, 120);
+    const email = normalizeEmail(req.body?.email);
+    const skill = clean(req.body?.skill, 200);
+    const location = clean(req.body?.location, 120);
+    const goal = clean(req.body?.goal, 200);
+    const details = normalizeText(req.body?.details).slice(0, 1600);
+    const identity = ['public','business','quiet'].includes(req.body?.identity) ? req.body.identity : '';
+    const hoursRaw = req.body?.hours === '' || req.body?.hours == null ? null : Number(req.body.hours);
+    if (!name) return res.status(400).json({ error: 'Name or business is required.' });
+    if (!email || email.length > 254 || /[,;<>()[\]":\\]/.test(email)) return res.status(400).json({ error: 'A valid email is required.' });
+    if (!skill) return res.status(400).json({ error: 'Skill or business is required.' });
+    if (!identity) return res.status(400).json({ error: 'Choose how connected to your name.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Consent to contact is required.' });
+    if (hoursRaw !== null && (!Number.isFinite(hoursRaw) || hoursRaw < 0 || hoursRaw > 168)) return res.status(400).json({ error: 'Hours must be between 0 and 168.' });
+    const inbox = normalizeEmail(config.GMAIL_USER);
+    if (!inbox) return res.status(503).json({ error: 'Intake email is not configured.' });
+    let transport;
+    try { transport = getTransport(); } catch (error) { return res.status(503).json({ error: error.message || 'Intake email is unavailable.' }); }
+    if (checkLimit([
+      { key: `make-money:recipient:${canonicalRecipient(email)}`, limit: 2, windowMs: 86_400_000 },
+      { key: 'make-money:global', limit: 30, windowMs: 3_600_000 }
+    ])) return res;
+    const text = [
+      'Make-money intake request', '',
+      `Name/business: ${name}`, `Best email: ${email}`, `Skill/business: ${skill}`,
+      `Location/service area: ${location || '(not given)'}`,
+      `Hours per week: ${hoursRaw === null ? '(not given)' : hoursRaw}`,
+      `Money goal/timeframe: ${goal || '(not given)'}`,
+      `Identity preference: ${identity}`, '', 'Details:', details || '(none)', '',
+      'No income guarantee was promised. Reply with a practical first step.'
+    ].join('\n');
+    try {
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: [inbox], replyTo: email, subject: `Make-money request — ${name}`, text });
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: email, replyTo: inbox, subject: 'We got your 3DVR make-money request', text: [`We got your request, ${name}.`, '', 'We will reply with a practical first step. 3DVR does not guarantee income, bookings, leads, customers, or sales.', '', '— 3DVR'].join('\n') });
+      audit?.('make-money-queued', protection.fingerprint(req, source));
+      return res.status(200).json({ success: true, mode: 'make-money-intake', confirmationSent: true });
+    } catch {
+      audit?.('make-money-mail-failed', protection.fingerprint(req, source));
+      return res.status(500).json({ error: 'Unable to queue the request.' });
+    }
+  };
+}
+
 export function createUnifiedEmailHandler(options = {}) {
   const {
     config = process.env,
@@ -1155,6 +1219,7 @@ export function createUnifiedEmailHandler(options = {}) {
   const leadOutreachHandler = createLeadOutreachEmailHandler({ config, mailTransport });
   const bookingRequestHandler = createBookingRequestHandler({ config, mailTransport });
   const freeSiteRequestHandler = createFreeSiteRequestEmailHandler({ config, mailTransport, ...options.freeSite });
+  const makeMoneyIntakeHandler = createMakeMoneyIntakeEmailHandler({ config, mailTransport, ...options.makeMoney });
 
   return async function unifiedEmailHandler(req, res) {
     setCorsHeaders(res);
@@ -1173,6 +1238,9 @@ export function createUnifiedEmailHandler(options = {}) {
     }
     if (mode === 'free-site-request') {
       return freeSiteRequestHandler(req, res);
+    }
+    if (mode === 'make-money-intake') {
+      return makeMoneyIntakeHandler(req, res);
     }
     if (
       mode === 'lookup'

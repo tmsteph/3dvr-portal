@@ -15,6 +15,10 @@
     .offer strong{display:block;font-size:1.15rem}.offer span{display:block;margin-top:6px;color:#9da7b3;line-height:1.5}.offer:hover,.offer:focus-visible{border-color:#58a6ff;outline:none}
     .proof,.honest{padding:18px;border-radius:16px;line-height:1.6}.proof{background:#161b22;border:1px solid rgba(240,202,99,.35)}.honest{margin-top:12px;background:#101820;border:1px solid #30363d;color:#b8c6d8}
     h2{margin:0 0 10px;font-size:1.25rem}ul{margin:0;padding-left:1.2rem}li+li{margin-top:8px}footer{margin-top:30px;color:#8b949e;line-height:1.6}
+    form{margin-top:28px;padding:18px;border:1px solid #30363d;border-radius:16px;background:#111923;display:grid;gap:14px}
+    label{display:grid;gap:6px;font-weight:650}input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #30363d;background:#0a0f16;color:#e6edf3;font:inherit}
+    button{padding:14px;border:0;border-radius:12px;background:#f0ca63;color:#111;font-weight:850;font-size:1rem;cursor:pointer}
+    .note{color:#9da7b3;line-height:1.5;margin:0}
     @media(min-width:640px){.offers{grid-template-columns:1fr 1fr}}
   </style>
 </head>
@@ -47,10 +51,51 @@
     <p>3DVR does not guarantee income, bookings, leads, customers, or sales. We focus on useful systems, clear next steps, and proof labeled by what has actually happened.</p>
   </section>
 
+
+  <form id="makeMoneyIntake">
+    <h2>Ask us to help you make money</h2>
+    <p class="note">Tell us your skill or business and how public you want to be. We reply with a practical first step. No income guarantee. Never send passwords or bank details here.</p>
+    <label>Your name or business <input name="name" required maxlength="120" autocomplete="name"></label>
+    <label>Best email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+    <label>Skill or business <input name="skill" required maxlength="200" placeholder="Example: stagehand, cleaning, law-office paperwork"></label>
+    <label>Location or service area <input name="location" maxlength="120" placeholder="City or area you serve"></label>
+    <label>Hours available per week <input name="hours" type="number" min="0" max="168"></label>
+    <label>Money goal and timeframe <input name="goal" maxlength="200" placeholder="Example: first $500 this month"></label>
+    <label>How connected to your name?
+      <select name="identity">
+        <option value="public">Public: use my name</option>
+        <option value="business">Business name only</option>
+        <option value="quiet">Quiet: keep my name off public pages</option>
+      </select>
+    </label>
+    <label>Anything else? <textarea name="details" rows="4" maxlength="1600"></textarea></label>
+    <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
+    <label style="font-weight:400"><span><input name="consent" type="checkbox" required style="width:auto"> You can contact me about this request.</span></label>
+    <button type="submit">Send my request</button>
+    <p class="note" id="intakeStatus" role="status"></p>
+  </form>
   <footer>Start free with a website, or explore the <a href="/services/">services front door</a>. Business contact: <a href="mailto:3dvrtech@gmail.com">3dvrtech@gmail.com</a>.</footer>
 </main>
 <script>
   // EXP-018 headline test. Variant B changes only the headline; offers and proof stay identical.
+  document.getElementById('makeMoneyIntake').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const status = document.getElementById('intakeStatus');
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.mode = 'make-money-intake';
+    data.consent = form.consent.checked;
+    status.textContent = 'Sending...';
+    try {
+      const response = await fetch('/api/calendar/reminder-email', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success) throw new Error(payload.error || 'Request failed');
+      form.reset();
+      status.textContent = 'Request received. Check your email for confirmation.';
+    } catch (error) {
+      status.textContent = 'Could not send yet. Email 3dvrtech@gmail.com instead.';
+    }
+  });
   if (new URLSearchParams(location.search).get('headline') === 'websites') {
     document.getElementById('headline').textContent = 'We build websites for small businesses and working pros.';
     document.title = '3DVR — Websites for small businesses and working pros';
