@@ -15,7 +15,7 @@ import kbNotesHandler from '../kb-notes-handler.js';
 import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
-import scheduleShareHandler from '../api/schedule-share.js';
+import scheduleShareHandler from '../src/schedule-share/handler.js';
 import stripeWebhookHandler from '../api/webhooks/stripe.js';
 import secretsBrokerHandler from '../src/secrets-broker/handler.js';
 import secretHandoffHandler from '../src/secret-handoff/handler.js';

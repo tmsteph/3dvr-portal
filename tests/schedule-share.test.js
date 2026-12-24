@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createScheduleShareHandler, keyMatches } from '../api/schedule-share.js';
+import { createScheduleShareHandler, keyMatches } from '../src/schedule-share/handler.js';
 
 const KEY = 'test-key-not-a-real-secret';
 const HASH = createHash('sha256').update(KEY).digest('hex');
