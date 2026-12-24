@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { topicFromRequest, slugify, resolveRequestEmail, junkReason, requestFingerprint } = require('../thomas-agent/node/free-site-worker');
+const { topicFromRequest, slugify, resolveRequestEmail, classifySkip, junkReason, requestFingerprint } = require('../thomas-agent/node/free-site-worker');
 
 const FORM_BOILERPLATE = [
   'I want a free live one-page website on a 3DVR-hosted address.',
@@ -97,4 +97,18 @@ test('free-site request email trusts Reply-To only for the configured mailbox', 
     from: [{ address: mailbox }],
     replyTo: [],
   }, mailbox), '');
+});
+
+test('dedupe guard ignores reply threads and own live-link sends', () => {
+  const mailbox = '3dvr.tech@gmail.com';
+  assert.equal(classifySkip({ envelopeFrom: 'customer@example.com', subject: 'Re: Free 3DVR website request — MaxBiT', body: 'thanks', mailboxUser: mailbox }), 'reply-thread');
+  assert.equal(classifySkip({ envelopeFrom: 'customer@example.com', subject: 'Re: Re: Re: Free 3DVR website request — MaxBiT', body: '', mailboxUser: mailbox }), 'reply-thread');
+  assert.equal(classifySkip({ envelopeFrom: mailbox, subject: 'Your website', body: 'Your free site is live: https://3dvr.tech/free-sites/maxbit/', mailboxUser: mailbox }), 'own-template');
+  assert.equal(classifySkip({ envelopeFrom: '3dvrtech@gmail.com', subject: 'website', body: 'build one', mailboxUser: mailbox }), 'own-send');
+});
+
+test('dedupe guard still allows genuine intake and direct requests', () => {
+  const mailbox = '3dvr.tech@gmail.com';
+  assert.equal(classifySkip({ envelopeFrom: mailbox, subject: 'Free 3DVR website request — Bakery', body: 'Name/business: Bakery', mailboxUser: mailbox }), '');
+  assert.equal(classifySkip({ envelopeFrom: 'customer@example.com', subject: 'Free website please', body: 'about my bakery', mailboxUser: mailbox }), '');
 });

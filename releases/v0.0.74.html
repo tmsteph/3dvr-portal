@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.74 (December 22, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+  <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.73.html">Previous release</a>
+    <a href="v0.0.75.html">Next release</a>
+  </nav>
+
+  <h1>Release v0.0.74</h1>
+  <div class="tag">December 22, 2026</div>
+
+  <div class="section">
+    <h2>What shipped</h2>
+    <p>
+      <strong>Four stale-link dead ends are fixed.</strong> Old addresses that returned a 404
+      now redirect to the live pages they meant:
+    </p>
+    <ul>
+      <li>/studio/blog/create now goes to the <a href="https://portal.3dvr.tech/blog/">blog</a>.</li>
+      <li>/garden-planet/ now goes to the <a href="https://portal.3dvr.tech/garden/">garden</a>.</li>
+      <li>/show-control/open-show/mvp now goes to <a href="https://portal.3dvr.tech/show-control/open-show/mvp/">OpenShow</a> (the page was live; only the slashless address dead-ended).</li>
+      <li>/demo/barber.html now goes to the <a href="https://portal.3dvr.tech/free-page/demo/barber.html">barber demo</a> at its current address.</li>
+    </ul>
+    <ul>
+      <li>Traffic evidence: the portal traffic aggregates for December 7 to 21, 2026 counted 14 filtered document requests ending in a 404 across these four addresses (5, 5, 3, and 1), the top remaining real dead ends after yesterday's Danny fix. Filtered counts are an upper bound on human traffic.</li>
+      <li>Test evidence: before the fix all six path forms returned 404; after it, each returns a 302 to its live page and following the redirect lands with a 200.</li>
+      <li>Nothing else moved: the portal home, releases, and the other public sites were re-checked after the change and all answer as before.</li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>Road to 1.0</h2>
+    <p>
+      This is a traffic-driven fix from the portal traffic loop: real dead ends visitors hit
+      rank first. The campaigns ahead are on the releases index, under
+      <a href="index.html">Road to 1.0</a>.
+    </p>
+  </div>
+
+  <div class="section">
+    <h2>In short</h2>
+    <p>
+      v0.0.74 shipped December 22, 2026: four old addresses stop dead-ending and land on the
+      live pages instead.
+    </p>
+  </div>
+
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+  <script defer src="/issue-launcher.js"></script>
+</body>
+</html>
