@@ -57,6 +57,7 @@
   // Key rides in the URL fragment (#k=...), which browsers never send to the
   // server, so it stays out of access logs and referrers. It is sent only as
   // a header to the data endpoint, which checks it server-side.
+  window.addEventListener('hashchange', function () { window.location.reload(); });
   var match = /(?:^#|&)k=([^&]+)/.exec(window.location.hash || '');
   var key = match ? decodeURIComponent(match[1]) : '';
   if (!key) {
