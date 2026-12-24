@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
 import nodemailer from 'nodemailer';
 import {
   buildOAuthFallbackAlias,
@@ -1053,6 +1055,69 @@ async function handleMailDiagnostics(res, providerName, config) {
   }
 }
 
+
+// Server-side Gmail deposit (2026-12-22): when intent=server-deposit and the
+// consented Google identity exactly matches a known server account, store the
+// refresh-token payload in OpenBao through the secrets broker and strip all
+// tokens from the browser result page. Fail closed: no token reaches browser.
+const SERVER_DEPOSIT_ACCOUNTS = {
+  'tmsteph1290@gmail.com': { alias: 'google.oauth.tmsteph', key: 'GOOGLE_OAUTH_TMSTEPH' },
+  '3dvrtech@gmail.com': { alias: 'google.oauth.3dvr', key: 'GOOGLE_OAUTH_3DVR' },
+};
+
+function brokerStore(config, payload) {
+  return new Promise((resolve, reject) => {
+    const socketPath = normalizeOAuthText(config?.THREEDVR_SECRETS_BROKER_SOCKET) || '/run/3dvr-secrets-broker/broker.sock';
+    const tokenFile = normalizeOAuthText(config?.THREEDVR_SECRETS_BROKER_TOKEN_FILE) || '/etc/3dvr/secrets-broker/portal.token';
+    let token = '';
+    try { token = fs.readFileSync(tokenFile, 'utf8').trim(); } catch {}
+    if (!token) return reject(new Error('broker credential unavailable'));
+    const body = JSON.stringify(payload);
+    const req = http.request({
+      socketPath, path: '/v1/store', method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        let parsed = {};
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+        if (res.statusCode >= 200 && res.statusCode < 300 && parsed.ok) resolve(parsed);
+        else reject(new Error(`broker store denied (${normalizeOAuthText(parsed.reason) || res.statusCode})`));
+      });
+    });
+    req.setTimeout(10000, () => req.destroy(new Error('broker store timed out')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+export async function depositServerGoogleConnection(connection, identity, config = process.env, storeImpl = brokerStore) {
+  const email = normalizeOAuthEmail(identity?.email || connection?.email);
+  const target = SERVER_DEPOSIT_ACCOUNTS[email];
+  if (!target) throw new Error('consented account is not a server Gmail account');
+  if (!normalizeOAuthText(connection?.refreshToken)) throw new Error('Google did not return a refresh token; revoke prior access and retry');
+  const value = JSON.stringify({
+    provider: 'google',
+    alias: email,
+    email,
+    displayName: normalizeOAuthText(identity?.displayName || connection?.displayName),
+    refreshToken: connection.refreshToken,
+    scope: normalizeOAuthText(connection.scope),
+    scopeKey: normalizeOAuthText(connection.scopeKey) || 'control',
+    linkedAt: Date.now(),
+  });
+  await storeImpl(config, {
+    secret: target.alias,
+    capability: 'secret.write',
+    scope: 'secrets:3dvr-agent',
+    purpose: 'gmail-server-oauth-deposit',
+    key: target.key,
+    value,
+  });
+  return { alias: target.alias, email };
+}
+
 async function handleStart(req, res, providerName, provider) {
   const returnPath = sanitizeReturnPath(Array.isArray(req?.query?.returnTo) ? req.query.returnTo[0] : req?.query?.returnTo);
   const intent = normalizeIntent(Array.isArray(req?.query?.intent) ? req.query.intent[0] : req?.query?.intent);
@@ -1124,7 +1189,7 @@ async function handleStart(req, res, providerName, provider) {
   return res.end();
 }
 
-async function handleCallback(req, res, providerName, provider, body, fetchImpl) {
+async function handleCallback(req, res, providerName, provider, body, fetchImpl, config = process.env) {
   const flow = parseFlowCookie(req);
   clearCookie(res, PORTAL_OAUTH_FLOW_COOKIE);
   const sharedCookieDomain = resolveSharedCookieDomain(requestHostname(req));
@@ -1196,6 +1261,17 @@ async function handleCallback(req, res, providerName, provider, body, fetchImpl)
     });
     const connection = buildConnectionRecord(providerName, tokens, identity, scopeKey);
     const alias = normalizeOAuthEmail(identity.email) || flow.aliasHint || buildOAuthFallbackAlias(providerName, identity.providerAccountId);
+    let deposited = null;
+    if (intent === 'server-deposit') {
+      if (providerName !== 'google') throw new Error('server deposit is Google only');
+      if (flow.aliasHint && normalizeOAuthEmail(identity.email) !== flow.aliasHint) {
+        throw new Error('consented account does not match the requested account');
+      }
+      deposited = await depositServerGoogleConnection(connection, identity, config);
+    }
+    const browserConnection = deposited
+      ? { ...connection, accessToken: '', refreshToken: '', idToken: '', deposited: true, depositAlias: deposited.alias }
+      : connection;
 
     const html = buildCallbackResultPage({
       ok: true,
@@ -1207,7 +1283,7 @@ async function handleCallback(req, res, providerName, provider, body, fetchImpl)
         ...identity,
         alias,
       },
-      connection,
+      connection: browserConnection,
     }, returnPath, returnOrigin);
     return sendHtml(res, 200, html);
   } catch (err) {
@@ -1480,7 +1556,7 @@ export function createOAuthProviderHandler({ config = process.env, fetchImpl = f
     }
 
     if ((req.method === 'GET' || req.method === 'POST') && isCallbackAttempt) {
-      return handleCallback(req, res, providerName, provider, body, fetchImpl);
+      return handleCallback(req, res, providerName, provider, body, fetchImpl, config);
     }
 
     if (req.method === 'POST' && action === 'refresh') {

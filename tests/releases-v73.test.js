@@ -5,10 +5,9 @@ import { readFile } from 'node:fs/promises';
 const releasesDir = new URL('../releases/', import.meta.url);
 
 describe('release v0.0.73: danny dead end fix', () => {
-  it('shows v0.0.73 as the latest release on the index', async () => {
+  it('keeps v0.0.73 in the release history', async () => {
     const index = await readFile(new URL('index.html', releasesDir), 'utf8');
 
-    assert.match(index, /<h2>Latest Release<\/h2>[\s\S]*href="v0\.0\.73\.html">v0\.0\.73/);
     assert.match(index, /December 21, 2026/);
     assert.match(index, /Danny dead end/);
   });
@@ -19,7 +18,7 @@ describe('release v0.0.73: danny dead end fix', () => {
     assert.match(html, /<nav class="release-nav" aria-label="Release navigation">/);
     assert.match(html, /December 21, 2026/);
     assert.match(html, /href="v0\.0\.72\.html">Previous release<\/a>/);
-    assert.match(html, /Latest release/);
+    assert.match(html, /href="v0\.0\.74\.html">Next release<\/a>/);
     assert.match(html, /danny\.3dvr\.tech/);
   });
 

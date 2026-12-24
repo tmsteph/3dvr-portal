@@ -46,6 +46,32 @@ function resolveRequestEmail(envelope = {}, mailboxUser = '') {
   return envelopeFrom;
 }
 
+
+const OWN_ADDRESSES = new Set(['3dvr.tech@gmail.com', '3dvrtech@gmail.com']);
+function isReplySubject(subject) {
+  return /^\s*(re|fwd?|aw|sv)(\[\d+\])?\s*:/i.test(String(subject || ''));
+}
+function isOwnTemplate(body) {
+  const text = String(body || '').toLowerCase();
+  return text.includes('your free site is live:')
+    || text.includes('free to keep on the 3dvr-hosted address')
+    || text.includes('3dvr website upgrade is $99');
+}
+// Dedupe guard (2026-12-22 self-loop): never fulfill our own live-link
+// replies, reply threads, or already-served requests again. A genuine
+// intake-form email arrives FROM our mailbox with Reply-To = customer and
+// a standard request subject; that one path stays allowed.
+function classifySkip({ envelopeFrom = '', subject = '', body = '', mailboxUser = '' } = {}) {
+  const own = new Set([...OWN_ADDRESSES, normalizeEmail(mailboxUser), GMAIL_USER].filter(Boolean));
+  if (isReplySubject(subject)) return 'reply-thread';
+  if (isOwnTemplate(body)) return 'own-template';
+  if (own.has(normalizeEmail(envelopeFrom))
+      && !/^free\s+3dvr\s+website\s+request\b/i.test(String(subject || '').trim())) {
+    return 'own-send';
+  }
+  return '';
+}
+
 function slugify(value) {
   return String(value || '')
     .toLowerCase()
@@ -224,6 +250,8 @@ async function loadRecentRequests(mailAuth) {
       const subject = String(message.envelope?.subject || '').trim();
       if (!from || /(^|[._-])(no-?reply|mailer-daemon)@/i.test(from)) continue;
       const body = cleanBody(message.source ? message.source.toString('utf8') : '');
+      const skip = classifySkip({ envelopeFrom: message.envelope?.from?.[0]?.address, subject, body, mailboxUser: mailAuth.user });
+      if (skip) continue;
       if (!looksLikeRequest(subject, body)) continue;
       const date = message.envelope?.date instanceof Date ? message.envelope.date.toISOString() : new Date().toISOString();
       const messageId = String(message.envelope?.messageId || `uid-${message.uid}`).trim();
@@ -499,17 +527,18 @@ async function processRequest({ request, state, mailAuth }) {
     const bootstrapAt = Date.parse(state.bootstrapAt || '');
     const requestAt = Date.parse(request.date || '');
     if (siteExists(webDir, slug)) {
-      if (Number.isFinite(bootstrapAt) && Number.isFinite(requestAt) && requestAt <= bootstrapAt) {
-        state.messages[key] = {
-          status: 'existing',
-          siteUrl: `${PUBLIC_BASE}/${slug}/`,
-          handledAt: new Date().toISOString(),
-        };
-        saveState(state);
-        deployWebProduction(webDir);
-        return completeExisting({ state, key, mailAuth, request, siteUrl: `${PUBLIC_BASE}/${slug}/` });
-      }
-      slug = `${slug}-${shortHash(`${request.from}:${key}`)}`;
+      // Already served: record and stop. No hash-variant junk site, no
+      // repeat live-link email (2026-12-22 duplicate loop).
+      state.messages[key] = {
+        status: 'processed',
+        siteUrl: `${PUBLIC_BASE}/${slug}/`,
+        existingSite: true,
+        alreadyServed: true,
+        completedAt: new Date().toISOString(),
+      };
+      saveState(state);
+      await markSeen(mailAuth, request.uid).catch(() => {});
+      return { skipped: true, alreadyServed: true, siteUrl: `${PUBLIC_BASE}/${slug}/` };
     }
 
     const relativePath = path.join('free-sites', slug, 'index.html');
@@ -604,6 +633,7 @@ async function runOnce() {
 
 module.exports = {
   buildFallbackHtml,
+  classifySkip,
   cleanBody,
   junkReason,
   looksLikeRequest,

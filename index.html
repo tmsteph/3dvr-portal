@@ -7,24 +7,24 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1117">
   <title>3DVR Portal</title>
-  <meta name="description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta name="description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <link rel="canonical" href="https://portal.3dvr.tech/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="3DVR Portal">
   <meta property="og:title" content="3DVR Portal">
-  <meta property="og:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta property="og:description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <meta property="og:url" content="https://portal.3dvr.tech/">
   <meta property="og:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:secure_url" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
+  <meta property="og:image:alt" content="3DVR Portal — websites, automations, lead pipelines, and crew pages.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="3DVR Portal">
-  <meta name="twitter:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta name="twitter:description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <meta name="twitter:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
-  <meta name="twitter:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
+  <meta name="twitter:image:alt" content="3DVR Portal — websites, automations, lead pipelines, and crew pages.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/brand/portal-mark.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -354,6 +354,12 @@
     .guest-start__links a:hover, .guest-start__links a:focus-visible { border-color: #58a6ff; outline: none; }
     .guest-start__links strong { display: block; color: #e6edf3; font-size: 0.98rem; }
     .guest-start__links span { display: block; margin-top: 2px; color: #8b949e; font-size: 0.84rem; line-height: 1.4; }
+    .positioning { margin: 0 auto 18px; max-width: 38rem; text-align: center; }
+    .positioning__goal { margin: 0; color: #f0ca63; font-size: clamp(1.05rem, 4vw, 1.35rem); font-weight: 850; line-height: 1.25; }
+    .positioning__copy { margin: 8px 0 0; color: #9da7b3; font-size: 0.96rem; line-height: 1.5; }
+    .proof-strip { margin: 14px 4px 0; padding: 13px 14px; border: 1px solid rgba(240, 202, 99, 0.28); border-radius: 12px; background: rgba(22, 27, 34, 0.66); text-align: left; }
+    .proof-strip strong { display: block; color: #e6edf3; font-size: 0.92rem; }
+    .proof-strip p { margin: 5px 0 0; color: #8b949e; font-size: 0.84rem; line-height: 1.5; }
     @media (min-width: 560px) {
       .guest-start__links { grid-template-columns: repeat(3, 1fr); }
     }
@@ -788,6 +794,10 @@
             </span>
           </div>
         </div>
+        <div class="positioning">
+          <p class="positioning__goal">Our goal is to help people make and save money.</p>
+          <p class="positioning__copy">3DVR builds practical websites, automations, lead pipelines, and crew pages for small businesses and working pros. Useful systems, clear next steps, honest proof. No income, booking, lead, or sales guarantees.</p>
+        </div>
         <h1 id="home-title">What do you want to do?</h1>
 
         <section class="operator-result" id="homeOperatorResult" aria-live="polite" hidden>
@@ -808,14 +818,18 @@
         <p class="operator-status" id="homeOperatorStatus" aria-live="polite"></p>
 
         <nav class="guest-start" id="guestStart" aria-label="New to 3DVR? Start here">
-          <p class="guest-start__title">New here? Start with one of these:</p>
+          <p class="guest-start__title">Start with a practical money tool:</p>
           <div class="guest-start__links">
-            <a href="/free-page/"><strong>Get a free website</strong><span>Your name and a one-page site, free.</span></a>
-            <a href="/crew-availability/"><strong>Crew Availability</strong><span>For AV techs and crew: one public page showing when you are available or booked. Free early access.</span></a>
-            <a href="/shop-sites/"><strong>Shop Sites</strong><span>For small shops: a one-page website with your hours, location, and number. Free early access.</span></a>
-            <a href="/human-api/"><strong>Human API</strong><span>For jobs that need a person in the room: send the job, get a per-job quote, a real human shows up.</span></a>
+            <a href="/free-page/"><strong>Websites</strong><span>Start with a free one-page site that says what you do and how to reach you.</span></a>
+            <a href="/services/"><strong>Automation</strong><span>Connect routine office steps so information moves with less manual work.</span></a>
+            <a href="/campaigns/"><strong>Lead pipelines</strong><span>Organize prospects and follow-up in one place, with approval before outreach.</span></a>
+            <a href="/crew-availability/"><strong>Stagehand pages</strong><span>Share your experience, availability, and contact path in one link. Free early access.</span></a>
+            <a href="/shop-sites/"><strong>Shop Sites</strong><span>For small shops: hours, location, services, and a tap-to-call path. Free early access.</span></a>
             <a href="/billing/"><strong>See plans &amp; pricing</strong><span>Free, Member $5, and up.</span></a>
-            <a href="/os/"><strong>Open the OS launcher</strong><span>Browse all the portal apps.</span></a>
+          </div>
+          <div class="proof-strip" aria-label="Current work and early proof">
+            <strong>Current work and early proof</strong>
+            <p>Paid and completed: law-office automation work, with a sync still running. Live examples: four free starter sites and stagehand profile pages. Built, awaiting launch: a done-for-you lead pipeline with outreach not started. We label early proof honestly and do not claim client income results we have not measured.</p>
           </div>
         </nav>
 

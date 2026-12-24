@@ -10,7 +10,7 @@ describe('Portal social preview', () => {
     const image = await stat(new URL('brand/portal-social-card.png', root));
 
     assert.ok(image.size > 100_000, 'social card should be a real image asset');
-    assert.match(html, /<meta name="description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps\.">/);
+    assert.match(html, /<meta name="description" content="3DVR builds websites, automations, lead pipelines, and crew pages\. Our goal is to help people make and save money, with honest proof and no income guarantees\.">/);
     assert.match(html, /<meta property="og:image" content="https:\/\/portal\.3dvr\.tech\/brand\/portal-social-card\.png">/);
     assert.match(html, /<meta property="og:image:width" content="1200">/);
     assert.match(html, /<meta property="og:image:height" content="630">/);
