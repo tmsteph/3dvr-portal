@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Thomas's schedule</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 18px 48px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 19px; line-height: 1.45;
+    background: #fdfbf7; color: #22201c;
+  }
+  main { max-width: 560px; margin: 0; }
+  h1 { font-size: 32px; margin: 0 0 4px; }
+  .venue { color: #6b665c; margin: 0 0 16px; font-size: 17px; }
+  .summary {
+    background: #eef6ee; border: 1px solid #bcd8bc; border-radius: 14px;
+    padding: 14px 16px; margin: 0 0 8px; font-weight: 600;
+  }
+  .totals { color: #6b665c; margin: 0 0 24px; font-size: 16px; }
+  h2 { font-size: 21px; margin: 28px 0 10px; }
+  .day {
+    border: 1px solid #e3ded2; border-radius: 14px;
+    padding: 12px 16px; margin: 0 0 10px; background: #fff;
+  }
+  .day .date { font-weight: 700; }
+  .day .label { margin-top: 2px; }
+  .day .time { color: #6b665c; font-size: 17px; }
+  .day.off { background: #e7f4e7; border-color: #a9d3a9; }
+  .day.off .label { font-weight: 700; color: #256b25; font-size: 21px; }
+  .day.osha { background: #fdf3e0; border-color: #ecd3a0; }
+  .locked { margin-top: 40px; font-size: 20px; }
+  .updated { color: #6b665c; font-size: 15px; margin-top: 32px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #171713; color: #f0ede4; }
+    .venue, .totals, .day .time, .updated { color: #a8a294; }
+    .summary { background: #1d2b1d; border-color: #35543a; }
+    .day { background: #201f1a; border-color: #38362c; }
+    .day.off { background: #1d2b1d; border-color: #3d6b3d; }
+    .day.off .label { color: #8fd48f; }
+    .day.osha { background: #2e2716; border-color: #6b5a2e; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+  <p class="locked" id="status">Loading schedule...</p>
+</main>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  // Key rides in the URL fragment (#k=...), which browsers never send to the
+  // server, so it stays out of access logs and referrers. It is sent only as
+  // a header to the data endpoint, which checks it server-side.
+  var match = /(?:^#|&)k=([^&]+)/.exec(window.location.hash || '');
+  var key = match ? decodeURIComponent(match[1]) : '';
+  if (!key) {
+    status.textContent = 'This schedule is shared by private link. Open the full link Thomas sent you.';
+    return;
+  }
+  fetch('/api/schedule-share', { headers: { 'X-Schedule-Key': key }, cache: 'no-store' })
+    .then(function (res) {
+      if (!res.ok) throw new Error('locked');
+      return res.json();
+    })
+    .then(function (data) {
+      var app = document.getElementById('app');
+      app.textContent = '';
+      function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text) node.textContent = text;
+        return node;
+      }
+      app.appendChild(el('h1', '', data.title));
+      app.appendChild(el('p', 'venue', data.venue));
+      app.appendChild(el('p', 'summary', data.summary));
+      app.appendChild(el('p', 'totals', data.totals));
+      data.groups.forEach(function (group) {
+        app.appendChild(el('h2', '', group.heading));
+        group.days.forEach(function (day) {
+          var card = el('div', 'day ' + day.kind);
+          card.appendChild(el('div', 'date', day.date));
+          card.appendChild(el('div', 'label', day.label));
+          if (day.time) card.appendChild(el('div', 'time', day.time));
+          app.appendChild(card);
+        });
+      });
+      app.appendChild(el('p', 'updated', data.updated));
+    })
+    .catch(function () {
+      status.textContent = 'This link is not active. Ask Thomas for a fresh link.';
+    });
+})();
+</script>
+</body>
+</html>
