@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.77 (December 24, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.76.html">Previous release</a>
+    <span>Latest release</span>
+  </nav>
+  <h1>Release v0.0.77</h1>
+  <div class="tag">December 24, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>The <a href="/lead-leak-audit/">Lead Leak Audit page</a> loads far lighter.</strong> In the December 23, 2026 traffic aggregate it was the portal's heaviest page by HTML bytes: 938,436 bytes served for a single filtered navigation. The cause was mechanical: all four photos were embedded in the HTML as base64, so every visit re-downloaded over a megabyte of page before anything could render or cache.</p>
+    <ul>
+      <li>The four photos are now separate image files under /lead-leak-audit/img/, resized to the sizes the page actually displays. Together they went from about 716 KB to about 286 KB.</li>
+      <li>The page HTML itself went from 1,012,798 bytes to about 58 KB, a 94 percent cut, and the photos can now be cached between visits.</li>
+      <li>The three photos below the fold load lazily, and every photo carries explicit dimensions so the layout does not jump while they load. The words, form, and offer on the page are unchanged.</li>
+    </ul>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.77 shipped December 24, 2026: the audit page a prospect lands on is now a light page instead of a megabyte download.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>
