@@ -157,7 +157,7 @@ Map<String, Object?> uiAuditRecord({
     };
 
 String hmacSha256Hex(String key, String message) {
-  var keyBytes = utf8.encode(key);
+  List<int> keyBytes = utf8.encode(key);
   if (keyBytes.length > 64) keyBytes = sha256(keyBytes);
   final padded = List<int>.filled(64, 0)..setAll(0, keyBytes);
   final inner = sha256([
