@@ -34,3 +34,20 @@ test('make-money intake form and backend are wired with safeguards', async () =>
   assert.match(api, /Consent to contact is required/);
   assert.doesNotMatch(landing, /type="password"|name="bank|name="ssn/i);
 });
+
+test('survey mode covers all five audiences on the make-money intake', async () => {
+  const [landing, api] = await Promise.all([
+    read('make-money/index.html'),
+    read('api/calendar/reminder-email.js')
+  ]);
+  for (const audience of ['crew','stagehands','small-biz','automation','free-site']) {
+    assert.match(landing, new RegExp(`'${audience}':`));
+    assert.match(api, new RegExp(`'${audience}'`));
+  }
+  assert.match(landing, /survey_audience/);
+  assert.match(landing, /pain_choice/);
+  assert.match(landing, /willingness_pay/);
+  assert.match(api, /Unknown survey audience/);
+  assert.match(api, /Community survey response/);
+  assert.match(api, /survey-.*-2026-12/);
+});
