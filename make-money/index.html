@@ -55,6 +55,7 @@
   <form id="makeMoneyIntake">
     <h2 id="formTitle">Ask us to help you make money</h2>
     <p class="note" id="formNote">Tell us your skill or business and how public you want to be. We reply with a practical first step. No income guarantee. Never send passwords or bank details here.</p>
+    <div id="surveyFields" hidden></div>
     <label>Your name or business <input name="name" required maxlength="120" autocomplete="name"></label>
     <label>Best email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
     <label>Skill or business <input name="skill" required maxlength="200" placeholder="Example: stagehand, cleaning, law-office paperwork"></label>
@@ -69,7 +70,6 @@
       </select>
     </label>
     <label>Anything else? <textarea name="details" rows="4" maxlength="1600"></textarea></label>
-    <div id="surveyFields" hidden></div>
     <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
     <label style="font-weight:400"><span><input name="consent" type="checkbox" required style="width:auto"> You can contact me about this request.</span></label>
     <button type="submit" id="submitBtn">Send my request</button>
