@@ -113,7 +113,8 @@ mkdir -p ios/CompanionNativeSpec
 cp native-spec/ios/OpenCompanionDashboardIntent.swift ios/CompanionNativeSpec/OpenCompanionDashboardIntent.swift
 flutter pub get
 dart format lib test
-flutter analyze
+# Infos (e.g. flutter stable deprecating material.dart) must not block the APK; errors still fail.
+flutter analyze --no-fatal-infos
 flutter test
 
 echo
