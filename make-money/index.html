@@ -17,7 +17,7 @@
     h2{margin:0 0 10px;font-size:1.25rem}ul{margin:0;padding-left:1.2rem}li+li{margin-top:8px}footer{margin-top:30px;color:#8b949e;line-height:1.6}
     form{margin-top:28px;padding:18px;border:1px solid #30363d;border-radius:16px;background:#111923;display:grid;gap:14px}
     label{display:grid;gap:6px;font-weight:650}input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #30363d;background:#0a0f16;color:#e6edf3;font:inherit}
-    button{padding:14px;border:0;border-radius:12px;background:#f0ca63;color:#111;font-weight:850;font-size:1rem;cursor:pointer}
+    #surveyFields{display:grid;gap:14px}#surveyFields[hidden]{display:none}button{padding:14px;border:0;border-radius:12px;background:#f0ca63;color:#111;font-weight:850;font-size:1rem;cursor:pointer}
     .note{color:#9da7b3;line-height:1.5;margin:0}
     @media(min-width:640px){.offers{grid-template-columns:1fr 1fr}}
   </style>
@@ -27,7 +27,7 @@
   <a class="brand" href="/">3DVR</a>
   <p class="eyebrow">Websites · Automation · Leads · Crew pages</p>
   <h1 id="headline">Our goal is to help people make and save money.</h1>
-  <p class="lead">We build practical digital tools for small businesses and working pros: a clear website, less manual office work, organized follow-up, and a page that presents your work well.</p>
+  <p class="lead" id="lead">We build practical digital tools for small businesses and working pros: a clear website, less manual office work, organized follow-up, and a page that presents your work well.</p>
 
   <nav class="offers" aria-label="3DVR offers">
     <a class="offer" href="/free-page/"><strong>Websites</strong><span>Start with a free one-page site that says what you do and how to reach you.</span></a>
@@ -53,8 +53,8 @@
 
 
   <form id="makeMoneyIntake">
-    <h2>Ask us to help you make money</h2>
-    <p class="note">Tell us your skill or business and how public you want to be. We reply with a practical first step. No income guarantee. Never send passwords or bank details here.</p>
+    <h2 id="formTitle">Ask us to help you make money</h2>
+    <p class="note" id="formNote">Tell us your skill or business and how public you want to be. We reply with a practical first step. No income guarantee. Never send passwords or bank details here.</p>
     <label>Your name or business <input name="name" required maxlength="120" autocomplete="name"></label>
     <label>Best email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
     <label>Skill or business <input name="skill" required maxlength="200" placeholder="Example: stagehand, cleaning, law-office paperwork"></label>
@@ -69,21 +69,70 @@
       </select>
     </label>
     <label>Anything else? <textarea name="details" rows="4" maxlength="1600"></textarea></label>
+    <div id="surveyFields" hidden></div>
     <input name="website" type="text" tabindex="-1" autocomplete="off" hidden aria-hidden="true">
     <label style="font-weight:400"><span><input name="consent" type="checkbox" required style="width:auto"> You can contact me about this request.</span></label>
-    <button type="submit">Send my request</button>
+    <button type="submit" id="submitBtn">Send my request</button>
     <p class="note" id="intakeStatus" role="status"></p>
   </form>
   <footer>Start free with a website, or explore the <a href="/services/">services front door</a>. Business contact: <a href="mailto:3dvrtech@gmail.com">3dvrtech@gmail.com</a>.</footer>
 </main>
 <script>
   // EXP-018 headline test. Variant B changes only the headline; offers and proof stay identical.
+
+  // Community survey mode: ?survey=crew|stagehands|small-biz|automation|free-site
+  // Same intake backend and safeguards; answers go only to the private 3DVR inbox.
+  const SURVEYS = {
+    'crew': {label:'Daily Check-in crew', pain:['Not enough gigs','Admin/accounting','Scheduling chaos','No web presence','Learning new tools'], extra:['What skill do you want to sell first?','Side work, or replace the day job eventually?','What should Peter take off your plate first?']},
+    'stagehands': {label:'SD stagehands / AV freelancers', pain:['Slow weeks','Chasing labor calls','No page to send','Rates too low','Availability juggling'], extra:['What roles do you run? A1/A2/video/lighting/stage','How do bookers find you today?','Would a name.3dvr.tech page help you get called?']},
+    'small-biz': {label:'Small business owners', pain:['Not enough customers','No website / old website','Paperwork and follow-up','Reviews and reputation','Hiring help'], extra:['Where do customers find you today?','What do you sell, and average ticket?','What have you already tried that did not work?']},
+    'automation': {label:'Law / paperwork-heavy offices', pain:['Intake paperwork','Copy-paste between systems','Chasing signatures','Filing and naming docs','Client follow-up'], extra:['Which step is most manual today?','What systems must it connect?','Who approves before anything official is filed?']},
+    'free-site': {label:'Free starter site recipients', pain:['Site not bringing customers','Need online booking/payments','Need email on my domain','Need updates I cannot do','Just testing'], extra:['Did the free site get shared anywhere yet?','What would the paid version need to do?','$5/mo Member or $99 Upgrade, which fits?']}
+  };
+  const surveyAudience = new URLSearchParams(location.search).get('survey') || '';
+  const survey = SURVEYS[surveyAudience];
+  function surveyField(labelText, name, options, required) {
+    const label = document.createElement('label');
+    label.textContent = labelText + ' ';
+    let input;
+    if (options) {
+      input = document.createElement('select');
+      const blank = document.createElement('option'); blank.value=''; blank.textContent='Choose one'; input.append(blank);
+      for (const option of options) { const el=document.createElement('option'); el.value=option; el.textContent=option; input.append(el); }
+    } else { input = document.createElement('input'); input.maxLength = 300; }
+    input.name = name; input.required = Boolean(required);
+    label.append(input);
+    return label;
+  }
+  if (survey) {
+    document.title = '3DVR survey — ' + survey.label;
+    document.getElementById('headline').textContent = 'Quick survey: ' + survey.label;
+    document.getElementById('lead').textContent = 'Two minutes, ten questions. We are asking before building or pitching. Our goal is to help people make and save money. No income, booking, lead, or sales guarantee.';
+    document.querySelector('.offers').hidden = true;
+    document.querySelector('.proof').hidden = true;
+    document.getElementById('formTitle').textContent = 'Survey — ' + survey.label;
+    document.getElementById('formNote').textContent = 'Tell us what is eating your time or money. Answers go to the private 3DVR inbox only. Never send passwords or bank details here.';
+    document.getElementById('submitBtn').textContent = 'Send survey answers';
+    const box = document.getElementById('surveyFields');
+    box.hidden = false;
+    box.append(
+      surveyField('What is the one thing eating your time or money right now?', 'pain_choice', survey.pain, true),
+      surveyField('Anything to add about that pain?', 'pain_text', null, false),
+      surveyField('If this worked, what would change in money terms?', 'money_goal_survey', ['Extra $100/mo','Extra $500/mo','Extra $1,000+/mo','Save on costs','Steadier bookings','Not about money yet'], true),
+      surveyField('What would a fix be worth to you?', 'willingness_pay', ['Free only','$5/mo','$20/mo','$99 one-time','$35/hr done-for-you','Show me proof first'], true),
+      surveyField('What are you doing about it today?', 'workaround', ['Nothing','Spreadsheet','Another tool','Paying someone','DIY nights'], true),
+      surveyField(survey.extra[0], 'extra_1', null, false),
+      surveyField(survey.extra[1], 'extra_2', null, false),
+      surveyField(survey.extra[2], 'extra_3', null, false)
+    );
+  }
   document.getElementById('makeMoneyIntake').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const status = document.getElementById('intakeStatus');
     const data = Object.fromEntries(new FormData(form).entries());
     data.mode = 'make-money-intake';
+    if (survey) data.survey_audience = surveyAudience;
     data.consent = form.consent.checked;
     status.textContent = 'Sending...';
     try {
@@ -91,7 +140,7 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.success) throw new Error(payload.error || 'Request failed');
       form.reset();
-      status.textContent = 'Request received. Check your email for confirmation.';
+      status.textContent = survey ? 'Survey received. Check your email for confirmation. We will share what we learn.' : 'Request received. Check your email for confirmation.';
     } catch (error) {
       status.textContent = 'Could not send yet. Email 3dvrtech@gmail.com instead.';
     }
