@@ -112,6 +112,8 @@ object CompanionNativeBridgeServer {
                     "messages.notification.status",
                     "messages.notification.settings",
                     "ui.snapshot",
+                    "ui.screenshot",
+                    "ui.perform_known",
                     "ui.perform",
                     "update.status",
                     "update.install",
@@ -181,6 +183,20 @@ object CompanionNativeBridgeServer {
         }
         if (request.method == "GET" && request.path == "/v1/ui/snapshot") {
             return HttpResponse(200, mapOf("ok" to true, "snapshot" to CompanionAccessibilityService.snapshot()))
+        }
+        if (request.method == "GET" && request.path == "/v1/ui/screenshot") {
+            val shot = CompanionAccessibilityService.screenshot()
+            return HttpResponse(if (shot["ok"] == true) 200 else 400, shot)
+        }
+        if (request.method == "POST" && request.path == "/v1/ui/perform-known") {
+            val body = request.jsonBody()
+                ?: return HttpResponse(400, mapOf("ok" to false, "error" to "json body required"))
+            val result = CompanionAccessibilityService.performKnown(
+                body.optString("action").trim(),
+                body.optString("label").trim().ifEmpty { null },
+                if (body.has("value")) body.optString("value") else null,
+            )
+            return HttpResponse(if (result["ok"] == true) 200 else 400, result)
         }
         if (request.method == "POST" && request.path == "/v1/ui/action") {
             val body = request.jsonBody() ?: return HttpResponse(400, mapOf("ok" to false, "error" to "json body required"))

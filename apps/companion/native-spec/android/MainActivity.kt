@@ -125,6 +125,32 @@ class MainActivity : FlutterActivity() {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         result.success(true)
                     }
+                    "overlayStatus" -> result.success(CompanionOverlayBubble.status(this))
+                    "requestOverlayPermission" -> {
+                        if (CompanionOverlayBubble.canDraw(this)) {
+                            result.success(true)
+                        } else {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                            result.success(false)
+                        }
+                    }
+                    "startOverlayBubble" ->
+                        result.success(CompanionOverlayBubble.start(this))
+                    "stopOverlayBubble" -> {
+                        CompanionOverlayBubble.stop(this)
+                        result.success(true)
+                    }
+                    "setUiKilled" -> {
+                        val killed = call.argument<Boolean>("killed") ?: true
+                        CompanionUiGuard.setKilled(this, killed)
+                        if (killed) CompanionOverlayBubble.stop(this)
+                        result.success(CompanionOverlayBubble.status(this))
+                    }
                     else -> result.notImplemented()
                 }
             }
