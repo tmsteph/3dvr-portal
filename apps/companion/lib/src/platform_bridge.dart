@@ -143,6 +143,16 @@ class CompanionPlatformBridge {
     return result ?? const {};
   }
 
+  Future<bool> requestBatteryExemption() async {
+    final result = await _channel.invokeMethod<bool>('requestBatteryExemption');
+    return result ?? false;
+  }
+
+  Future<bool> openAppSettings() async {
+    final result = await _channel.invokeMethod<bool>('openAppSettings');
+    return result ?? false;
+  }
+
   Future<bool> openNotificationAccessSettings() async {
     final result = await _channel.invokeMethod<bool>('openNotificationAccessSettings');
     return result ?? false;
