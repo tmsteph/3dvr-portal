@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'src/boot_readiness.dart';
 import 'src/local_bridge_server.dart';
 import 'src/platform_bridge.dart';
 import 'src/protocol.dart';
@@ -269,6 +270,7 @@ class _CompanionHomeState extends State<CompanionHome>
     final presenceMicGranted = presenceAudioState['microphoneGranted'] == true;
     final presenceNotificationGranted = presenceAudioState['notificationGranted'] == true;
     final presenceReady = presencePaired && accessibilityEnabled && presenceMicGranted && presenceNotificationGranted;
+    final bootReadiness = BootReadiness.fromStatus(status);
 
     return Scaffold(
       appBar: AppBar(
@@ -354,6 +356,68 @@ class _CompanionHomeState extends State<CompanionHome>
                                 : 'Allow microphone access before preparing voice.',
                       ),
                     ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(bootReadiness.companionSideReady
+                            ? Icons.restart_alt
+                            : Icons.power_settings_new),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Always-on after reboot',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(bootReadiness.summary),
+                    const SizedBox(height: 12),
+                    _readinessRow('Battery unrestricted', bootReadiness.batteryExempt),
+                    _readinessRow('Bridge notification', bootReadiness.notificationGranted),
+                    _readinessRow('Last autostart accepted', bootReadiness.lastStartAccepted),
+                    if (bootReadiness.lastBootAction != null)
+                      Text('Last autostart: ${bootReadiness.lastBootAction} '
+                          '(${bootReadiness.lastBootResult ?? 'unknown'})'),
+                    if (!bootReadiness.batteryExempt) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await bridge.requestBatteryExemption();
+                          await refresh();
+                        },
+                        icon: const Icon(Icons.battery_charging_full),
+                        label: const Text('Allow unrestricted battery'),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Samsung, one time: Settings > Battery > Background '
+                      'usage limits > Never sleeping apps > add 3DVR '
+                      'Companion, Termux, Termux:Boot, and Tailscale. '
+                      'Then Settings > Connections > More connection '
+                      'settings > VPN > Tailscale gear > Always-on VPN on '
+                      '(leave Block connections without VPN off). '
+                      'Open Termux:Boot once after installing it. '
+                      'After every reboot, unlock the phone once: Android '
+                      'does not start Companion or Termux before that.',
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonal(
+                      onPressed: bridge.openAppSettings,
+                      child: const Text('Open Companion app settings'),
+                    ),
                   ],
                 ),
               ),
