@@ -27,7 +27,10 @@
         <a class="calendar-header__action" href="#connections-title" data-owner-only>Connections</a>
       </nav>
     </div>
-    <h1 class="calendar-header__title">Calendar</h1>
+    <div class="calendar-header__title-row">
+      <h1 class="calendar-header__title">Calendar</h1>
+      <span class="points-pill" id="pointsPill" role="status" aria-label="Spinner points">0 points</span>
+    </div>
   </header>
 
   <div class="share-access-banner" data-share-access hidden>
@@ -395,5 +398,34 @@
   <script src="./oauth.js"></script>
   <script src="./calendar.js" type="module"></script>
   <script defer src="/issue-launcher.js"></script>
+  <script>
+    /* Calendar shows the shared spinner points total, display-only: it reads
+       the same localStorage key ('spinner.points.v1') as /spinner/, the
+       homepage, /valley/, /little-fish/, and /notes/, and never writes it.
+       Calendar awards nothing; play surfaces stay the only earners. On any
+       storage failure the pill hides rather than showing a wrong number. */
+    (() => {
+      const pointsPill = document.getElementById('pointsPill');
+      if (!pointsPill) return;
+      const POINTS_KEY = 'spinner.points.v1';
+      const renderPoints = () => {
+        let points = 0;
+        try {
+          points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
+        } catch {
+          pointsPill.hidden = true;
+          return;
+        }
+        if (!Number.isFinite(points) || points < 0) points = 0;
+        pointsPill.hidden = false;
+        pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
+      };
+      renderPoints();
+      addEventListener('focus', renderPoints);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') renderPoints();
+      });
+    })();
+  </script>
 </body>
 </html>

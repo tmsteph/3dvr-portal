@@ -73,6 +73,32 @@ body {
   margin: 8px 0 0;
 }
 
+.calendar-header__title-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.points-pill {
+  align-items: center;
+  background: rgba(7, 17, 31, 0.64);
+  border: 1px solid rgba(240, 202, 99, 0.28);
+  border-radius: 999px;
+  color: #f0ca63;
+  display: inline-flex;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  margin-top: 8px;
+  min-height: 42px;
+  padding: 9px 13px;
+  white-space: nowrap;
+}
+
+.points-pill[hidden] {
+  display: none;
+}
+
 .share-access-banner {
   margin-left: auto;
   margin-right: auto;
