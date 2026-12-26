@@ -90,3 +90,41 @@ Every accepted request creates a local record containing:
 - redacted output summary
 
 Audit retention and export are user-controlled.
+
+## Relay ui.* (signed, phone-enforced)
+
+`ui.snapshot`, `ui.screenshot`, and `ui.perform_known` ride the direct relay
+only as signed envelopes. The relay server signs with the device token:
+
+```text
+signature = hex(HMAC-SHA256(deviceToken,
+  "v1\n<requestId>\n<capabilityId>\n<expiresAtEpochMs>\n<canonicalJson(arguments)>"))
+```
+
+Phone-side gates, in order: kill switch (overlay long-press / dashboard),
+expiry (future, at most 120s out), signature, persistent idempotency
+(requestId executes once), then policy, then audit (ids/capability/package/
+result only; never values or screen text).
+
+Policy (`CompanionUiPolicy.kt`, mirrored in `lib/src/ui_policy.dart`):
+
+- Denylist always wins over any allowlist: banking (incl. Stripe, Schwab,
+  Capital One, Merrick), credentials (Bitwarden, 1Password, authenticators),
+  Settings, permission controllers, and package installers are blocked for
+  snapshot, screenshot, and actions. Unknown foreground package fails closed.
+- `ui.perform_known` is allowlist-only (Companion, ChatGPT, Maps, Gmail,
+  Chrome, Calendar, Camera, Messages, WhatsApp) and named-action only:
+  `back`, `home`, `scroll_forward`, `scroll_backward`, `click_label`,
+  `long_click_label`, `focus_label`, `set_text`. No coordinates, view ids,
+  or selectors over the relay.
+- `set_text` is non-password only on every transport (relay and loopback).
+- Snapshot redacts password/sensitive nodes and card-shaped digit runs,
+  caps at 200 nodes / 160 chars per field.
+- Screenshot uses `AccessibilityService.takeScreenshot` (Android 11+,
+  `canTakeScreenshot`), blacks out password/sensitive node bounds before
+  JPEG encoding, and downscales to at most 180k base64 chars. The relay
+  server must accept result bodies up to 256 KiB for screenshots.
+
+Overlay bubble (`SYSTEM_ALERT_WINDOW`, user-granted): tap opens the
+assistant session, drag moves, long-press sets the kill switch and removes
+the bubble until re-enabled from the dashboard.
