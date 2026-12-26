@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  applyEvidence,
   applyMeasurement,
   classifyMilestone,
   createLearningLedger
@@ -115,4 +116,85 @@ test('runtime persists wake cycles so learning survives process restarts', async
   assert.equal(first.summary.stalledCycles, 1);
   assert.equal(second.summary.stalledCycles, 2);
   assert.equal(persisted.outcomes.length, 2);
+});
+
+test('explicit zero and malformed weekly budget caps fail closed', () => {
+  for (const cap of [0, -1, null, '500', 0.5, Number.MAX_SAFE_INTEGER + 1, NaN]) {
+    const ledger = createLearningLedger();
+    ledger.budget.weekly_budget_cents = cap;
+    const result = applyMeasurement(ledger, { record_observation: true });
+    const economics = result.ledger.progress.economics;
+    assert.equal(economics.weekly_budget_cents, 0);
+    assert.equal(economics.budget_remaining_cents, 0);
+    assert.equal(economics.budget_exhausted, true);
+    assert.equal(result.ledger.decision.change_dimension, 'cost');
+  }
+});
+
+test('cap edits refresh the persisted budget without inventing observations', () => {
+  const ledger = createLearningLedger();
+  ledger.budget.weekly_budget_cents = 0;
+  ledger.sources = { stripe: { verified: true } };
+  const result = applyEvidence(ledger, {});
+  assert.equal(result.changed, true);
+  assert.equal(result.observationRecorded, false);
+  assert.equal(result.ledger.progress.economics.weekly_budget_cents, 0);
+  assert.equal(result.ledger.progress.economics.budget_exhausted, true);
+  assert.equal(result.ledger.decision.change_dimension, 'cost');
+  assert.equal(result.ledger.outcomes.length, 0);
+  assert.equal(result.ledger.progress.stalled_cycles, 0);
+  assert.deepEqual(result.ledger.sources, ledger.sources);
+  assert.equal(applyMeasurement(result.ledger).changed, false);
+  result.ledger.budget.weekly_budget_cents = 500;
+  const reopened = applyMeasurement(result.ledger).ledger;
+  assert.equal(reopened.progress.economics.weekly_budget_cents, 500);
+  assert.equal(reopened.progress.economics.budget_exhausted, false);
+});
+
+test('missing cap preserves default and exact positive cap still exhausts budget', () => {
+  const ledger = createLearningLedger();
+  delete ledger.budget.weekly_budget_cents;
+  const defaultResult = applyMeasurement(ledger, { record_observation: true }).ledger;
+  assert.equal(defaultResult.progress.economics.weekly_budget_cents, 15000);
+  assert.equal(defaultResult.progress.economics.budget_exhausted, false);
+  ledger.budget.weekly_budget_cents = 500;
+  const below = applyMeasurement(ledger, { signals: { agent_cost_cents: 499 } }).ledger;
+  assert.equal(below.progress.economics.budget_remaining_cents, 1);
+  assert.equal(below.progress.economics.budget_exhausted, false);
+  const equal = applyMeasurement(below, { signals: { agent_cost_cents: 500 } }).ledger;
+  assert.equal(equal.progress.economics.budget_exhausted, true);
+});
+
+
+test('malformed cost evidence cannot restore an exhausted budget', () => {
+  const exhausted = applyMeasurement(createLearningLedger(), { signals: { agent_cost_cents: 15000 } }).ledger;
+  for (const raw of [null, -1, 0.5, '0', false, {}, [], undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: raw } }), /invalid_agent_cost_cents/);
+  }
+  assert.throws(() => applyEvidence(exhausted, { signals: { agent_cost_cents: null } }), /invalid_agent_cost_cents/);
+  assert.equal(exhausted.progress.economics.budget_exhausted, true);
+  assert.equal(applyMeasurement(exhausted, { signals: { visits: 1 } }).ledger.progress.economics.budget_exhausted, true);
+  assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: 0 } }), /agent_cost_cents_decreased/);
+});
+
+test('malformed persisted cost requires explicit valid correction', () => {
+  const ledger = createLearningLedger();
+  ledger.current_signals.agent_cost_cents = null;
+  assert.throws(() => applyMeasurement(ledger), /invalid_agent_cost_cents/);
+  assert.equal(applyMeasurement(ledger, { signals: { agent_cost_cents: 15000 } }).ledger.progress.economics.budget_exhausted, true);
+});
+
+
+test('replayed lower cumulative cost cannot replenish spending authority', () => {
+  const exhausted = applyMeasurement(createLearningLedger(), { signals: { agent_cost_cents: 15000 } }).ledger;
+  for (const raw of [0, 1, 14999]) {
+    assert.throws(() => applyMeasurement(exhausted, { signals: { agent_cost_cents: raw } }), /agent_cost_cents_decreased/);
+  }
+  assert.throws(() => applyEvidence(exhausted, { signals: { agent_cost_cents: 0 } }), /agent_cost_cents_decreased/);
+  assert.equal(exhausted.progress.economics.budget_remaining_cents, 0);
+  assert.equal(applyMeasurement(exhausted, { signals: { agent_cost_cents: 15000 } }).changed, false);
+  assert.equal(applyMeasurement(exhausted, { signals: { visits: 1 } }).ledger.progress.economics.budget_exhausted, true);
+  const increased = applyMeasurement(exhausted, { signals: { agent_cost_cents: 15001 } }).ledger;
+  assert.equal(increased.current_signals.agent_cost_cents, 15001);
+  assert.equal(increased.progress.economics.budget_exhausted, true);
 });

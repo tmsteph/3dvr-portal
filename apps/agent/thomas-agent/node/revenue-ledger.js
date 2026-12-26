@@ -293,4 +293,53 @@ function importProspectState(db, input = {}) {
   return { event, replayed: false, prospect: getProspect(db, id) };
 }
 
-module.exports = { STATES, TRANSITIONS, acknowledgedDeliveryCount, contactKey, createProspect, findProspectByContact, finishDeliveryAttempt, finishProjection, finishRun, getProspect, importProspectState, openLedger, pendingProjections, reserveDeliveryAttempt, resolveLedgerPath, startRun, transitionProspect };
+// Dry-run only: the caller must supply the authenticated tenant from the
+// server verifier and a separately configured owner for this single-owner ledger.
+// A signed candidate is not a verified source or authorization to contact.
+async function previewHostedProspectImport(db, { store, tenantId, ledgerOwnerTenantId, taskId } = {}) {
+  if (typeof tenantId !== 'string' || !tenantId.startsWith('sea:') ||
+      tenantId.length <= 4 || tenantId !== ledgerOwnerTenantId ||
+      !store || typeof store.get !== 'function') return { status: 'unauthorized' };
+  if (typeof taskId !== 'string' || !/^[a-f0-9-]{36}$/.test(taskId)) return { status: 'unavailable' };
+  const task = await store.get(tenantId, taskId);
+  if (!task || task.tenantId !== tenantId || task.id !== taskId ||
+      task.kind !== 'prospect-review' || task.status !== 'completed') return { status: 'unavailable' };
+  let candidate, result;
+  try { candidate = JSON.parse(task.prospect); result = JSON.parse(task.result); }
+  catch { return { status: 'invalid_receipt' }; }
+  const item = result?.workItem;
+  const meta = item?.metadata;
+  if (result?.kind !== 'prospect-review' || result.qualified !== false || result.sent !== false ||
+      result.approvalRequired !== true || item?.id !== taskId || item?.state !== 'waiting_human' ||
+      item?.humanCheckpoint?.status !== 'required' || meta?.stage !== 'research' ||
+      meta.sourceVerified !== false || meta.sent !== false || meta.approvalRequired !== true ||
+      meta.nextFollowUpAt !== null || !Array.isArray(item.evidence) || item.evidence.length !== 0 ||
+      !candidate || typeof candidate.name !== 'string' || typeof candidate.source !== 'string' ||
+      candidate.name.trim() !== meta.leadName || candidate.source.trim() !== meta.candidateSource) {
+    return { status: 'invalid_receipt' };
+  }
+  const canonicalSource = value => {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.username || url.password) return '';
+      url.hash = '';
+      for (const key of [...url.searchParams.keys()]) {
+        if (/^utm_/i.test(key) || ['fbclid', 'gclid'].includes(key.toLowerCase())) url.searchParams.delete(key);
+      }
+      url.searchParams.sort();
+      return url.href;
+    } catch { return ''; }
+  };
+  const sourceUrl = canonicalSource(candidate.source);
+  const name = candidate.name.trim();
+  if (!sourceUrl || !name) return { status: 'invalid_receipt' };
+  // Existing contact-key dedup alone misses candidates with no contact route.
+  // Hold ambiguous matches rather than overwrite an existing lead or paid history.
+  const matched = db.prepare('SELECT id, name, source_url FROM prospects').all().some(row =>
+    canonicalSource(row.source_url) === sourceUrl || normalize(row.name).toLowerCase() === name.toLowerCase());
+  if (matched) return { status: 'duplicate_or_review' };
+  return { status: 'review_required', candidate: { name, sourceUrl }, taskId,
+    sourceVerified: false, qualified: false, sent: false, approvalRequired: true };
+}
+
+module.exports = { previewHostedProspectImport, STATES, TRANSITIONS, acknowledgedDeliveryCount, contactKey, createProspect, findProspectByContact, finishDeliveryAttempt, finishProjection, finishRun, getProspect, importProspectState, openLedger, pendingProjections, reserveDeliveryAttempt, resolveLedgerPath, startRun, transitionProspect };

@@ -42,13 +42,68 @@ export function parseCsv(text = '') {
 }
 
 function cents(value) {
-  const normalized = String(value || '').replace(/[^\d.-]/g, '');
-  const amount = Number(normalized);
-  return Number.isFinite(amount) ? Math.max(0, Math.round(amount * 100)) : 0;
+  // The tracker is USD; accept complete nonnegative dollar amounts, not text
+  // that merely contains digits (e.g. "unpaid 500" or "invoice 123").
+  if (typeof value !== 'string' && typeof value !== 'number') return 0;
+  const raw = String(value).trim();
+  if (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return 0;
+  const normalized = raw.replace(/[$,]/g, '');
+  const [whole, fraction = ''] = normalized.split('.');
+  const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(amount) && amount >= 0 ? amount : 0;
 }
 
-function positive(value) {
-  return /^(1|true|yes|positive|qualified|interested|replied|booked|active|paid)$/i.test(String(value || '').trim());
+function outreachSignals(queue, outcomes) {
+  // Webhook acceptance is not delivery, and free-text states are not receipts.
+  // Count only unique prospects with a recorded, plausible contact date.
+  const contacted = new Set();
+  let unidentifiedRows = 0;
+  const now = Date.now();
+  for (const item of [...queue, ...outcomes]) {
+    if (!item || typeof item !== 'object') continue;
+    const dates = [item.lastContactedAt, item.contactedAt];
+    const valid = dates.some(value => {
+      if (typeof value !== 'string') return false;
+      const date = value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(date)) return false;
+      const day = Date.parse(date.slice(0, 10));
+      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== date.slice(0, 10)) return false;
+      const time = Date.parse(date);
+      return Number.isFinite(time) && time <= now;
+    });
+    if (!valid) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { unidentifiedRows += 1; continue; }
+    contacted.add(id);
+  }
+  return { recordedContacts: contacted.size, unidentifiedRows };
+}
+
+function engagementSignals(outcomes) {
+  // Count explicit tracker states, never free-text notes or a subscription state.
+  // Multiple snapshots for one prospect must agree on each metric.
+  const byId = new Map();
+  const legacy = [];
+  for (const item of outcomes) {
+    const status = String(item.replyStatus || '').trim().toLowerCase();
+    const call = /^(booked|scheduled|call booked|call scheduled)$/.test(status);
+    const reply = call || /^(positive|qualified|interested|replied)$/.test(status);
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { legacy.push({ reply, call }); continue; }
+    if (!byId.has(id)) byId.set(id, { reply, call, replyConflict: false, callConflict: false });
+    else {
+      const entry = byId.get(id);
+      if (entry.reply !== reply) entry.replyConflict = true;
+      if (entry.call !== call) entry.callConflict = true;
+    }
+  }
+  const rows = [...legacy, ...byId.values()];
+  return {
+    replies: rows.filter(row => row.reply && !row.replyConflict).length,
+    calls: rows.filter(row => row.call && !row.callConflict).length,
+    conflictingIds: [...byId.values()].filter(row => row.replyConflict || row.callConflict).length,
+    unidentifiedRows: legacy.length
+  };
 }
 
 function slug(value = '') {
@@ -84,9 +139,36 @@ export function classifyRevenueProvenance(outcome = {}) {
 }
 
 function isPayingOutcome(item = {}) {
-  return cents(item.revenue) > 0
-    || positive(item.subscriptionStatus)
-    || /customer|paid/i.test(item.keepLiveDecision || '');
+  // A reply, subscription state or free-text decision is not a cash receipt.
+  return cents(item.revenue) > 0;
+}
+
+// The outcome tracker is one snapshot per prospect ID, not a transaction log.
+// Repeated identical monetary evidence counts once; conflicting snapshots are
+// quarantined rather than guessing which one is newer. Legacy rows without IDs
+// are retained for compatibility, but cannot be deduplicated reliably.
+function uniqueRevenueOutcomes(outcomes) {
+  const byId = new Map();
+  const legacy = [];
+  let duplicateRows = 0;
+  for (const item of outcomes) {
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) { legacy.push(item); continue; }
+    const signature = JSON.stringify([cents(item.revenue), classifyRevenueProvenance(item)]);
+    if (!byId.has(id)) byId.set(id, { item, signature, conflict: false });
+    else {
+      duplicateRows += 1;
+      const entry = byId.get(id);
+      if (entry.signature !== signature) entry.conflict = true;
+    }
+  }
+  const entries = [...byId.values()];
+  return {
+    rows: [...legacy, ...entries.filter(entry => !entry.conflict).map(entry => entry.item)],
+    duplicateRows,
+    conflictingIds: entries.filter(entry => entry.conflict).length,
+    unidentifiedRows: legacy.length
+  };
 }
 
 function provenanceSignals(outcomes = []) {
@@ -108,36 +190,61 @@ function provenanceSignals(outcomes = []) {
   return totals;
 }
 
-export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [], marketPulse = null } = {}) {
+// Match the offer selection freshness policy. Imported artifacts are not trusted
+// merely because they have an enabled flag; all totals must be safe integers.
+function validatedStripeEvidence(revenue, now) {
+  const observed = typeof revenue?.generatedAt === 'string' ? Date.parse(revenue.generatedAt) : NaN;
+  const current = now instanceof Date ? now.getTime() : NaN;
+  const age = current - observed;
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  if (revenue?.enabled !== true || !Number.isFinite(age) || age < 0 || age > 24 * 60 * 60 * 1000
+      || new Date(observed).toISOString() !== revenue.generatedAt
+      || !Array.isArray(revenue.byOffer) || !count(revenue.monthlyRecurringRevenueCents)) return null;
+  const seen = new Set();
+  let revenueCents = 0;
+  let checkouts = 0;
+  for (const row of revenue.byOffer) {
+    const offer = typeof row?.offer === 'string' ? row.offer.trim() : '';
+    if (!offer || seen.has(offer) || !count(row.grossRevenueCents) || !count(row.paidCheckouts)) return null;
+    seen.add(offer);
+    revenueCents += row.grossRevenueCents;
+    checkouts += row.paidCheckouts;
+    if (!count(revenueCents) || !count(checkouts)) return null;
+  }
+  return { revenueCents, checkouts, mrr: revenue.monthlyRecurringRevenueCents };
+}
+
+export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [], marketPulse = null, now = new Date() } = {}) {
   const queue = Array.isArray(outbound?.queue) ? outbound.queue : [];
-  const sentFromQueue = queue.filter(item => item.lastContactedAt || item.contactedAt || /sent|contacted/i.test(item.status || '')).length;
-  const sentFromDispatch = Number(outbound?.dispatch?.sentCount || 0);
-  const replies = outcomes.filter(item => positive(item.replyStatus)).length;
-  const calls = outcomes.filter(item => /booked|scheduled/i.test(item.replyStatus || item.notes || '')).length;
-  const customers = outcomes.filter(item => isPayingOutcome(item)).length;
-  const revenueCents = outcomes.reduce((sum, item) => sum + cents(item.revenue), 0);
-  const provenance = provenanceSignals(outcomes);
+  const outreach = outreachSignals(queue, outcomes);
+  const dispatchCount = outbound?.dispatch?.sentCount;
+  const reportedDispatchCount = Number.isSafeInteger(dispatchCount) && dispatchCount >= 0 ? dispatchCount : null;
+  const engagement = engagementSignals(outcomes);
+  const revenueOutcomes = uniqueRevenueOutcomes(outcomes);
+  const customers = revenueOutcomes.rows.filter(item => isPayingOutcome(item)).length;
+  const revenueCents = revenueOutcomes.rows.reduce((sum, item) => sum + cents(item.revenue), 0);
+  const provenance = provenanceSignals(revenueOutcomes.rows);
   const stripeRevenue = autopilot?.revenue || outbound?.revenue || null;
-  const stripeOfferRows = Array.isArray(stripeRevenue?.byOffer) ? stripeRevenue.byOffer : [];
-  const stripeAttributedRevenueCents = stripeOfferRows.reduce((sum, item) => sum + Math.max(0, Number(item?.grossRevenueCents || 0)), 0);
-  const stripeAttributedCheckouts = stripeOfferRows.reduce((sum, item) => sum + Math.max(0, Number(item?.paidCheckouts || 0)), 0);
-  const stripeRevenueAvailable = Boolean(stripeRevenue?.enabled);
+  const stripeEvidence = validatedStripeEvidence(stripeRevenue, now);
+  const stripeRevenueAvailable = stripeEvidence !== null;
+  const stripeAttributedRevenueCents = stripeEvidence?.revenueCents ?? 0;
+  const stripeAttributedCheckouts = stripeEvidence?.checkouts ?? 0;
   const analyticsSource = autopilot?.analytics || outbound?.analytics || null;
   const analyticsAvailable = Boolean(analyticsSource?.enabled && Number.isFinite(Number(analyticsSource?.sessions)));
   const researchAvailable = Boolean(marketPulse?.runId);
 
   const signals = {
     ...(analyticsAvailable ? { visits: Number(analyticsSource.sessions) } : {}),
-    outreach_sent: Math.max(sentFromQueue, sentFromDispatch),
-    qualified_replies: replies,
-    calls_booked: calls,
+    outreach_sent: outreach.recordedContacts,
+    qualified_replies: engagement.replies,
+    calls_booked: engagement.calls,
     customers,
     revenue_cents: revenueCents,
     ...provenance,
     ...(stripeRevenueAvailable ? {
       stripe_attributed_checkouts: stripeAttributedCheckouts,
       stripe_attributed_revenue_cents: stripeAttributedRevenueCents,
-      stripe_mrr_cents: Math.max(0, Number(stripeRevenue?.monthlyRecurringRevenueCents || 0))
+      stripe_mrr_cents: stripeEvidence.mrr
     } : {})
   };
   const researchCore = researchAvailable ? {
@@ -189,17 +296,29 @@ export function deriveEvidence({ autopilot = null, outbound = null, outcomes = [
           ? `${autopilot.analytics.source || 'analytics'} session count imported`
           : 'analytics source or session count unavailable'
       },
-      outbound: { available: Boolean(outbound), run_id: outbound?.autopilotRunId || '', queue_size: queue.length },
+      outbound: {
+        available: Boolean(outbound), run_id: outbound?.autopilotRunId || '', queue_size: queue.length,
+        outreach_recorded_contacts: outreach.recordedContacts,
+        outreach_unidentified_rows: outreach.unidentifiedRows,
+        dispatch_reported_count: reportedDispatchCount,
+        outreach_delivery_verified: false,
+        engagement_conflicting_ids: engagement.conflictingIds,
+        engagement_unidentified_rows: engagement.unidentifiedRows
+      },
       revenue: {
         available: outcomes.length > 0 || stripeRevenueAvailable,
         rows: outcomes.length,
+        duplicate_rows: revenueOutcomes.duplicateRows,
+        conflicting_ids: revenueOutcomes.conflictingIds,
+        unidentified_rows: revenueOutcomes.unidentifiedRows,
+        stripe_evidence_valid: stripeRevenueAvailable,
         stripe_attributed_checkouts: stripeAttributedCheckouts,
         stripe_attributed_revenue_cents: stripeAttributedRevenueCents,
         provenance_rows: {
           founder: provenance.founder_customers,
           friend: provenance.friend_customers,
           stranger: provenance.stranger_customers,
-          unattributed: outcomes.filter(item => isPayingOutcome(item) && classifyRevenueProvenance(item) === 'unattributed').length
+          unattributed: revenueOutcomes.rows.filter(item => isPayingOutcome(item) && classifyRevenueProvenance(item) === 'unattributed').length
         },
         reason: stripeRevenueAvailable
           ? 'Stripe attributed revenue imported; explicit outcome provenance kept separate from unattributed Stripe revenue'

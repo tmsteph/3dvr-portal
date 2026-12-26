@@ -38,4 +38,24 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#122237;border-radius
 <button id="pilot-check" type="button" hidden>Check task status</button>
 <button id="pilot-cancel" type="button" hidden>Cancel task</button>
 <pre id="pilot-result" aria-label="Task result"></pre>
+<section aria-labelledby="prospect-heading">
+<h2 id="prospect-heading">Prospect review (draft only)</h2>
+<p>Use a public business opportunity. Operator prepares a research receipt, not an approval, message, or CRM record. This may be disabled on the server. Do not enter private customer information.</p>
+<form id="prospect-form">
+<label for="prospect-name">Business name</label>
+<input id="prospect-name" maxlength="100" required autocomplete="off">
+<label for="prospect-need">Publicly stated need</label>
+<input id="prospect-need" maxlength="250" required autocomplete="off">
+<label for="prospect-source">Public HTTPS source</label>
+<input id="prospect-source" type="url" maxlength="300" required autocomplete="off">
+<button id="prospect-submit" type="submit">Queue draft review</button>
+</form>
+<label for="prospect-task-id">Task ID (copy to resume later)</label>
+<input id="prospect-task-id" autocomplete="off" spellcheck="false">
+<button id="prospect-check" type="button">Check review</button>
+<button id="prospect-preview" type="button">Preview CRM admission (read-only)</button>
+<button id="prospect-cancel" type="button">Cancel review</button>
+<p id="prospect-status" role="status" aria-live="polite">Ready</p>
+<pre id="prospect-result" aria-label="Prospect review result"></pre>
+</section>
 </main></body></html>

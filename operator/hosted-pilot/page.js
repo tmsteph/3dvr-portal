@@ -1,4 +1,5 @@
 import { createSignedPortalProof } from '../forge.js';
+import { mountProspectPanel } from './prospect-panel.js';
 import { createHostedPilotClient } from '../hosted-pilot-client.js';
 
 const form = document.querySelector('#pilot-form');
@@ -61,3 +62,5 @@ form.addEventListener('submit', async event => {
     button.disabled = false;
   }
 });
+
+mountProspectPanel({ document, client });

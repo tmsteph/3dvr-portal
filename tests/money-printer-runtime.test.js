@@ -135,6 +135,7 @@ describe('money-printer model runtime', () => {
       executiveDecisions: []
     }, {
       ai: true,
+      modelCostAuthority: { reserve: async () => ({ id: 'fixture', reservedCents: 1 }), account: async () => true },
       fetchImpl: async (url, options) => {
         requests.push(JSON.parse(options.body));
         return {
@@ -204,6 +205,7 @@ describe('money-printer model runtime', () => {
       }, {
         rootDir: cwd,
         ai: true,
+        modelCostAuthority: { reserve: async () => ({ id: 'fixture', reservedCents: 1 }), account: async () => true },
         fetchImpl,
         env: {
           MONEY_PRINTER_AI_MODE: 'openai',
@@ -435,7 +437,8 @@ describe('money-printer model runtime', () => {
       assert.equal(reports.length, 1);
       const report = await readJson(path.join(reportsDir, reports[0]));
       assert.equal(report.aiMode, 'mock');
-      assert.ok(report.connectorOperationsPlanned.length >= 1);
+      assert.equal(report.executionBlockedByPlanningFallback, true);
+      assert.equal(report.connectorOperationsPlanned.length, 0);
       assert.ok(report.codexPromptPath);
     } finally {
       await rm(cwd, { recursive: true, force: true });
