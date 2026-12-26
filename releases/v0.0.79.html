@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.79 (December 26, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.78.html">Previous release</a>
+    <span>Latest release</span>
+  </nav>
+  <h1>Release v0.0.79</h1>
+  <div class="tag">December 26, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>Portal home cleaned: gold headline and gray paragraph removed.</strong> The portal homepage now shows only the essential elements: logo, "What do you want to do?" question, and input field. The positioning section with the gold headline "Our goal is to help people make and save money." and gray paragraph "3DVR builds practical websites..." has been removed.</p>
+    <ul>
+      <li>Homepage HTML: removed the positioning div (lines 797-800)</li>
+      <li>Homepage CSS: removed the unused .positioning, .positioning__goal, .positioning__copy styles (lines 357-359)</li>
+      <li>Mission copy remains intact on the <a href="/make-money/">make-money page</a> and other marketing pages</li>
+      <li>All other homepage elements preserved: signed-in identity/menu, logo, question, input, navigation/actions below</li>
+    </ul>
+    <p>The clean home focuses on the core interaction: asking what the user wants to do. No functional changes; just visual simplification.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.79 shipped December 26, 2026: portal homepage simplified by removing positioning text, keeping only logo, question, and input for cleaner focus.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>
