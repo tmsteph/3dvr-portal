@@ -1132,6 +1132,37 @@ if (livingVideos.length && !reduceMotion.matches && 'IntersectionObserver' in wi
   livingVideos.forEach(video => livingObserver.observe(video));
 }
 
+/* ---------- Full screen for the shelf clips. Tapping a clip opens
+   it in the browser's full-screen player, with controls and its own
+   sound while it is up there; the inline shelves stay muted loops.
+   One delegated listener covers the static cast clips and every
+   card the golden hour and dance shelves build: those cards are
+   created as this file runs, so a binding attached per card early
+   on would silently miss the clips toward the end of the page.
+   Storybook cards are links to the living book and keep their
+   navigation, so clips inside an anchor are left alone. -------- */
+document.addEventListener('click', event => {
+  const video = event.target.closest?.('.living-card video, .motion-card video');
+  if (!video || video.closest('a')) return;
+  if (document.fullscreenElement === video) return;
+  video.muted = false;
+  video.play().catch(() => {});
+  if (video.requestFullscreen) {
+    video.controls = true;
+    video.requestFullscreen().catch(() => {});
+  } else if (video.webkitEnterFullscreen) {
+    video.webkitEnterFullscreen();
+  }
+});
+
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) return;
+  document.querySelectorAll('.living-card video, .motion-card video').forEach(video => {
+    video.controls = false;
+    video.muted = true;
+  });
+});
+
 const carousel = document.querySelector('#castCarousel');
 const carouselSlides = carousel ? [...carousel.querySelectorAll('.carousel__slide')] : [];
 const carouselDots = document.querySelector('#carouselDots');
