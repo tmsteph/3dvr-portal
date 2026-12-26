@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 import { createBookingRequestHandler } from '../../src/calendar/booking-request-email.js';
@@ -1143,6 +1143,174 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
   };
 }
 
+
+export function createMakeMoneyIntakeEmailHandler(options = {}) {
+  const { config = process.env, mailTransport, protection = createPublicRequestProtection(), sourceFor = requestSource, audit } = options;
+  function getTransport() { return mailTransport || createTransport(config); }
+  return async function makeMoneyIntakeEmailHandler(req, res) {
+    setCorsHeaders(res);
+    if (req.method === 'OPTIONS') return res.status(200).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+    if (normalizeText(req.body?.website)) return res.status(200).json({ success: true, mode: 'make-money-intake' });
+    const source = sourceFor(req);
+    function checkLimit(buckets) {
+      try {
+        const retryAfter = protection.consume(buckets);
+        if (!retryAfter) return false;
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Too many requests. Please try again later.' });
+      } catch { res.status(503).json({ error: 'Intake is temporarily unavailable.' }); }
+      return true;
+    }
+    if (checkLimit([{ key: `make-money:ip:${source}`, limit: 8, windowMs: 600_000 }])) return res;
+    const clean = (v, max) => normalizeText(v).replace(/\s+/g, ' ').slice(0, max);
+    const name = clean(req.body?.name, 120);
+    const email = normalizeEmail(req.body?.email);
+    const skill = clean(req.body?.skill, 200);
+    const location = clean(req.body?.location, 120);
+    const goal = clean(req.body?.goal, 200);
+    const details = normalizeText(req.body?.details).slice(0, 1600);
+    const identity = ['public','business','quiet'].includes(req.body?.identity) ? req.body.identity : '';
+    const surveyAudience = clean(req.body?.survey_audience, 40);
+    const surveyAudiences = ['crew','stagehands','small-biz','automation','free-site'];
+    const painChoice = clean(req.body?.pain_choice, 120);
+    const painText = clean(req.body?.pain_text, 300);
+    const moneyGoalSurvey = clean(req.body?.money_goal_survey, 80);
+    const willingnessPay = clean(req.body?.willingness_pay, 80);
+    const workaround = clean(req.body?.workaround, 80);
+    const surveyExtras = [clean(req.body?.extra_1, 300), clean(req.body?.extra_2, 300), clean(req.body?.extra_3, 300)];
+    if (surveyAudience && !surveyAudiences.includes(surveyAudience)) return res.status(400).json({ error: 'Unknown survey audience.' });
+    if (surveyAudience && (!painChoice || !moneyGoalSurvey || !willingnessPay || !workaround)) return res.status(400).json({ error: 'Please answer the survey questions.' });
+    const hoursRaw = req.body?.hours === '' || req.body?.hours == null ? null : Number(req.body.hours);
+    if (!name) return res.status(400).json({ error: 'Name or business is required.' });
+    if (!email || email.length > 254 || /[,;<>()[\]":\\]/.test(email)) return res.status(400).json({ error: 'A valid email is required.' });
+    if (!skill) return res.status(400).json({ error: 'Skill or business is required.' });
+    if (!identity) return res.status(400).json({ error: 'Choose how connected to your name.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Consent to contact is required.' });
+    if (hoursRaw !== null && (!Number.isFinite(hoursRaw) || hoursRaw < 0 || hoursRaw > 168)) return res.status(400).json({ error: 'Hours must be between 0 and 168.' });
+    const inbox = normalizeEmail(config.GMAIL_USER);
+    if (!inbox) return res.status(503).json({ error: 'Intake email is not configured.' });
+    let transport;
+    try { transport = getTransport(); } catch (error) { return res.status(503).json({ error: error.message || 'Intake email is unavailable.' }); }
+    if (checkLimit([
+      { key: `make-money:recipient:${canonicalRecipient(email)}`, limit: 2, windowMs: 86_400_000 },
+      { key: 'make-money:global', limit: 30, windowMs: 3_600_000 }
+    ])) return res;
+    const text = [
+      surveyAudience ? `Community survey response (${surveyAudience})` : 'Make-money intake request', '',
+      ...(surveyAudience ? [
+        `Survey audience: ${surveyAudience}`,
+        `Pain: ${painChoice}`,
+        `Pain detail: ${painText || '(not given)'}`,
+        `Money goal (survey): ${moneyGoalSurvey}`,
+        `Willingness to pay: ${willingnessPay}`,
+        `Workaround today: ${workaround}`,
+        `Extra 1: ${surveyExtras[0] || '(not given)'}`,
+        `Extra 2: ${surveyExtras[1] || '(not given)'}`,
+        `Extra 3: ${surveyExtras[2] || '(not given)'}`,
+        'Campaign tag: survey-' + surveyAudience + '-2026-12', ''
+      ] : []),
+      `Name/business: ${name}`, `Best email: ${email}`, `Skill/business: ${skill}`,
+      `Location/service area: ${location || '(not given)'}`,
+      `Hours per week: ${hoursRaw === null ? '(not given)' : hoursRaw}`,
+      `Money goal/timeframe: ${goal || '(not given)'}`,
+      `Identity preference: ${identity}`, '', 'Details:', details || '(none)', '',
+      'No income guarantee was promised. Reply with a practical first step.'
+    ].join('\n');
+    try {
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: [inbox], replyTo: email, subject: surveyAudience ? `Survey (${surveyAudience}) — ${name}` : `Make-money request — ${name}`, text });
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: email, replyTo: inbox, subject: surveyAudience ? 'We got your 3DVR survey answers' : 'We got your 3DVR make-money request', text: [surveyAudience ? `We got your survey answers, ${name}. Thank you.` : `We got your request, ${name}.`, '', surveyAudience ? 'We will share what we learn and follow up once, as agreed.' : 'We will reply with a practical first step. 3DVR does not guarantee income, bookings, leads, customers, or sales.', '', '— 3DVR'].join('\n') });
+      audit?.('make-money-queued', protection.fingerprint(req, source));
+      return res.status(200).json({ success: true, mode: 'make-money-intake', confirmationSent: true, ...(surveyAudience ? { survey_audience: surveyAudience } : {}) });
+    } catch {
+      audit?.('make-money-mail-failed', protection.fingerprint(req, source));
+      return res.status(500).json({ error: 'Unable to queue the request.' });
+    }
+  };
+}
+
+// Private crew intake: a named member sends gig screenshots/notes with a
+// personal access code. Only the SHA-256 hash of each code lives here;
+// rotate a code by replacing its hash. Submissions email the 3DVR inbox
+// with the screenshot attached and are never posted publicly.
+const CREW_INTAKE_MEMBERS = {
+  mark: { name: 'Mark New', codeHash: '8d02b017aa08d28f0dcf54c92ce8323b13b6db356e5d58a55bf28a02dd37b47f' }
+};
+
+export function createCrewIntakeEmailHandler(options = {}) {
+  const { config = process.env, mailTransport, protection = createPublicRequestProtection(), sourceFor = requestSource, audit } = options;
+  function getTransport() { return mailTransport || createTransport(config); }
+  return async function crewIntakeEmailHandler(req, res) {
+    setCorsHeaders(res);
+    if (req.method === 'OPTIONS') return res.status(200).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+    if (normalizeText(req.body?.website)) return res.status(200).json({ success: true, mode: 'crew-intake' });
+    const source = sourceFor(req);
+    function checkLimit(buckets) {
+      try {
+        const retryAfter = protection.consume(buckets);
+        if (!retryAfter) return false;
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Too many requests. Please try again later.' });
+      } catch { res.status(503).json({ error: 'Intake is temporarily unavailable.' }); }
+      return true;
+    }
+    if (checkLimit([{ key: `crew-intake:ip:${source}`, limit: 10, windowMs: 600_000 }])) return res;
+    const member = CREW_INTAKE_MEMBERS[normalizeText(req.body?.member).toLowerCase()];
+    const code = normalizeText(req.body?.code);
+    const expected = member ? Buffer.from(member.codeHash, 'hex') : Buffer.alloc(32);
+    const plainHash = createHash('sha256').update(code).digest();
+    if (!member || !code || plainHash.length !== expected.length || !timingSafeEqual(plainHash, expected)) {
+      audit?.('crew-intake-denied', protection.fingerprint(req, source));
+      return res.status(403).json({ error: 'Access code not recognized.' });
+    }
+    const kind = ['offer', 'confirmed', 'availability', 'other'].includes(req.body?.kind) ? req.body.kind : 'other';
+    const notes = normalizeText(req.body?.notes).slice(0, 2000);
+    const imageRaw = typeof req.body?.image === 'string' ? req.body.image : '';
+    let attachment = null;
+    if (imageRaw) {
+      const match = imageRaw.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) return res.status(400).json({ error: 'Screenshot must be a JPEG, PNG, or WebP image.' });
+      const buffer = Buffer.from(match[2], 'base64');
+      if (!buffer.length || buffer.length > 600_000) return res.status(400).json({ error: 'Screenshot is too large. Try again; it is resized automatically.' });
+      const magicOk = match[1] === 'jpeg'
+        ? buffer[0] === 0xff && buffer[1] === 0xd8
+        : match[1] === 'png'
+          ? buffer[0] === 0x89 && buffer[1] === 0x50
+          : buffer.toString('ascii', 0, 4) === 'RIFF';
+      if (!magicOk) return res.status(400).json({ error: 'Screenshot file did not look like an image.' });
+      attachment = { filename: `gig-${kind}.${match[1] === 'jpeg' ? 'jpg' : match[1]}`, content: buffer, contentType: `image/${match[1]}` };
+    }
+    if (!attachment && !notes) return res.status(400).json({ error: 'Add a screenshot or a note.' });
+    const inbox = normalizeEmail(config.GMAIL_USER);
+    if (!inbox) return res.status(503).json({ error: 'Intake email is not configured.' });
+    let transport;
+    try { transport = getTransport(); } catch (error) { return res.status(503).json({ error: error.message || 'Intake email is unavailable.' }); }
+    if (checkLimit([{ key: 'crew-intake:global', limit: 30, windowMs: 3_600_000 }])) return res;
+    const text = [
+      `Private crew intake from ${member.name}`, '',
+      `Kind: ${kind}`,
+      `Screenshot: ${attachment ? 'attached' : '(none)'}`,
+      '', 'Notes:', notes || '(none)', '',
+      'Track date, venue, role, rate, call time. Never accept or decline without the member saying yes.'
+    ].join('\n');
+    try {
+      await transport.sendMail({
+        from: `"3DVR Crew Intake" <${inbox}>`,
+        to: [inbox],
+        subject: `Crew intake — ${member.name} — ${kind}`,
+        text,
+        attachments: attachment ? [attachment] : []
+      });
+      audit?.('crew-intake-queued', protection.fingerprint(req, source));
+      return res.status(200).json({ success: true, mode: 'crew-intake' });
+    } catch {
+      audit?.('crew-intake-mail-failed', protection.fingerprint(req, source));
+      return res.status(500).json({ error: 'Unable to queue the intake.' });
+    }
+  };
+}
+
 export function createUnifiedEmailHandler(options = {}) {
   const {
     config = process.env,
@@ -1155,6 +1323,8 @@ export function createUnifiedEmailHandler(options = {}) {
   const leadOutreachHandler = createLeadOutreachEmailHandler({ config, mailTransport });
   const bookingRequestHandler = createBookingRequestHandler({ config, mailTransport });
   const freeSiteRequestHandler = createFreeSiteRequestEmailHandler({ config, mailTransport, ...options.freeSite });
+  const makeMoneyIntakeHandler = createMakeMoneyIntakeEmailHandler({ config, mailTransport, ...options.makeMoney });
+  const crewIntakeHandler = createCrewIntakeEmailHandler({ config, mailTransport, ...options.crewIntake });
 
   return async function unifiedEmailHandler(req, res) {
     setCorsHeaders(res);
@@ -1173,6 +1343,12 @@ export function createUnifiedEmailHandler(options = {}) {
     }
     if (mode === 'free-site-request') {
       return freeSiteRequestHandler(req, res);
+    }
+    if (mode === 'make-money-intake') {
+      return makeMoneyIntakeHandler(req, res);
+    }
+    if (mode === 'crew-intake') {
+      return crewIntakeHandler(req, res);
     }
     if (
       mode === 'lookup'

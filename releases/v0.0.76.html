@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.76 (December 23, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.75.html">Previous release</a>
+    <a href="v0.0.77.html">Next release</a>
+  </nav>
+  <h1>Release v0.0.76</h1>
+  <div class="tag">December 23, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>The cloud hub no longer links to pages that do not exist.</strong> Traffic aggregates for December 16 to 22, 2026 counted 13 filtered document requests that returned 404 across the ten addresses the <a href="/cloud/">cloud page</a> itself linked to: portal.3dvr.tech/cloud/stack, /cloud/roadmap, /cloud/node, /cloud/manifesto, /cloud/deploy, /cloud/forge, /cloud/storage, /cloud/compute, /cloud/ai, and /cloud/federation.</p>
+    <ul>
+      <li>The four buttons on the cloud page now jump to the matching sections on the same page: the module stack, the system status, how a node boots, and the promise.</li>
+      <li>The six module cards are plain cards now, each with its own anchor, instead of links to pages that were never built. The page says plainly that the modules are in design, not built yet.</li>
+      <li>Each old /cloud/ address now redirects to its section on the cloud page instead of returning 404, so saved or shared links land somewhere real.</li>
+    </ul>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.76 shipped December 23, 2026: every link on the cloud hub goes somewhere real, and the page is honest about what is still in design.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>

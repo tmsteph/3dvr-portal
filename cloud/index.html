@@ -219,7 +219,7 @@
 <div class="wrap">
 
   <div class="heroGrid">
-    <div class="panel">
+    <div class="panel" id="manifesto">
       <div class="inner">
         <div class="kicker">THE PROMISE</div>
         <div class="big">
@@ -234,22 +234,22 @@
         </ul>
 
         <div class="ctaRow">
-          <a class="btn primary" href="/cloud/stack">Open Stack</a>
-          <a class="btn" href="/cloud/roadmap">Roadmap</a>
-          <a class="btn" href="/cloud/node">Run a Node</a>
-          <a class="btn" href="/cloud/manifesto">Manifesto</a>
+          <a class="btn primary" href="#stack">Open Stack</a>
+          <a class="btn" href="#roadmap">Roadmap</a>
+          <a class="btn" href="#node">Run a Node</a>
+          <a class="btn" href="#manifesto">Manifesto</a>
         </div>
 
         <p class="mini">
-          This page is a hub. Each link can start as a simple HTML directory today,
-          and evolve into Gun.js apps, relays, and real infra over time.
+          This page is the hub for now. The modules below are in design, not built
+          yet; each one can grow into its own page, Gun.js app, and real infra over time.
         </p>
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel" id="roadmap">
       <div class="inner">
-        <div class="kicker">SYSTEM STATUS (PLACEHOLDERS)</div>
+        <div class="kicker">SYSTEM STATUS</div>
         <div class="statusGrid">
           <div class="pill">
             <div><strong>Deploy</strong><div class="mini">preview URLs, SSL, build cache</div></div>
@@ -276,66 +276,66 @@
     </div>
   </div>
 
-  <section>
+  <section id="stack">
     <h2>Modules</h2>
     <div class="cardGrid">
-      <a class="card" href="/cloud/deploy">
+      <article class="card" id="deploy">
         <div class="kicker">REPLACE VERCEL</div>
         <h3>Deploy</h3>
         <p>Git-based deploys, previews, domains, SSL, logs, rollback — portable everywhere.</p>
         <div class="meta">
           <span class="chip">caddy/nginx</span><span class="chip">build cache</span><span class="chip">previews</span>
         </div>
-      </a>
+      </article>
 
-      <a class="card" href="/cloud/forge">
+      <article class="card" id="forge">
         <div class="kicker">REPLACE GITHUB</div>
         <h3>Forge</h3>
         <p>Repos + issues + discussions — with real ownership and optional decentralization.</p>
         <div class="meta">
           <span class="chip">forgejo</span><span class="chip">radicle</span><span class="chip">keys</span>
         </div>
-      </a>
+      </article>
 
-      <a class="card" href="/cloud/storage">
+      <article class="card" id="storage">
         <div class="kicker">YOUR DATA</div>
         <h3>Storage</h3>
         <p>Local-first files and artifacts that sync to trusted peers and relays.</p>
         <div class="meta">
           <span class="chip">gun.js</span><span class="chip">ipfs?</span><span class="chip">snapshots</span>
         </div>
-      </a>
+      </article>
 
-      <a class="card" href="/cloud/compute">
+      <article class="card" id="compute">
         <div class="kicker">COMMUNITY POWER</div>
         <h3>Compute</h3>
         <p>Run tasks locally, or distribute work across nodes you trust.</p>
         <div class="meta">
           <span class="chip">containers</span><span class="chip">queues</span><span class="chip">relays</span>
         </div>
-      </a>
+      </article>
 
-      <a class="card" href="/cloud/ai">
+      <article class="card" id="ai">
         <div class="kicker">REPLACE CLOSED APIS</div>
         <h3>AI</h3>
         <p>Local models, optional gateways, and privacy-preserving inference paths.</p>
         <div class="meta">
           <span class="chip">ollama</span><span class="chip">llama.cpp</span><span class="chip">webgpu</span>
         </div>
-      </a>
+      </article>
 
-      <a class="card" href="/cloud/federation">
+      <article class="card" id="federation">
         <div class="kicker">SURVIVABILITY</div>
         <h3>Federation</h3>
         <p>Fallback hosting, replicated state, and routing that keeps services alive.</p>
         <div class="meta">
           <span class="chip">multi-relay</span><span class="chip">mirrors</span><span class="chip">dns strategy</span>
         </div>
-      </a>
+      </article>
     </div>
   </section>
 
-  <section>
+  <section id="node">
     <h2>How it boots</h2>
     <div class="code mono" aria-label="boot pseudo-config">
       <div># 3DVR Cloud Node (concept)</div>

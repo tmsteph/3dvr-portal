@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'src/boot_readiness.dart';
 import 'src/local_bridge_server.dart';
 import 'src/platform_bridge.dart';
 import 'src/protocol.dart';
@@ -41,6 +42,7 @@ class _CompanionHomeState extends State<CompanionHome>
   Map<String, Object?> voiceAuthorizationState = const {};
   Map<String, Object?> voiceReceipt = const {};
   Map<String, Object?> presenceAudioState = const {};
+  Map<String, Object?> overlayState = const {};
   bool loading = true;
   bool preparingVoice = false;
   String? bridgeError;
@@ -105,6 +107,7 @@ class _CompanionHomeState extends State<CompanionHome>
         if (Platform.isAndroid) bridge.getAssistantStatus() else Future.value(<String, Object?>{}),
         if (Platform.isAndroid) bridge.getVoiceReceipt() else Future.value(<String, Object?>{}),
         if (Platform.isAndroid) bridge.getPresenceAudioStatus() else Future.value(<String, Object?>{}),
+        if (Platform.isAndroid) bridge.getOverlayStatus() else Future.value(<String, Object?>{}),
       ]);
       if (!mounted) return;
       setState(() {
@@ -113,6 +116,7 @@ class _CompanionHomeState extends State<CompanionHome>
         assistantState = values[2];
         voiceReceipt = values[3];
         presenceAudioState = values[4];
+        overlayState = values[5];
         loading = false;
       });
     } catch (error) {
@@ -222,6 +226,29 @@ class _CompanionHomeState extends State<CompanionHome>
     }
   }
 
+  Future<void> _toggleBubble() async {
+    final showing = overlayState['bubbleShowing'] == true;
+    if (showing) {
+      await bridge.stopOverlayBubble();
+    } else if (overlayState['overlayGranted'] != true) {
+      await bridge.requestOverlayPermission();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Allow display over other apps, then return and start the bubble.'),
+        ),
+      );
+    } else {
+      await bridge.startOverlayBubble();
+    }
+    if (mounted) await refresh();
+  }
+
+  Future<void> _setUiKilled(bool killed) async {
+    await bridge.setUiKilled(killed);
+    if (mounted) await refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final capabilities = companionCapabilities
@@ -243,6 +270,7 @@ class _CompanionHomeState extends State<CompanionHome>
     final presenceMicGranted = presenceAudioState['microphoneGranted'] == true;
     final presenceNotificationGranted = presenceAudioState['notificationGranted'] == true;
     final presenceReady = presencePaired && accessibilityEnabled && presenceMicGranted && presenceNotificationGranted;
+    final bootReadiness = BootReadiness.fromStatus(status);
 
     return Scaffold(
       appBar: AppBar(
@@ -341,6 +369,68 @@ class _CompanionHomeState extends State<CompanionHome>
                   children: [
                     Row(
                       children: [
+                        Icon(bootReadiness.companionSideReady
+                            ? Icons.restart_alt
+                            : Icons.power_settings_new),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Always-on after reboot',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(bootReadiness.summary),
+                    const SizedBox(height: 12),
+                    _readinessRow('Battery unrestricted', bootReadiness.batteryExempt),
+                    _readinessRow('Bridge notification', bootReadiness.notificationGranted),
+                    _readinessRow('Last autostart accepted', bootReadiness.lastStartAccepted),
+                    if (bootReadiness.lastBootAction != null)
+                      Text('Last autostart: ${bootReadiness.lastBootAction} '
+                          '(${bootReadiness.lastBootResult ?? 'unknown'})'),
+                    if (!bootReadiness.batteryExempt) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await bridge.requestBatteryExemption();
+                          await refresh();
+                        },
+                        icon: const Icon(Icons.battery_charging_full),
+                        label: const Text('Allow unrestricted battery'),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Samsung, one time: Settings > Battery > Background '
+                      'usage limits > Never sleeping apps > add 3DVR '
+                      'Companion, Termux, Termux:Boot, and Tailscale. '
+                      'Then Settings > Connections > More connection '
+                      'settings > VPN > Tailscale gear > Always-on VPN on '
+                      '(leave Block connections without VPN off). '
+                      'Open Termux:Boot once after installing it. '
+                      'After every reboot, unlock the phone once: Android '
+                      'does not start Companion or Termux before that.',
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonal(
+                      onPressed: bridge.openAppSettings,
+                      child: const Text('Open Companion app settings'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
                         Icon(presenceRecording ? Icons.graphic_eq : Icons.hearing),
                         const SizedBox(width: 8),
                         Expanded(
@@ -388,6 +478,71 @@ class _CompanionHomeState extends State<CompanionHome>
                       const SizedBox(height: 8),
                       const Text('Open the one-time pairing link on this phone to connect Shared Presence.'),
                     ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.bubble_chart_outlined),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text('Assistant bubble + phone UI control',
+                              style: Theme.of(context).textTheme.titleMedium),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Floating bubble: tap for the assistant session, long-press to kill phone UI control. '
+                      'Relay ui.snapshot / ui.screenshot / ui.perform_known are signed and expiring; '
+                      'banking, credentials, Settings, and installers are always blocked, password fields are redacted, '
+                      'and set_text never touches password fields.',
+                    ),
+                    const SizedBox(height: 10),
+                    _readinessRow('Display over other apps',
+                        overlayState['overlayGranted'] == true),
+                    _readinessRow('Bubble showing',
+                        overlayState['bubbleShowing'] == true),
+                    _readinessRow('UI control enabled',
+                        overlayState['uiKilled'] != true),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: _toggleBubble,
+                          icon: Icon(overlayState['bubbleShowing'] == true
+                              ? Icons.visibility_off_outlined
+                              : Icons.bubble_chart_outlined),
+                          label: Text(overlayState['bubbleShowing'] == true
+                              ? 'Hide bubble'
+                              : overlayState['overlayGranted'] == true
+                                  ? 'Show bubble'
+                                  : 'Allow overlay'),
+                        ),
+                        if (overlayState['uiKilled'] == true)
+                          FilledButton.tonalIcon(
+                            onPressed: () => _setUiKilled(false),
+                            icon: const Icon(Icons.lock_open_outlined),
+                            label: const Text('Re-enable UI control'),
+                          )
+                        else
+                          FilledButton.tonalIcon(
+                            onPressed: () => _setUiKilled(true),
+                            icon: const Icon(Icons.block_outlined),
+                            label: const Text('Kill UI control'),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),

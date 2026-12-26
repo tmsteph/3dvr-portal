@@ -159,7 +159,25 @@ const companionCapabilities = <CompanionCapability>[
     platforms: {CompanionPlatform.android},
     requiresForeground: true,
     requiresConfirmation: true,
-    description: 'Return a bounded description of the active Android accessibility tree.',
+    description: 'Signed relay snapshot of the active accessibility tree, password nodes redacted, denied packages blocked.',
+  ),
+  CompanionCapability(
+    name: 'ui.screenshot',
+    risk: CompanionRisk.yellow,
+    platforms: {CompanionPlatform.android},
+    requiresForeground: true,
+    requiresConfirmation: true,
+    description:
+        'Signed relay screenshot via AccessibilityService.takeScreenshot; password regions blacked out, denied packages blocked.',
+  ),
+  CompanionCapability(
+    name: 'ui.perform_known',
+    risk: CompanionRisk.yellow,
+    platforms: {CompanionPlatform.android},
+    requiresForeground: true,
+    requiresConfirmation: true,
+    description:
+        'Signed, expiring, idempotent known action on an allowlisted app. Denylist (banking/credentials/Settings/installer) always wins; set_text is non-password only; no coordinates or selectors.',
   ),
   CompanionCapability(
     name: 'ui.perform_known_action',

@@ -4,23 +4,11 @@ import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('homepage shows the shared spinner points total', async () => {
+test('homepage header has no spinner points pill', async () => {
   const page = await read('index.html');
 
-  assert.match(page, /id="pointsPill"/);
-  assert.match(page, /spinner\.points\.v1/);
-  assert.match(page, /localStorage\.getItem\(POINTS_KEY\)/);
-  assert.match(page, /localStorage\.setItem\(POINTS_KEY, String\(points\)\)/);
-});
-
-test('homepage awards one point only for a play that starts on the logo', async () => {
-  const page = await read('index.html');
-
-  assert.match(page, /const awardPoint = \(x, y\) =>/);
-  assert.match(page, /pop\.textContent = '\+1'/);
-  assert.match(page, /logo\.addEventListener\('pointerdown', \(\) => \{ playStartedOnLogo = true; \}\);/);
-  assert.match(
-    page,
-    /document\.addEventListener\('pointerup', \(event\) => \{\s*if \(!playStartedOnLogo\) return;\s*playStartedOnLogo = false;\s*awardPoint\(event\.clientX, event\.clientY\);/
-  );
+  assert.doesNotMatch(page, /pointsPill/);
+  assert.doesNotMatch(page, /points-pill/);
+  assert.doesNotMatch(page, /point-pop/);
+  assert.doesNotMatch(page, /spinner\.points\.v1/);
 });

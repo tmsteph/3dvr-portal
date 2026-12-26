@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.78 (December 25, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.77.html">Previous release</a>
+    <a href="v0.0.79.html">Next release</a>
+  </nav>
+  <h1>Release v0.0.78</h1>
+  <div class="tag">December 25, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>Three stale addresses stop dead-ending.</strong> The daily traffic aggregates counted 5 filtered document requests that returned 404 across three addresses with clear live targets: /services on December 24, /demo/cleaning.html twice on December 22, and /freelance/workspace.html on December 22 and 24. Each one now redirects to the page it meant.</p>
+    <ul>
+      <li><a href="/services">portal.3dvr.tech/services</a> now lands on the <a href="/services/">services page</a> instead of a 404. The slashless address was the odd one out; other slashless pages already redirected.</li>
+      <li>The cleaning sample site's old address, /demo/cleaning.html, now lands on the <a href="/free-page/demo/cleaning.html">BrightNest Home Cleaning sample</a>, the same fix the barber demo got in v0.0.74.</li>
+      <li>An old freelance workspace address, /freelance/workspace.html, now lands on the <a href="/freelance/">freelance page</a>.</li>
+    </ul>
+    <p>Scanner probes and addresses with no clear live target were left alone. No page content changed.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.78 shipped December 25, 2026: three more old links people actually followed now reach a real page instead of a dead end.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>

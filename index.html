@@ -7,24 +7,24 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1117">
   <title>3DVR Portal</title>
-  <meta name="description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta name="description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <link rel="canonical" href="https://portal.3dvr.tech/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="3DVR Portal">
   <meta property="og:title" content="3DVR Portal">
-  <meta property="og:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta property="og:description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <meta property="og:url" content="https://portal.3dvr.tech/">
   <meta property="og:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:secure_url" content="https://portal.3dvr.tech/brand/portal-social-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
+  <meta property="og:image:alt" content="3DVR Portal — websites, automations, lead pipelines, and crew pages.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="3DVR Portal">
-  <meta name="twitter:description" content="The 3DVR Portal: start free with a one-page website, join free early access to Crew Availability and Shop Sites, and use the portal apps.">
+  <meta name="twitter:description" content="3DVR builds websites, automations, lead pipelines, and crew pages. Our goal is to help people make and save money, with honest proof and no income guarantees.">
   <meta name="twitter:image" content="https://portal.3dvr.tech/brand/portal-social-card.png">
-  <meta name="twitter:image:alt" content="3DVR Portal — start free with a one-page website, Crew Availability, and Shop Sites.">
+  <meta name="twitter:image:alt" content="3DVR Portal — websites, automations, lead pipelines, and crew pages.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/brand/portal-mark.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -68,37 +68,6 @@
       align-items: center;
       gap: 10px;
       min-height: 48px;
-    }
-
-    .points-pill {
-      min-height: 42px;
-      padding: 9px 13px;
-      display: inline-flex;
-      align-items: center;
-      border: 1px solid rgba(240, 202, 99, 0.28);
-      border-radius: 999px;
-      background: rgba(7, 17, 31, 0.64);
-      color: #f0ca63;
-      font-weight: 800;
-      letter-spacing: 0.02em;
-      white-space: nowrap;
-    }
-
-    .point-pop {
-      position: fixed;
-      z-index: 30;
-      color: #f0ca63;
-      font-weight: 900;
-      font-size: 1.35rem;
-      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
-      pointer-events: none;
-      animation: point-pop 820ms cubic-bezier(.16,1,.3,1) forwards;
-    }
-
-    @keyframes point-pop {
-      from { transform: translate(-50%, -50%) scale(0.7); opacity: 0; }
-      18% { transform: translate(-50%, -78%) scale(1.15); opacity: 1; }
-      to { transform: translate(-50%, -190%) scale(1); opacity: 0; }
     }
 
     .brand {
@@ -385,6 +354,10 @@
     .guest-start__links a:hover, .guest-start__links a:focus-visible { border-color: #58a6ff; outline: none; }
     .guest-start__links strong { display: block; color: #e6edf3; font-size: 0.98rem; }
     .guest-start__links span { display: block; margin-top: 2px; color: #8b949e; font-size: 0.84rem; line-height: 1.4; }
+
+    .proof-strip { margin: 14px 4px 0; padding: 13px 14px; border: 1px solid rgba(240, 202, 99, 0.28); border-radius: 12px; background: rgba(22, 27, 34, 0.66); text-align: left; }
+    .proof-strip strong { display: block; color: #e6edf3; font-size: 0.92rem; }
+    .proof-strip p { margin: 5px 0 0; color: #8b949e; font-size: 0.84rem; line-height: 1.5; }
     @media (min-width: 560px) {
       .guest-start__links { grid-template-columns: repeat(3, 1fr); }
     }
@@ -778,7 +751,6 @@
         <img src="/brand/portal-mark.svg" alt="">
         <span>3DVR</span>
       </a>
-      <span class="points-pill" id="pointsPill" role="status" aria-label="Spinner points">0 points</span>
       <details class="menu">
         <summary>Menu</summary>
         <nav class="menu-panel" aria-label="Portal menu">
@@ -820,6 +792,7 @@
             </span>
           </div>
         </div>
+
         <h1 id="home-title">What do you want to do?</h1>
 
         <section class="operator-result" id="homeOperatorResult" aria-live="polite" hidden>
@@ -840,14 +813,18 @@
         <p class="operator-status" id="homeOperatorStatus" aria-live="polite"></p>
 
         <nav class="guest-start" id="guestStart" aria-label="New to 3DVR? Start here">
-          <p class="guest-start__title">New here? Start with one of these:</p>
+          <p class="guest-start__title">Start with a practical money tool:</p>
           <div class="guest-start__links">
-            <a href="/free-page/"><strong>Get a free website</strong><span>Your name and a one-page site, free.</span></a>
-            <a href="/crew-availability/"><strong>Crew Availability</strong><span>For AV techs and crew: one public page showing when you are available or booked. Free early access.</span></a>
-            <a href="/shop-sites/"><strong>Shop Sites</strong><span>For small shops: a one-page website with your hours, location, and number. Free early access.</span></a>
-            <a href="/human-api/"><strong>Human API</strong><span>For jobs that need a person in the room: send the job, get a per-job quote, a real human shows up.</span></a>
+            <a href="/free-page/"><strong>Websites</strong><span>Start with a free one-page site that says what you do and how to reach you.</span></a>
+            <a href="/services/"><strong>Automation</strong><span>Connect routine office steps so information moves with less manual work.</span></a>
+            <a href="/campaigns/"><strong>Lead pipelines</strong><span>Organize prospects and follow-up in one place, with approval before outreach.</span></a>
+            <a href="/crew-availability/"><strong>Stagehand pages</strong><span>Share your experience, availability, and contact path in one link. Free early access.</span></a>
+            <a href="/shop-sites/"><strong>Shop Sites</strong><span>For small shops: hours, location, services, and a tap-to-call path. Free early access.</span></a>
             <a href="/billing/"><strong>See plans &amp; pricing</strong><span>Free, Member $5, and up.</span></a>
-            <a href="/os/"><strong>Open the OS launcher</strong><span>Browse all the portal apps.</span></a>
+          </div>
+          <div class="proof-strip" aria-label="Current work and early proof">
+            <strong>Current work and early proof</strong>
+            <p>Paid and completed: law-office automation work, with a sync still running. Live examples: four free starter sites and stagehand profile pages. Built, awaiting launch: a done-for-you lead pipeline with outreach not started. We label early proof honestly and do not claim client income results we have not measured.</p>
           </div>
         </nav>
 
@@ -962,48 +939,6 @@
     } catch (err) {
       // Storage unavailable: leave the row visible; it is the guest path.
     }
-  </script>
-  <script>
-    // Homepage plays earn the same spinner points as /spinner/: one shared
-    // total in localStorage under 'spinner.points.v1', never a second counter.
-    (() => {
-      const logo = document.querySelector('.portal-swirl-logo');
-      const pointsPill = document.getElementById('pointsPill');
-      if (!logo || !pointsPill) return;
-      const POINTS_KEY = 'spinner.points.v1';
-      let points = Number.parseInt(localStorage.getItem(POINTS_KEY) || '0', 10);
-      if (!Number.isFinite(points) || points < 0) points = 0;
-      const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let playStartedOnLogo = false;
-
-      const renderPoints = () => {
-        pointsPill.textContent = points === 1 ? '1 point' : points + ' points';
-      };
-
-      const awardPoint = (x, y) => {
-        points += 1;
-        localStorage.setItem(POINTS_KEY, String(points));
-        renderPoints();
-        if (reduceMotion) return;
-        const pop = document.createElement('span');
-        pop.className = 'point-pop';
-        pop.textContent = '+1';
-        pop.style.left = x + 'px';
-        pop.style.top = y + 'px';
-        document.body.appendChild(pop);
-        setTimeout(() => pop.remove(), 860);
-      };
-
-      renderPoints();
-
-      logo.addEventListener('pointerdown', () => { playStartedOnLogo = true; });
-      document.addEventListener('pointerup', (event) => {
-        if (!playStartedOnLogo) return;
-        playStartedOnLogo = false;
-        awardPoint(event.clientX, event.clientY);
-      });
-      logo.addEventListener('pointercancel', () => { playStartedOnLogo = false; });
-    })();
   </script>
   <script defer src="/issue-launcher.js"></script>
 </body>

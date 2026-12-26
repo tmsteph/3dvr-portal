@@ -40,6 +40,21 @@ test('Workboard GitHub feed uses the shared session function', async () => {
 });
 
 
+test('KB notes API uses the shared session function', async () => {
+  const vercelConfig = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const listRewrite = vercelConfig.rewrites.find(item => item.source === '/api/kb-notes');
+  const slugRewrite = vercelConfig.rewrites.find(item => item.source === '/api/kb-notes/:slug');
+
+  assert.deepEqual(listRewrite, {
+    source: '/api/kb-notes',
+    destination: '/api/session?route=kb-notes'
+  });
+  assert.deepEqual(slugRewrite, {
+    source: '/api/kb-notes/:slug',
+    destination: '/api/session?route=kb-notes&slug=:slug'
+  });
+});
+
 test('Portal health and Organism bridge use the durable DigitalOcean edge', async () => {
   const vercelConfig = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
   const expected = new Map([

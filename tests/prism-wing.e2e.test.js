@@ -63,7 +63,7 @@ function distance(a,b) {
 }
 
 test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await openWing(browser);
     const start = await state(page);
@@ -90,16 +90,23 @@ test('Prism Wing does not auto-fly and W accelerates', { timeout: 45_000 }, asyn
 });
 
 test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await openWing(browser);
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(1200);
+    // Software-rendered CI may advance the simulation slower than wall time;
+    // wait for the speed milestone while W remains pressed (same pattern as
+    // the W test above), then brake to a milestone instead of a fixed wait.
+    await page.waitForFunction(() => window.__prismWingDebug.getState().speed > 6, null, { timeout: 15_000 });
     await page.keyboard.up('KeyW');
     const fast = await state(page);
 
     await page.keyboard.down('KeyS');
-    await page.waitForTimeout(850);
+    await page.waitForFunction(
+      fastSpeed => window.__prismWingDebug.getState().speed < fastSpeed * .55,
+      fast.speed,
+      { timeout: 15_000 }
+    ).catch(() => {});
     const braking = await state(page);
     await page.keyboard.up('KeyS');
 
@@ -112,7 +119,7 @@ test('Prism Wing S decelerates and brakes', { timeout: 45_000 }, async () => {
 });
 
 test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   try {
     const strafePage = await openWing(browser);
     const strafeStart = await state(strafePage);
@@ -149,7 +156,11 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
       };
     });
     await strafePage.keyboard.down('KeyD');
-    await strafePage.waitForTimeout(750);
+    await strafePage.waitForFunction(
+      startX => Math.abs(window.__prismWingDebug.getState().position.x - startX) > .45,
+      strafeStart.position.x,
+      { timeout: 15_000 }
+    ).catch(() => {});
     await strafePage.keyboard.up('KeyD');
     const strafed = await state(strafePage);
     const timing = await strafePage.evaluate(() => {
@@ -165,7 +176,11 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     const risePage = await openWing(browser);
     const riseStart = await state(risePage);
     await risePage.keyboard.down('KeyR');
-    await risePage.waitForTimeout(700);
+    await risePage.waitForFunction(
+      startY => window.__prismWingDebug.getState().position.y - startY > .35,
+      riseStart.position.y,
+      { timeout: 15_000 }
+    ).catch(() => {});
     await risePage.keyboard.up('KeyR');
     const risen = await state(risePage);
     assert.ok(risen.position.y-riseStart.position.y > .35, 'R should move the ship upward');
@@ -174,7 +189,11 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
     const downPage = await openWing(browser);
     const downStart = await state(downPage);
     await downPage.keyboard.down('Control');
-    await downPage.waitForTimeout(700);
+    await downPage.waitForFunction(
+      startY => window.__prismWingDebug.getState().position.y < startY - .35,
+      downStart.position.y,
+      { timeout: 15_000 }
+    ).catch(() => {});
     await downPage.keyboard.up('Control');
     const lowered = await state(downPage);
     assert.ok(lowered.position.y < downStart.position.y-.35, 'Ctrl should move the ship downward');
@@ -184,22 +203,26 @@ test('Prism Wing A/D strafe and R/Ctrl control vertical position', { timeout: 45
 });
 
 test('Prism Wing Shift boosts without changing camera-look steering', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await openWing(browser);
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(950);
+    await page.waitForFunction(() => window.__prismWingDebug.getState().speed > 6, null, { timeout: 15_000 });
     await page.keyboard.up('KeyW');
     const cruise = await state(page);
 
     await page.keyboard.down('ShiftLeft');
-    await page.waitForTimeout(700);
+    await page.waitForFunction(
+      cruiseSpeed => window.__prismWingDebug.getState().speed > cruiseSpeed + 3,
+      cruise.speed,
+      { timeout: 15_000 }
+    ).catch(() => {});
     const boosted = await state(page);
     await page.keyboard.up('ShiftLeft');
     assert.ok(boosted.speed > cruise.speed + 3, `Shift should boost: ${cruise.speed} -> ${boosted.speed}`);
 
     await page.keyboard.down('ArrowRight');
-    await page.waitForTimeout(900);
+    await page.waitForFunction(() => Math.abs(window.__prismWingDebug.getState().yaw) > .4, null, { timeout: 15_000 }).catch(() => {});
     await page.keyboard.up('ArrowRight');
     await page.waitForTimeout(250);
     const afterLook = await state(page);
@@ -211,7 +234,7 @@ test('Prism Wing Shift boosts without changing camera-look steering', { timeout:
 });
 
 test('Prism Wing remains finite and visible after the third boost gate', { timeout: 45_000 }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await openWing(browser);
 

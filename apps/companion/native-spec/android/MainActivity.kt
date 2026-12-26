@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
 import android.util.Base64
@@ -125,14 +126,74 @@ class MainActivity : FlutterActivity() {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         result.success(true)
                     }
+                    "overlayStatus" -> result.success(CompanionOverlayBubble.status(this))
+                    "requestOverlayPermission" -> {
+                        if (CompanionOverlayBubble.canDraw(this)) {
+                            result.success(true)
+                        } else {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                            result.success(false)
+                        }
+                    }
+                    "startOverlayBubble" ->
+                        result.success(CompanionOverlayBubble.start(this))
+                    "stopOverlayBubble" -> {
+                        CompanionOverlayBubble.stop(this)
+                        result.success(true)
+                    }
+                    "setUiKilled" -> {
+                        val killed = call.argument<Boolean>("killed") ?: true
+                        CompanionUiGuard.setKilled(this, killed)
+                        if (killed) CompanionOverlayBubble.stop(this)
+                        result.success(CompanionOverlayBubble.status(this))
+                    }
+                    "requestBatteryExemption" -> result.success(requestBatteryExemption())
+                    "openAppSettings" -> {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
     }
 
     private fun startKeepAliveService() {
-        val intent = Intent(this, CompanionKeepAliveService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        // Same logged/persisted path as boot autostart; a denied start
+        // leaves evidence + a tap-to-restart notification, not a crash.
+        CompanionStartupReceiver.startKeepAlive(this, "main_activity")
+    }
+
+    private fun isBatteryExempt(): Boolean {
+        val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return false
+        return power.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestBatteryExemption(): Boolean {
+        if (isBatteryExempt()) return true
+        // Direct system dialog (needs REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+        // in the manifest). Some OEM builds reject the direct intent, so
+        // fall back to the battery-optimization settings list.
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"),
+        )
+        return runCatching { startActivity(direct); true }.getOrElse {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                true
+            }.getOrDefault(false)
+        }
     }
 
     private fun getOrCreateBridgeToken(): String {
@@ -257,7 +318,9 @@ class MainActivity : FlutterActivity() {
             "relayStatus" to CompanionRemoteRelayState.status,
             "relayDeviceId" to CompanionRemoteRelayState.deviceId,
             "relayLastSuccessAt" to CompanionRemoteRelayState.lastSuccessAt,
-        )
+            "batteryOptimizationExempt" to isBatteryExempt(),
+            "notificationGranted" to hasNotificationPermission(),
+        ) + CompanionBootState.snapshot(this)
     }
 
     private fun capabilityStatus(): Map<String, Any> {
@@ -270,6 +333,9 @@ class MainActivity : FlutterActivity() {
             "messageNotificationReplyEnabled" to isNotificationAccessEnabled(),
             "messageHistoryEncryptedAtRest" to true,
             "backgroundBridgeEnabled" to true,
+            "bootAutostartConfigured" to true,
+            "batteryOptimizationExempt" to isBatteryExempt(),
+            "notificationGranted" to hasNotificationPermission(),
             "knownAppLaunchEnabled" to true,
             "remoteKnownActionsEnabled" to true,
             "persistentPairingEnabled" to true,

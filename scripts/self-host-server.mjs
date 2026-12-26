@@ -11,9 +11,11 @@ import githubPublishHandler from '../api/github-publish.js';
 import growthHomepageHeroCronHandler from '../api/growth/homepage-hero-cron.js';
 import moneyLoopHandler from '../api/money/loop.js';
 import sessionHandler from '../api/session.js';
+import kbNotesHandler from '../kb-notes-handler.js';
 import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
+import scheduleShareHandler from '../src/schedule-share/handler.js';
 import stripeWebhookHandler from '../api/webhooks/stripe.js';
 import secretsBrokerHandler from '../src/secrets-broker/handler.js';
 import secretHandoffHandler from '../src/secret-handoff/handler.js';
@@ -528,6 +530,10 @@ const server = createServer(async (req, res) => {
     return runJsonApiHandler(sessionHandler, req, res, url, { errorMessage: 'Session API request failed' });
   }
 
+  if (url.pathname === '/api/kb-notes' || url.pathname.startsWith('/api/kb-notes/')) {
+    return runJsonApiHandler(kbNotesHandler, req, res, url, { errorMessage: 'KB notes request failed' });
+  }
+
   if (url.pathname === '/api/crm-check') {
     return runJsonApiHandler(sessionHandler, req, res, url, { query: { route: 'crm-check' }, errorMessage: 'CRM check failed' });
   }
@@ -605,6 +611,10 @@ const server = createServer(async (req, res) => {
     return runJsonApiHandler(namesHandler, req, res, url, { query: { route: 'mine' }, errorMessage: 'Names list failed' });
   }
 
+  if (url.pathname === '/api/schedule-share') {
+    return runJsonApiHandler(scheduleShareHandler, req, res, url, { errorMessage: 'Schedule share failed' });
+  }
+
   if (url.pathname === '/api/finance/snapshot') {
     return runJsonApiHandler(financeHandler, req, res, url, { errorMessage: 'Finance snapshot failed' });
   }
@@ -663,6 +673,7 @@ const server = createServer(async (req, res) => {
     res.statusCode = 200;
     res.setHeader('Content-Type', MIME_TYPES.get(extname(found.path).toLowerCase()) || 'application/octet-stream');
     if (pathname.endsWith('service-worker.js')) res.setHeader('Service-Worker-Allowed', '/');
+    if (pathname === '/schedule' || pathname.startsWith('/schedule/')) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
     json(res, 500, { error: error?.message || 'Failed to read file' });

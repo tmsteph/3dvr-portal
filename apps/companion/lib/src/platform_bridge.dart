@@ -113,6 +113,46 @@ class CompanionPlatformBridge {
     return result ?? false;
   }
 
+  Future<Map<String, Object?>> getOverlayStatus() async {
+    final result =
+        await _channel.invokeMapMethod<String, Object?>('overlayStatus');
+    return result ?? const {};
+  }
+
+  Future<bool> requestOverlayPermission() async {
+    final result =
+        await _channel.invokeMethod<bool>('requestOverlayPermission');
+    return result ?? false;
+  }
+
+  Future<bool> startOverlayBubble() async {
+    final result = await _channel.invokeMethod<bool>('startOverlayBubble');
+    return result ?? false;
+  }
+
+  Future<bool> stopOverlayBubble() async {
+    final result = await _channel.invokeMethod<bool>('stopOverlayBubble');
+    return result ?? false;
+  }
+
+  Future<Map<String, Object?>> setUiKilled(bool killed) async {
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'setUiKilled',
+      {'killed': killed},
+    );
+    return result ?? const {};
+  }
+
+  Future<bool> requestBatteryExemption() async {
+    final result = await _channel.invokeMethod<bool>('requestBatteryExemption');
+    return result ?? false;
+  }
+
+  Future<bool> openAppSettings() async {
+    final result = await _channel.invokeMethod<bool>('openAppSettings');
+    return result ?? false;
+  }
+
   Future<bool> openNotificationAccessSettings() async {
     final result = await _channel.invokeMethod<bool>('openNotificationAccessSettings');
     return result ?? false;
