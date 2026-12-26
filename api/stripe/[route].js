@@ -531,6 +531,18 @@ function classifyBalanceTransaction(transaction, sourceSummary) {
     reportingCategory,
   ].join(' ').toLowerCase();
 
+  // Stripe's explicit accounting category outranks free-form customer labels.
+  // A customer's name or description may contain financing-related words.
+  if (reportingCategory === 'fee') {
+    return 'fee';
+  }
+  if (reportingCategory === 'charge') {
+    return 'customer_payment';
+  }
+  if (['refund', 'refund_failure', 'partial_capture_reversal'].includes(reportingCategory)) {
+    return 'refund';
+  }
+
   if (
     ['advance', 'advance_funding', 'anticipation_repayment'].includes(type)
     || /\b(capital|financing|loan|repay|paydown|advance)\b/.test(descriptor)
@@ -689,6 +701,27 @@ function normalizeBalanceTransaction(transaction) {
   };
 }
 
+function uniqueBalanceTransactions(transactions) {
+  const seen = new Map();
+  const unique = [];
+  for (const row of transactions) {
+    const normalized = normalizeBalanceTransaction(row);
+    if (!normalized.id) throw new Error('Missing balance transaction ID');
+    const fingerprint = JSON.stringify([
+      normalized.currency, normalized.amount, normalized.fee, normalized.net,
+      normalized.type, normalized.reportingCategory, normalized.group,
+      normalized.financingKind, normalized.loanId, normalized.sourceId, normalized.createdAt,
+    ]);
+    if (seen.has(normalized.id)) {
+      if (seen.get(normalized.id) !== fingerprint) throw new Error('Conflicting balance transaction ID');
+      continue;
+    }
+    seen.set(normalized.id, fingerprint);
+    unique.push(row);
+  }
+  return unique;
+}
+
 function summarizeCashflowTransactions(transactions = []) {
   const normalizedTransactions = Array.isArray(transactions)
     ? transactions.map(normalizeBalanceTransaction)
@@ -720,11 +753,12 @@ function summarizeCashflowTransactions(transactions = []) {
     if (transaction.amount < 0) {
       addCurrencyTotal(summary.outflow, currency, Math.abs(transaction.amount));
     }
-    if (transaction.fee > 0) {
+    if (transaction.fee !== 0) {
       addCurrencyTotal(summary.fees, currency, transaction.fee);
     }
-    if (transaction.group === 'fee' && transaction.fee === 0 && transaction.net < 0) {
-      addCurrencyTotal(summary.fees, currency, Math.abs(transaction.net));
+    if (transaction.group === 'fee' && transaction.fee === 0 && transaction.net !== 0) {
+      // Positive standalone fee reversals reduce fees paid.
+      addCurrencyTotal(summary.fees, currency, -transaction.net);
     }
     if (transaction.group === 'payout') {
       addCurrencyTotal(summary.payouts, currency, Math.abs(transaction.net || transaction.amount));
@@ -750,7 +784,13 @@ function summarizeCashflowTransactions(transactions = []) {
       addCurrencyTotal(summary.customerPayments, currency, transaction.amount);
     }
     if (transaction.group === 'refund') {
-      addCurrencyTotal(summary.refunds, currency, Math.abs(transaction.net || transaction.amount));
+      // Balance transaction amounts exclude fees. Positive failed-refund returns
+      // offset prior refunds, even if the original falls outside this window.
+      if (transaction.reportingCategory === 'partial_capture_reversal') {
+        addCurrencyTotal(summary.customerPayments, currency, transaction.amount);
+      } else {
+        addCurrencyTotal(summary.refunds, currency, -transaction.amount);
+      }
     }
   });
 
@@ -1036,16 +1076,12 @@ async function listCashflow(req, stripeClient, res) {
     : 25;
   const summaryLimit = 5000;
 
-  const [recentRawTransactions, summaryRawTransactions] = await Promise.all([
-    stripeClient.balanceTransactions.list({
-      limit: detailLimit,
-      expand: ['data.source']
-    }).autoPagingToArray({ limit: detailLimit }),
-    stripeClient.balanceTransactions.list({
-      limit: 100,
-      expand: ['data.source']
-    }).autoPagingToArray({ limit: summaryLimit }),
-  ]);
+  const rawTransactions = await stripeClient.balanceTransactions.list({
+    limit: 100,
+    expand: ['data.source']
+  }).autoPagingToArray({ limit: summaryLimit });
+  const summaryRawTransactions = uniqueBalanceTransactions(rawTransactions);
+  const recentRawTransactions = summaryRawTransactions.slice(0, detailLimit);
 
   const updatedAt = new Date().toISOString();
 
@@ -1058,7 +1094,7 @@ async function listCashflow(req, stripeClient, res) {
       updatedAt,
       detailLimit,
       summaryLimit,
-      isTruncated: summaryRawTransactions.length >= summaryLimit,
+      isTruncated: rawTransactions.length >= summaryLimit,
     }
   });
 }
@@ -1100,10 +1136,11 @@ async function listFinancing(stripeClient, res) {
     limit: 100,
     expand: ['data.source']
   }).autoPagingToArray({ limit: 5000 });
-  const transactions = rawTransactions
+  const uniqueTransactions = uniqueBalanceTransactions(rawTransactions);
+  const transactions = uniqueTransactions
     .map(normalizeBalanceTransaction)
     .filter(transaction => transaction.group === 'financing');
-  const summary = summarizeCashflowTransactions(rawTransactions);
+  const summary = summarizeCashflowTransactions(uniqueTransactions);
   return res.status(200).json({
     updatedAt: new Date().toISOString(),
     transactionCount: transactions.length,
