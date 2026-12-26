@@ -24,7 +24,7 @@ cp "$BACKUP/analysis_options.yaml" analysis_options.yaml
 
 KOTLIN_DIR="android/app/src/main/kotlin/tech/threedvr/companion"
 mkdir -p "$KOTLIN_DIR" android/app/src/main/res/xml
-for source in MainActivity.kt CompanionAccessibilityService.kt CompanionPresenceAudioRecorder.kt CompanionNotificationListener.kt CompanionKeepAliveService.kt CompanionNativeBridgeServer.kt CompanionStartupReceiver.kt CompanionSelfUpdater.kt CompanionShizuku.kt CompanionRelaySecretStore.kt CompanionRemoteRelayClient.kt CompanionVoiceAuthorizationStore.kt CompanionVoiceReceiptStore.kt CompanionAssistantStateStore.kt CompanionVoiceCommandRouter.kt CompanionVoiceInteractionService.kt CompanionVoiceInteractionSessionService.kt CompanionVoiceInteractionSession.kt; do
+for source in MainActivity.kt CompanionAccessibilityService.kt CompanionPresenceAudioRecorder.kt CompanionNotificationListener.kt CompanionKeepAliveService.kt CompanionNativeBridgeServer.kt CompanionStartupReceiver.kt CompanionSelfUpdater.kt CompanionShizuku.kt CompanionRelaySecretStore.kt CompanionRemoteRelayClient.kt CompanionVoiceAuthorizationStore.kt CompanionVoiceReceiptStore.kt CompanionAssistantStateStore.kt CompanionVoiceCommandRouter.kt CompanionVoiceInteractionService.kt CompanionVoiceInteractionSessionService.kt CompanionVoiceInteractionSession.kt CompanionUiPolicy.kt CompanionOverlayBubble.kt; do
   cp "native-spec/android/$source" "$KOTLIN_DIR/$source"
 done
 cp native-spec/android/companion_accessibility_service.xml android/app/src/main/res/xml/companion_accessibility_service.xml
@@ -47,7 +47,7 @@ import plistlib
 import xml.etree.ElementTree as ET
 ANDROID='http://schemas.android.com/apk/res/android'; ET.register_namespace('android',ANDROID); a=lambda n:f'{{{ANDROID}}}{n}'
 manifest_path=Path('android/app/src/main/AndroidManifest.xml'); tree=ET.parse(manifest_path); root=tree.getroot()
-permissions=['android.permission.INTERNET','android.permission.RECORD_AUDIO','android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_SPECIAL_USE','android.permission.POST_NOTIFICATIONS','android.permission.RECEIVE_BOOT_COMPLETED','android.permission.REQUEST_INSTALL_PACKAGES','android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION']
+permissions=['android.permission.INTERNET','android.permission.RECORD_AUDIO','android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_SPECIAL_USE','android.permission.POST_NOTIFICATIONS','android.permission.RECEIVE_BOOT_COMPLETED','android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS','android.permission.REQUEST_INSTALL_PACKAGES','android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION','android.permission.SYSTEM_ALERT_WINDOW']
 existing={n.get(a('name')) for n in root.findall('uses-permission')}
 for p in reversed(permissions):
     if p not in existing: root.insert(0,ET.Element('uses-permission',{a('name'):p}))
@@ -73,7 +73,7 @@ ET.SubElement(presence,'action',{a('name'):'android.intent.action.VIEW'})
 ET.SubElement(presence,'category',{a('name'):'android.intent.category.DEFAULT'})
 ET.SubElement(presence,'category',{a('name'):'android.intent.category.BROWSABLE'})
 ET.SubElement(presence,'data',{a('scheme'):'threedvr',a('host'):'presence',a('pathPrefix'):'/pair'})
-managed_services={'.CompanionAccessibilityService','.CompanionNotificationListener','.CompanionKeepAliveService','.CompanionVoiceInteractionService','.CompanionVoiceInteractionSessionService'}
+managed_services={'.CompanionAccessibilityService','.CompanionNotificationListener','.CompanionKeepAliveService','.CompanionVoiceInteractionService','.CompanionVoiceInteractionSessionService','.CompanionOverlayBubble'}
 for service in list(app.findall('service')):
     if service.get(a('name')) in managed_services: app.remove(service)
 for receiver in list(app.findall('receiver')):
@@ -84,12 +84,21 @@ ET.SubElement(app,'provider',{a('name'):'rikka.shizuku.ShizukuProvider',a('autho
 access=ET.SubElement(app,'service',{a('name'):'.CompanionAccessibilityService',a('permission'):'android.permission.BIND_ACCESSIBILITY_SERVICE',a('exported'):'true',a('label'):'3DVR Companion accessibility'})
 f=ET.SubElement(access,'intent-filter'); ET.SubElement(f,'action',{a('name'):'android.accessibilityservice.AccessibilityService'}); ET.SubElement(access,'meta-data',{a('name'):'android.accessibilityservice',a('resource'):'@xml/companion_accessibility_service'})
 notification=ET.SubElement(app,'service',{a('name'):'.CompanionNotificationListener',a('permission'):'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE',a('exported'):'false',a('label'):'3DVR Companion notifications'}); nf=ET.SubElement(notification,'intent-filter'); ET.SubElement(nf,'action',{a('name'):'android.service.notification.NotificationListenerService'})
-keep=ET.SubElement(app,'service',{a('name'):'.CompanionKeepAliveService',a('exported'):'false',a('foregroundServiceType'):'specialUse',a('stopWithTask'):'false'}); ET.SubElement(keep,'property',{a('name'):'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',a('value'):'Keeps the user-enabled local and authenticated remote 3DVR Companion bridges reachable while the app is backgrounded.'})
+keep=ET.SubElement(app,'service',{a('name'):'.CompanionKeepAliveService',a('enabled'):'true',a('exported'):'false',a('foregroundServiceType'):'specialUse',a('stopWithTask'):'false'}); ET.SubElement(keep,'property',{a('name'):'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',a('value'):'Keeps the user-enabled local and authenticated remote 3DVR Companion bridges reachable while the app is backgrounded.'})
 voice=ET.SubElement(app,'service',{a('name'):'.CompanionVoiceInteractionService',a('label'):'3DVR Assistant',a('permission'):'android.permission.BIND_VOICE_INTERACTION',a('exported'):'true',a('process'):':assistant'})
 vf=ET.SubElement(voice,'intent-filter'); ET.SubElement(vf,'action',{a('name'):'android.service.voice.VoiceInteractionService'}); ET.SubElement(voice,'meta-data',{a('name'):'android.voice_interaction',a('resource'):'@xml/companion_voice_interaction_service'})
 ET.SubElement(app,'service',{a('name'):'.CompanionVoiceInteractionSessionService',a('permission'):'android.permission.BIND_VOICE_INTERACTION',a('exported'):'true',a('process'):':assistant_session'})
+ET.SubElement(app,'service',{a('name'):'.CompanionOverlayBubble',a('exported'):'false',a('label'):'3DVR assistant bubble'})
+# Boot autostart receiver. exported=false is correct: BOOT_COMPLETED,
+# MY_PACKAGE_REPLACED, USER_PRESENT and QUICKBOOT_POWERON are protected
+# system broadcasts delivered by the system uid regardless of exported,
+# and exported=false stops other apps spoofing the custom restart action.
+# LOCKED_BOOT_COMPLETED is intentionally absent: credential-encrypted
+# storage (bridge token, relay secrets) is unavailable before first
+# unlock, so BOOT_COMPLETED (right after unlock) is the earliest safe
+# start. USER_PRESENT self-heals a denied boot start on the next unlock.
 startup=ET.SubElement(app,'receiver',{a('name'):'.CompanionStartupReceiver',a('enabled'):'true',a('exported'):'false'}); sf=ET.SubElement(startup,'intent-filter')
-for action in ('android.intent.action.BOOT_COMPLETED','android.intent.action.MY_PACKAGE_REPLACED'): ET.SubElement(sf,'action',{a('name'):action})
+for action in ('android.intent.action.BOOT_COMPLETED','android.intent.action.MY_PACKAGE_REPLACED','android.intent.action.USER_PRESENT','android.intent.action.QUICKBOOT_POWERON','tech.threedvr.companion.action.RESTART_KEEP_ALIVE'): ET.SubElement(sf,'action',{a('name'):action})
 ET.SubElement(app,'receiver',{a('name'):'.CompanionInstallResultReceiver',a('enabled'):'true',a('exported'):'false'})
 ET.indent(tree,space='    '); tree.write(manifest_path,encoding='utf-8',xml_declaration=True)
 strings_path=Path('android/app/src/main/res/values/strings.xml')
@@ -112,7 +121,8 @@ mkdir -p ios/CompanionNativeSpec
 cp native-spec/ios/OpenCompanionDashboardIntent.swift ios/CompanionNativeSpec/OpenCompanionDashboardIntent.swift
 flutter pub get
 dart format lib test
-flutter analyze
+# Infos (e.g. flutter stable deprecating material.dart) must not block the APK; errors still fail.
+flutter analyze --no-fatal-infos
 flutter test
 
 echo
@@ -128,4 +138,7 @@ echo "Android direct relay: always-on client wired"
 echo "Android one-time voice proof: wired"
 echo "Android assistant role + VoiceInteractionService: wired"
 echo "Android bounded voice app-launch round trip: wired"
+echo "Android signed ui.snapshot/screenshot/perform_known relay: wired (denylist wins)"
+echo "Android overlay bubble (tap assistant, long-press kill): wired"
+echo "Android boot autostart + battery exemption dashboard: wired"
 echo "iOS App Intent: staged in ios/CompanionNativeSpec (Xcode target wiring still required)"
