@@ -2,9 +2,20 @@ package tech.threedvr.companion
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.util.Base64
+import android.view.Display
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -16,6 +27,19 @@ class CompanionAccessibilityService : AccessibilityService() {
             ?: mapOf("available" to false)
 
         fun perform(action: Map<String, Any?>): Boolean = current?.performInternal(action) ?: false
+
+        /** Relay ui.perform_known: named actions only, allowlist + denylist. */
+        fun performKnown(action: String, label: String?, value: String?): Map<String, Any?> =
+            current?.performKnownInternal(action, label, value)
+                ?: mapOf("ok" to false, "code" to "accessibility_unavailable")
+
+        /** Relay ui.screenshot: takeScreenshot with password bounds blacked out. */
+        fun screenshot(): Map<String, Any?> =
+            current?.screenshotInternal()
+                ?: mapOf("ok" to false, "code" to "accessibility_unavailable")
+
+        fun foregroundPackage(): String? =
+            current?.rootInActiveWindow?.packageName?.toString()
 
         fun presenceStatus(): Map<String, Any?> = current?.presenceRecorder?.status()
             ?: mapOf("recording" to false, "accessibilityReady" to false)
@@ -52,19 +76,38 @@ class CompanionAccessibilityService : AccessibilityService() {
 
     private fun snapshotInternal(): Map<String, Any?> {
         val root = rootInActiveWindow ?: return mapOf("available" to false)
+        val rootPackage = root.packageName?.toString()
+        if (!CompanionUiPolicy.canObserve(rootPackage)) {
+            // Banking/credentials/Settings/installer: no tree leaves the phone.
+            return mapOf(
+                "available" to false,
+                "blocked" to true,
+                "code" to "denied_package",
+                "packageName" to rootPackage,
+            )
+        }
         val nodes = mutableListOf<Map<String, Any?>>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
-        while (queue.isNotEmpty() && nodes.size < 500) {
+        while (queue.isNotEmpty() && nodes.size < 200) {
             val node = queue.removeFirst()
             val bounds = Rect().also(node::getBoundsInScreen)
+            val sensitive = CompanionUiPolicy.isSensitiveField(
+                node.isPassword,
+                node.contentDescription?.toString(),
+                node.viewIdResourceName,
+            )
             nodes += mapOf(
                 "index" to nodes.size,
                 "packageName" to node.packageName?.toString(),
                 "className" to node.className?.toString(),
                 "viewId" to node.viewIdResourceName,
-                "text" to node.text?.toString(),
-                "contentDescription" to node.contentDescription?.toString(),
+                "text" to if (sensitive) "[redacted]"
+                    else CompanionUiPolicy.redactText(node.text?.toString()),
+                "contentDescription" to if (sensitive) "[redacted]"
+                    else CompanionUiPolicy.redactText(node.contentDescription?.toString()),
+                "isPassword" to node.isPassword,
+                "redacted" to sensitive,
                 "clickable" to node.isClickable,
                 "longClickable" to node.isLongClickable,
                 "editable" to node.isEditable,
@@ -91,6 +134,8 @@ class CompanionAccessibilityService : AccessibilityService() {
     }
 
     private fun performInternal(action: Map<String, Any?>): Boolean {
+        // Even the loopback bridge never acts on a denied package.
+        if (!CompanionUiPolicy.canObserve(foregroundPackage())) return false
         return when ((action["kind"] as? String)?.trim()?.lowercase()) {
             "global" -> performGlobal(action["action"] as? String)
             "click" -> performNodeAction(action, AccessibilityNodeInfo.ACTION_CLICK)
@@ -140,6 +185,13 @@ class CompanionAccessibilityService : AccessibilityService() {
         val node = findNode(action) ?: return false
         val text = action["value"] as? String ?: return false
         if (text.length > 4000 || !node.isEnabled) return false
+        // set_text is non-password only, on every transport.
+        if (CompanionUiPolicy.isSensitiveField(
+                node.isPassword,
+                node.contentDescription?.toString(),
+                node.viewIdResourceName,
+            )
+        ) return false
         val arguments = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
@@ -176,6 +228,165 @@ class CompanionAccessibilityService : AccessibilityService() {
             }
         }
         return null
+    }
+
+    private fun performKnownInternal(
+        action: String,
+        label: String?,
+        value: String?,
+    ): Map<String, Any?> {
+        val pkg = foregroundPackage()
+        if (CompanionUiPolicy.isDeniedPackage(pkg)) {
+            return mapOf("ok" to false, "code" to "denied_package", "packageName" to pkg)
+        }
+        if (action !in CompanionUiPolicy.knownActions) {
+            return mapOf("ok" to false, "code" to "unknown_action")
+        }
+        // Global back/home still require an allowlisted foreground, so a
+        // relay command cannot navigate inside a banking app either.
+        if (!CompanionUiPolicy.canPerform(pkg)) {
+            return mapOf("ok" to false, "code" to "package_not_allowlisted", "packageName" to pkg)
+        }
+        val ok = when (action) {
+            "back" -> performGlobal("back")
+            "home" -> performGlobal("home")
+            "scroll_forward", "scroll_backward" -> {
+                val nodeAction = if (action == "scroll_forward") {
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                } else {
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                val target = label?.let { findNode(mapOf("text" to it)) }
+                    ?: firstScrollable()
+                target?.performAction(nodeAction) ?: false
+            }
+            "click_label" -> performNodeAction(
+                mapOf("text" to (label ?: "")), AccessibilityNodeInfo.ACTION_CLICK)
+            "long_click_label" -> performNodeAction(
+                mapOf("text" to (label ?: "")), AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            "focus_label" -> performNodeAction(
+                mapOf("text" to (label ?: "")), AccessibilityNodeInfo.ACTION_FOCUS)
+            "set_text" -> setNodeText(mapOf("text" to (label ?: ""), "value" to (value ?: "")))
+            else -> false
+        }
+        return mapOf("ok" to ok, "code" to if (ok) "ok" else "action_failed",
+            "packageName" to pkg, "action" to action)
+    }
+
+    private fun firstScrollable(): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 200) {
+            val node = queue.removeFirst()
+            visited += 1
+            if (node.isScrollable && node.isEnabled) return node
+            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::add)
+        }
+        return null
+    }
+
+    private fun sensitiveBounds(): List<Rect> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val rects = mutableListOf<Rect>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 500) {
+            val node = queue.removeFirst()
+            visited += 1
+            if (CompanionUiPolicy.isSensitiveField(
+                    node.isPassword,
+                    node.contentDescription?.toString(),
+                    node.viewIdResourceName,
+                )
+            ) {
+                rects += Rect().also(node::getBoundsInScreen)
+            }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::add)
+        }
+        return rects
+    }
+
+    private fun screenshotInternal(): Map<String, Any?> {
+        val pkg = foregroundPackage()
+        if (!CompanionUiPolicy.canObserve(pkg)) {
+            return mapOf("ok" to false, "code" to "denied_package", "packageName" to pkg)
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return mapOf("ok" to false, "code" to "screenshot_requires_android_11")
+        }
+        val redact = sensitiveBounds()
+        val latch = CountDownLatch(1)
+        var result: Map<String, Any?> = mapOf("ok" to false, "code" to "screenshot_failed")
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            Executors.newSingleThreadExecutor(),
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    result = runCatching {
+                        val hardware = Bitmap.wrapHardwareBuffer(
+                            screenshot.hardwareBuffer, screenshot.colorSpace)
+                            ?: error("no bitmap")
+                        val bitmap = hardware.copy(Bitmap.Config.ARGB_8888, true)
+                        screenshot.hardwareBuffer.close()
+                        // Black out password/sensitive bounds before encoding.
+                        val canvas = Canvas(bitmap)
+                        val paint = Paint().apply { color = Color.BLACK }
+                        for (rect in redact) canvas.drawRect(rect, paint)
+                        encodeBounded(bitmap) + mapOf(
+                            "ok" to true,
+                            "packageName" to pkg,
+                            "redactedRegions" to redact.size,
+                        )
+                    }.getOrElse { mapOf("ok" to false, "code" to "screenshot_encode_failed") }
+                    latch.countDown()
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    result = mapOf("ok" to false, "code" to "screenshot_failed_$errorCode")
+                    latch.countDown()
+                }
+            },
+        )
+        if (!latch.await(5, TimeUnit.SECONDS)) {
+            return mapOf("ok" to false, "code" to "screenshot_timeout")
+        }
+        return result
+    }
+
+    /** JPEG downscaled until base64 fits the relay result budget. */
+    private fun encodeBounded(source: Bitmap): Map<String, Any?> {
+        for ((maxWidth, quality) in listOf(720 to 70, 540 to 60, 400 to 50, 320 to 40)) {
+            val scale = if (source.width > maxWidth) {
+                maxWidth.toFloat() / source.width
+            } else {
+                1f
+            }
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    (source.width * scale).toInt().coerceAtLeast(1),
+                    (source.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                source
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            if (base64.length <= 180_000 || maxWidth == 320) {
+                return mapOf(
+                    "mimeType" to "image/jpeg",
+                    "width" to scaled.width,
+                    "height" to scaled.height,
+                    "imageBase64" to base64,
+                )
+            }
+        }
+        error("screenshot too large")
     }
 
     private fun dispatchTap(action: Map<String, Any?>): Boolean {

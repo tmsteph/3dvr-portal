@@ -1171,6 +1171,16 @@ export function createMakeMoneyIntakeEmailHandler(options = {}) {
     const goal = clean(req.body?.goal, 200);
     const details = normalizeText(req.body?.details).slice(0, 1600);
     const identity = ['public','business','quiet'].includes(req.body?.identity) ? req.body.identity : '';
+    const surveyAudience = clean(req.body?.survey_audience, 40);
+    const surveyAudiences = ['crew','stagehands','small-biz','automation','free-site'];
+    const painChoice = clean(req.body?.pain_choice, 120);
+    const painText = clean(req.body?.pain_text, 300);
+    const moneyGoalSurvey = clean(req.body?.money_goal_survey, 80);
+    const willingnessPay = clean(req.body?.willingness_pay, 80);
+    const workaround = clean(req.body?.workaround, 80);
+    const surveyExtras = [clean(req.body?.extra_1, 300), clean(req.body?.extra_2, 300), clean(req.body?.extra_3, 300)];
+    if (surveyAudience && !surveyAudiences.includes(surveyAudience)) return res.status(400).json({ error: 'Unknown survey audience.' });
+    if (surveyAudience && (!painChoice || !moneyGoalSurvey || !willingnessPay || !workaround)) return res.status(400).json({ error: 'Please answer the survey questions.' });
     const hoursRaw = req.body?.hours === '' || req.body?.hours == null ? null : Number(req.body.hours);
     if (!name) return res.status(400).json({ error: 'Name or business is required.' });
     if (!email || email.length > 254 || /[,;<>()[\]":\\]/.test(email)) return res.status(400).json({ error: 'A valid email is required.' });
@@ -1187,7 +1197,19 @@ export function createMakeMoneyIntakeEmailHandler(options = {}) {
       { key: 'make-money:global', limit: 30, windowMs: 3_600_000 }
     ])) return res;
     const text = [
-      'Make-money intake request', '',
+      surveyAudience ? `Community survey response (${surveyAudience})` : 'Make-money intake request', '',
+      ...(surveyAudience ? [
+        `Survey audience: ${surveyAudience}`,
+        `Pain: ${painChoice}`,
+        `Pain detail: ${painText || '(not given)'}`,
+        `Money goal (survey): ${moneyGoalSurvey}`,
+        `Willingness to pay: ${willingnessPay}`,
+        `Workaround today: ${workaround}`,
+        `Extra 1: ${surveyExtras[0] || '(not given)'}`,
+        `Extra 2: ${surveyExtras[1] || '(not given)'}`,
+        `Extra 3: ${surveyExtras[2] || '(not given)'}`,
+        'Campaign tag: survey-' + surveyAudience + '-2026-12', ''
+      ] : []),
       `Name/business: ${name}`, `Best email: ${email}`, `Skill/business: ${skill}`,
       `Location/service area: ${location || '(not given)'}`,
       `Hours per week: ${hoursRaw === null ? '(not given)' : hoursRaw}`,
@@ -1196,10 +1218,10 @@ export function createMakeMoneyIntakeEmailHandler(options = {}) {
       'No income guarantee was promised. Reply with a practical first step.'
     ].join('\n');
     try {
-      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: [inbox], replyTo: email, subject: `Make-money request — ${name}`, text });
-      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: email, replyTo: inbox, subject: 'We got your 3DVR make-money request', text: [`We got your request, ${name}.`, '', 'We will reply with a practical first step. 3DVR does not guarantee income, bookings, leads, customers, or sales.', '', '— 3DVR'].join('\n') });
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: [inbox], replyTo: email, subject: surveyAudience ? `Survey (${surveyAudience}) — ${name}` : `Make-money request — ${name}`, text });
+      await transport.sendMail({ from: `"3DVR Make Money" <${inbox}>`, to: email, replyTo: inbox, subject: surveyAudience ? 'We got your 3DVR survey answers' : 'We got your 3DVR make-money request', text: [surveyAudience ? `We got your survey answers, ${name}. Thank you.` : `We got your request, ${name}.`, '', surveyAudience ? 'We will share what we learn and follow up once, as agreed.' : 'We will reply with a practical first step. 3DVR does not guarantee income, bookings, leads, customers, or sales.', '', '— 3DVR'].join('\n') });
       audit?.('make-money-queued', protection.fingerprint(req, source));
-      return res.status(200).json({ success: true, mode: 'make-money-intake', confirmationSent: true });
+      return res.status(200).json({ success: true, mode: 'make-money-intake', confirmationSent: true, ...(surveyAudience ? { survey_audience: surveyAudience } : {}) });
     } catch {
       audit?.('make-money-mail-failed', protection.fingerprint(req, source));
       return res.status(500).json({ error: 'Unable to queue the request.' });

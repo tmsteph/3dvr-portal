@@ -38,11 +38,14 @@ object CompanionRemoteRelayState {
  * Owns Companion's direct relay from the always-on foreground service.
  *
  * Remote execution is deliberately capability-based rather than a shell. The
- * user-facing admitted set is health, device.status, app.open_known, and
- * url.open. `voice.authorize` is an internal one-time proof-of-possession
- * challenge used only to bootstrap a locally initiated Realtime voice session.
- * Accessibility, messages, arbitrary packages, Shizuku actions, and shell
- * execution remain outside this direct-relay surface.
+ * user-facing admitted set is health, device.status, app.open_known,
+ * url.open, and signed ui.snapshot / ui.screenshot / ui.perform_known
+ * (CompanionUiPolicy: denylist wins, perform allowlist-only, set_text
+ * non-password only, expiry + idempotency + audit). `voice.authorize` is an
+ * internal one-time proof-of-possession challenge used only to bootstrap a
+ * locally initiated Realtime voice session. Messages, arbitrary packages,
+ * coordinates/selectors, Shizuku actions, and shell execution remain
+ * outside this direct-relay surface.
  */
 class CompanionRemoteRelayClient(context: Context) {
     private val appContext = context.applicationContext
@@ -145,8 +148,18 @@ class CompanionRemoteRelayClient(context: Context) {
         val requestId = command.optString("requestId").trim()
         val capabilityId = command.optString("capabilityId").trim()
         val expiresAt = command.optLong("expiresAt", 0L)
-        if (requestId.length !in 16..86 || expiresAt <= System.currentTimeMillis()) return
+        if (requestId.length !in 16..86) return
         val arguments = command.optJSONObject("arguments") ?: JSONObject()
+        val now = System.currentTimeMillis()
+        if (expiresAt <= now) {
+            if (capabilityId in CompanionUiPolicy.uiCapabilities) {
+                CompanionUiGuard.audit(appContext, requestId, capabilityId,
+                    CompanionAccessibilityService.foregroundPackage(), null, "expired")
+                postResult(credential, requestId,
+                    CommandResult(false, "expired"))
+            }
+            return
+        }
 
         val result = when (capabilityId) {
             "health" -> CommandResult(
@@ -161,26 +174,148 @@ class CompanionRemoteRelayClient(context: Context) {
             "app.open_known" -> openKnownApp(arguments)
             "url.open" -> openHttpsUrl(arguments)
             "voice.authorize" -> authorizeVoice(arguments)
+            in CompanionUiPolicy.uiCapabilities ->
+                handleUiCommand(credential, requestId, capabilityId, expiresAt, arguments, command)
             else -> CommandResult(ok = false, code = "unsupported_capability")
         }
 
+        postResult(credential, requestId, result)
+    }
+
+    private fun postResult(
+        credential: DeviceCredential,
+        requestId: String,
+        result: CommandResult,
+    ) {
         val resultJson = JSONObject().apply {
             put("requestId", requestId)
             put("ok", result.ok)
             result.code?.let { put("code", it) }
-            put("data", JSONObject(result.data))
+            put("data", toJsonObject(result.data))
         }
         val response = request(
             method = "POST",
             path = "/relay/v1/devices/${credential.deviceId}/results",
             body = resultJson.toString(),
             credential = credential,
+            maxBodyBytes = MAX_RESULT_BODY_BYTES,
         )
         if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
             clearCredential()
             return
         }
         require(response.statusCode in 200..299) { "result HTTP ${response.statusCode}" }
+    }
+
+    /**
+     * Signed ui.* gate: HMAC (device token) + expiry <=120s + persistent
+     * idempotency + kill switch + audit, before any accessibility call.
+     * The relay server must sign; unsigned commands fail closed.
+     */
+    private fun handleUiCommand(
+        credential: DeviceCredential,
+        requestId: String,
+        capabilityId: String,
+        expiresAt: Long,
+        arguments: JSONObject,
+        command: JSONObject,
+    ): CommandResult {
+        val pkg = CompanionAccessibilityService.foregroundPackage()
+        val action = arguments.optString("action").trim().ifEmpty { null }
+        fun reject(code: String): CommandResult {
+            CompanionUiGuard.audit(appContext, requestId, capabilityId, pkg, action, code)
+            return CommandResult(false, code)
+        }
+        if (CompanionUiGuard.isKilled(appContext)) return reject("ui_killed")
+        if (expiresAt > System.currentTimeMillis() + MAX_UI_LIFETIME_MS) {
+            return reject("expiry_too_far")
+        }
+        val signature = command.optString("signature").trim()
+        if (!CompanionUiPolicy.verifySignature(
+                credential.token, requestId, capabilityId, expiresAt,
+                arguments, signature,
+            )
+        ) return reject("bad_signature")
+        if (!CompanionUiGuard.claim(appContext, requestId)) {
+            return reject("duplicate_request")
+        }
+        val result = when (capabilityId) {
+            "ui.snapshot" -> {
+                val snapshot = CompanionAccessibilityService.snapshot()
+                if (snapshot["blocked"] == true) {
+                    CommandResult(false, "denied_package",
+                        mapOf("packageName" to snapshot["packageName"]))
+                } else if (snapshot["available"] != true) {
+                    CommandResult(false, "accessibility_unavailable")
+                } else {
+                    CommandResult(true, data = mapOf("snapshot" to snapshot))
+                }
+            }
+            "ui.screenshot" -> {
+                val shot = CompanionAccessibilityService.screenshot()
+                if (shot["ok"] == true) {
+                    CommandResult(true, data = shot - "ok")
+                } else {
+                    CommandResult(false, shot["code"]?.toString() ?: "screenshot_failed")
+                }
+            }
+            else -> { // ui.perform_known
+                val label = arguments.optString("label").trim().ifEmpty { null }
+                val value = if (arguments.has("value")) {
+                    arguments.optString("value")
+                } else {
+                    null
+                }
+                // No coordinates/selectors/view ids over the relay.
+                val banned = listOf("x", "y", "x1", "y1", "x2", "y2", "viewId", "selector")
+                when {
+                    banned.any { arguments.has(it) } ->
+                        CommandResult(false, "argument_not_allowed")
+                    action == null || action !in CompanionUiPolicy.knownActions ->
+                        CommandResult(false, "unknown_action")
+                    (action.endsWith("_label") || action == "set_text") &&
+                        (label == null || label.length > 80) ->
+                        CommandResult(false, "label_required")
+                    action == "set_text" && (value == null || value.length > 1000) ->
+                        CommandResult(false, "value_invalid")
+                    else -> {
+                        val performed = CompanionAccessibilityService
+                            .performKnown(action, label, value)
+                        if (performed["ok"] == true) {
+                            CommandResult(true, data = performed - "ok")
+                        } else {
+                            CommandResult(false,
+                                performed["code"]?.toString() ?: "action_failed",
+                                mapOf("packageName" to performed["packageName"]))
+                        }
+                    }
+                }
+            }
+        }
+        CompanionUiGuard.audit(
+            appContext, requestId, capabilityId, pkg, action,
+            if (result.ok) "ok" else (result.code ?: "failed"),
+        )
+        return result
+    }
+
+    private fun toJsonObject(map: Map<String, Any?>): JSONObject {
+        val result = JSONObject()
+        map.forEach { (key, value) -> result.put(key, toJsonValue(value)) }
+        return result
+    }
+
+    private fun toJsonValue(value: Any?): Any? = when (value) {
+        null -> JSONObject.NULL
+        is Map<*, *> -> {
+            val result = JSONObject()
+            value.forEach { (k, v) -> if (k != null) result.put(k.toString(), toJsonValue(v)) }
+            result
+        }
+        is Iterable<*> -> org.json.JSONArray().apply {
+            value.forEach { put(toJsonValue(it)) }
+        }
+        else -> value
     }
 
     private fun authorizeVoice(arguments: JSONObject): CommandResult {
@@ -233,7 +368,8 @@ class CompanionRemoteRelayClient(context: Context) {
             "model" to Build.MODEL,
             "batteryPercent" to battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
             "bridgeActive" to true,
-            "capabilities" to listOf("health", "device.status", "app.open_known", "url.open"),
+            "capabilities" to listOf("health", "device.status", "app.open_known", "url.open",
+                "ui.snapshot", "ui.screenshot", "ui.perform_known"),
         )
     }
 
@@ -242,6 +378,7 @@ class CompanionRemoteRelayClient(context: Context) {
         path: String,
         body: String? = null,
         credential: DeviceCredential? = null,
+        maxBodyBytes: Int = MAX_BODY_BYTES,
     ): HttpResponse {
         require(path.startsWith('/'))
         val connection = URL(RELAY_BASE_URL + path).openConnection() as HttpsURLConnection
@@ -257,7 +394,7 @@ class CompanionRemoteRelayClient(context: Context) {
         }
         if (body != null) {
             val bytes = body.toByteArray(StandardCharsets.UTF_8)
-            require(bytes.size <= MAX_BODY_BYTES)
+            require(bytes.size <= maxBodyBytes)
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setFixedLengthStreamingMode(bytes.size)
@@ -323,7 +460,7 @@ class CompanionRemoteRelayClient(context: Context) {
 
         private val VOICE_NONCE_RE = Regex("^[A-Za-z0-9_-]{24,128}$")
         private val ALLOWED_APP_ALIASES = setOf(
-            "settings", "chatgpt", "maps", "gmail", "chrome", "calendar", "camera", "messages",
+            "settings", "chatgpt", "maps", "gmail", "chrome", "calendar", "camera", "messages", "whatsapp",
         )
         private val KNOWN_APPS = mapOf(
             "chatgpt" to listOf("com.openai.chatgpt"),
@@ -346,6 +483,9 @@ class CompanionRemoteRelayClient(context: Context) {
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 15_000
         private const val MAX_BODY_BYTES = 32 * 1024
+        // Screenshot results are bounded JPEGs (<=180k base64 chars).
+        private const val MAX_RESULT_BODY_BYTES = 256 * 1024
+        private const val MAX_UI_LIFETIME_MS = 120_000L
         private const val MAX_RESPONSE_CHARS = 64 * 1024
     }
 }
