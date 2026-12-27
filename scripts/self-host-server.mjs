@@ -469,9 +469,6 @@ const server = createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'public, max-age=60');
       return res.end(req.method === 'HEAD' ? undefined : renderFreeSite(record));
     }
-    if (freeSiteMatch[1] && !existsSync(join(ROOT, 'sites', freeSiteMatch[1]))) {
-      // fall through to static 404
-    }
   }
 
   if (url.pathname === '/downloads/3dvr-companion.apk') {
