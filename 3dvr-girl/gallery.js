@@ -18,6 +18,8 @@
 
   const dialog = document.querySelector('#galleryDialog');
   const dialogImage = document.querySelector('#galleryImage');
+  const dialogVideo = document.querySelector('#galleryVideo');
+  const fullscreenBtn = document.querySelector('#galleryFullscreen');
   const captionEl = document.querySelector('#galleryCaption');
   const counterEl = document.querySelector('#galleryCounter');
   const copyEl = document.querySelector('#galleryItemCopy');
@@ -53,8 +55,31 @@
       const target = `#after-dark/${slugOf(item.src)}`;
       if (location.hash !== target) history.replaceState(null, '', target);
     }
-    dialogImage.src = item.src;
-    dialogImage.alt = item.alt || item.label || '';
+    const isVideo = item.kind === 'video' || /\.(mp4|webm|mov)(\?|#|$)/i.test(item.src || '');
+    dialogImage.hidden = isVideo;
+    if (dialogVideo) {
+      dialogVideo.hidden = !isVideo;
+      if (isVideo) {
+        if (dialogVideo.getAttribute('src') !== item.src) dialogVideo.src = item.src;
+        dialogVideo.poster = item.poster || '';
+        dialogVideo.setAttribute('aria-label', item.alt || item.label || 'Video');
+        dialogVideo.muted = item.muted !== false;
+        dialogVideo.loop = item.loop !== false;
+        const played = dialogVideo.play?.();
+        played?.catch?.(() => {
+          dialogVideo.muted = true;
+          dialogVideo.play?.().catch?.(() => {});
+        });
+      } else {
+        dialogVideo.pause?.();
+        dialogVideo.removeAttribute('src');
+        dialogVideo.load?.();
+      }
+    }
+    if (!isVideo) {
+      dialogImage.src = item.src;
+      dialogImage.alt = item.alt || item.label || '';
+    }
     if (captionEl) captionEl.textContent = item.label || '';
     if (counterEl) counterEl.textContent = items.length > 1 ? `${index + 1} / ${items.length}` : '';
     if (copyEl) {
@@ -62,12 +87,55 @@
       copyEl.hidden = !item.copy;
     }
     resetZoom();
-    [index - 1, index + 1].forEach(i => {
-      if (items[i]) {
+    /* Preload neighbors so swiping into not-yet-lazy-loaded items
+       is instant: images fully, videos metadata/poster. */
+    [index - 2, index - 1, index + 1, index + 2].forEach(i => {
+      const neighbor = items[(i + items.length) % items.length];
+      if (!neighbor || neighbor === item) return;
+      if (neighbor.kind === 'video' || /\.(mp4|webm|mov)(\?|#|$)/i.test(neighbor.src || '')) {
+        const pre = document.createElement('video');
+        pre.preload = 'metadata';
+        if (neighbor.poster) pre.poster = neighbor.poster;
+        pre.src = neighbor.src;
+      } else {
         const pre = new Image();
-        pre.src = items[i].src;
+        pre.src = neighbor.src;
       }
     });
+  }
+
+  let pausedForViewer = [];
+
+  function syncFullscreenButton() {
+    if (!fullscreenBtn) return;
+    const active = Boolean(document.fullscreenElement);
+    fullscreenBtn.textContent = active ? '⤢' : '⛶';
+    fullscreenBtn.setAttribute('aria-label', active ? 'Exit full screen' : 'Enter full screen');
+    fullscreenBtn.setAttribute('aria-pressed', String(active));
+  }
+
+  async function enterNativeFullscreen() {
+    if (!dialog || document.fullscreenElement) return;
+    try {
+      if (dialog.requestFullscreen) {
+        await dialog.requestFullscreen({ navigationUI: 'hide' });
+        return;
+      }
+    } catch {
+      /* Lightbox is already full-viewport; native is a bonus. */
+    }
+    const item = items[index];
+    if (item?.kind === 'video' && dialogVideo?.webkitEnterFullscreen) {
+      try { dialogVideo.webkitEnterFullscreen(); } catch { /* controls still work inline */ }
+    }
+  }
+
+  async function toggleNativeFullscreen() {
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch { /* already out */ }
+      return;
+    }
+    await enterNativeFullscreen();
   }
 
   function openViewer(list, start, section) {
@@ -75,9 +143,17 @@
     items = list;
     index = Math.min(Math.max(start || 0, 0), list.length - 1);
     if (section) currentSection = section;
+    if (!dialog.open) {
+      pausedForViewer = [...document.querySelectorAll('main video')].filter(video => !video.paused);
+      pausedForViewer.forEach(video => video.pause());
+    }
     render();
     viewerChrome?.refresh();
     if (!dialog.open) dialog.showModal();
+    /* Tap is the user gesture native fullscreen needs. Where the
+       browser refuses (iPhone Safari elements, headless), the
+       dialog itself is already 100svh, so nothing is lost. */
+    enterNativeFullscreen();
   }
 
   function step(delta) {
@@ -86,13 +162,28 @@
     render();
   }
 
-  window.PortalViewer = { open: openViewer };
+  window.PortalViewer = { open: openViewer, step, toggleFullscreen: toggleNativeFullscreen };
 
   closeBtn?.addEventListener('click', () => dialog?.close());
   prevBtn?.addEventListener('click', () => step(-1));
   nextBtn?.addEventListener('click', () => step(1));
   dialog?.addEventListener('click', event => {
     if (event.target === dialog) dialog.close();
+  });
+  fullscreenBtn?.addEventListener('click', toggleNativeFullscreen);
+  document.addEventListener('fullscreenchange', syncFullscreenButton);
+  dialogVideo?.addEventListener('webkitendfullscreen', () => {
+    if (dialog?.open && !document.fullscreenElement) dialog.close();
+  });
+  dialog?.addEventListener('close', () => {
+    dialogVideo?.pause?.();
+    if (dialogVideo) {
+      dialogVideo.removeAttribute('src');
+      dialogVideo.load?.();
+    }
+    if (document.fullscreenElement) document.exitFullscreen?.().catch?.(() => {});
+    pausedForViewer.forEach(video => video.play?.().catch?.(() => {}));
+    pausedForViewer = [];
   });
   dialog?.addEventListener('close', resetZoom);
   dialog?.addEventListener('close', () => {
@@ -106,6 +197,13 @@
     if (target && (target.matches?.('input, textarea, select') || target.isContentEditable)) return;
     if (event.key === 'ArrowLeft') step(-1);
     if (event.key === 'ArrowRight') step(1);
+    if (event.key === 'f' || event.key === 'F') toggleNativeFullscreen();
+    if ((event.key === ' ' || event.key === 'k') && dialogVideo && !dialogVideo.hidden
+        && !target?.closest?.('button, a, input, textarea, select')) {
+      event.preventDefault();
+      if (dialogVideo.paused) dialogVideo.play?.().catch?.(() => {});
+      else dialogVideo.pause?.();
+    }
   });
 
   /* ---------- In-viewer sections + search (viewer.js chrome) ----------
@@ -235,8 +333,11 @@
     document.addEventListener('scroll', revealAdChunks, { passive: true, capture: true });
   }
 
-  function visibleCards() {
-    return cards.filter(card => !card.hidden);
+  /* Full matching set for the viewer: every card the filters
+     select, not just the lazy-revealed chunk (that capped the
+     counter at the page size, e.g. 2 / 12, and hid the rest). */
+  function matchingCards() {
+    return cards.filter(cardMatches);
   }
 
   function cardItem(card) {
@@ -255,7 +356,7 @@
     const link = card.querySelector('a');
     link?.addEventListener('click', event => {
       event.preventDefault();
-      const list = visibleCards();
+      const list = matchingCards();
       openViewer(list.map(cardItem), list.indexOf(card), 'afterdark');
     });
   });
