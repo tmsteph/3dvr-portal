@@ -18,10 +18,11 @@ const demoPages = {
 };
 
 test('free page offer promises a real free live website', () => {
-  assert.match(html, /Get a free one-page website/);
-  assert.match(html, /publish it on a free 3DVR directory address/);
+  assert.match(html, /Get a free one-page website, instantly/);
+  assert.match(html, /No approval wait/);
+  assert.match(html, /publishes it instantly on a free 3DVR directory address/);
   assert.match(html, /email you the live link/);
-  assert.match(html, /Request my free live site/);
+  assert.match(html, /Publish my free site instantly/);
   assert.match(html, /Keep the simple directory site at no charge/);
   assert.doesNotMatch(html, /Finish and publish the page for \$300/);
   assert.match(html, /3dvr\.tech@gmail\.com/);
@@ -86,7 +87,7 @@ test('free page layouts contain folded-phone overflow guards', () => {
   }
 });
 
-test('free page brief submits directly into the live-site build queue with email fallback', () => {
+test('free page brief submits directly for instant publishing with email fallback', () => {
   assert.match(script, /\/api\/calendar\/reminder-email/);
   assert.match(script, /mode: 'free-site-request'/);
   assert.match(script, /submitDirectRequest/);
@@ -102,7 +103,8 @@ test('free page brief submits directly into the live-site build queue with email
   assert.match(script, /3dvr-crm/);
   assert.match(script, /crm-touch-log/);
   assert.match(script, /Lead captured for automated build and email delivery/);
-  assert.match(html, /Submit once\. We’ll return with the live site/);
+  assert.match(html, /Submit once\. Live right away\./);
+  assert.match(html, /no approval wait/i);
   assert.match(html, /name="website"[^>]*hidden/);
 });
 
@@ -163,7 +165,7 @@ test('free page leads with the samples and links them from inside the brief', ()
 test("free page states the expanded free plan and the member lane honestly", () => {
   assert.match(html, /id="plans"/);
   assert.match(html, /Free forever\. Member when you want more\./);
-  assert.match(html, /A free directory page: portal\.3dvr\.tech\/sites\/you\//);
+  assert.match(html, /An instant free directory page: portal\.3dvr\.tech\/sites\/you\/, no approval wait/);
   assert.match(html, /Claim your name: <a href="\.\.\/names\/">you\.3dvr\.tech<\/a>/);
   assert.ok(
     html.indexOf('Member · $5/mo') < html.indexOf('Claim your name'),
@@ -179,9 +181,9 @@ test("free page states the expanded free plan and the member lane honestly", () 
 
 test('free page replaces the brief form with an unmissable confirmation panel on success', () => {
   assert.match(html, /id="freePageConfirmation"[^>]*hidden/);
-  assert.match(html, /confirm-heading">Request received/);
-  assert.match(html, /Check your email for a confirmation now/);
-  assert.match(html, /live link as soon as your site is ready/);
+  assert.match(html, /confirm-heading">Your site is going live/);
+  assert.match(html, /Instant means instant: no approval queue/);
+  assert.match(html, /Check your email for the live link/);
   assert.match(script, /freePageConfirmation/);
   assert.match(script, /function showConfirmation\(email\)/);
   assert.match(script, /showConfirmation\(leadEmail\);/);
