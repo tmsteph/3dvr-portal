@@ -19,10 +19,10 @@ const demoPages = {
 
 test('free page offer promises a real free live website', () => {
   assert.match(html, /Get a free one-page website/);
-  assert.match(html, /publish it on a 3DVR-hosted address/);
+  assert.match(html, /publish it on a free 3DVR directory address/);
   assert.match(html, /email you the live link/);
   assert.match(html, /Request my free live site/);
-  assert.match(html, /Keep the simple 3DVR-hosted site at no charge/);
+  assert.match(html, /Keep the simple directory site at no charge/);
   assert.doesNotMatch(html, /Finish and publish the page for \$300/);
   assert.match(html, /3dvr\.tech@gmail\.com/);
   assert.match(html, /name="email" type="email"[^>]*required/);
@@ -163,8 +163,12 @@ test('free page leads with the samples and links them from inside the brief', ()
 test("free page states the expanded free plan and the member lane honestly", () => {
   assert.match(html, /id="plans"/);
   assert.match(html, /Free forever\. Member when you want more\./);
-  assert.match(html, /Claim your name/);
-  assert.match(html, /you\.3dvr\.tech/);
+  assert.match(html, /A free directory page: portal\.3dvr\.tech\/sites\/you\//);
+  assert.match(html, /Claim your name: <a href="\.\.\/names\/">you\.3dvr\.tech<\/a>/);
+  assert.ok(
+    html.indexOf('Member · $5/mo') < html.indexOf('Claim your name'),
+    'the you.3dvr.tech name must be promised under Member, not Free'
+  );
   assert.match(html, /Download your sample site and host it anywhere/);
   assert.match(html, /A Portal account with the basic apps/);
   assert.ok(html.includes('Member · $5/mo'));
