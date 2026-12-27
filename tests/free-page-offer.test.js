@@ -185,8 +185,8 @@ test('free page replaces the brief form with an unmissable confirmation panel on
   assert.match(html, /Instant means instant: no approval queue/);
   assert.match(html, /Check your email for the live link/);
   assert.match(script, /freePageConfirmation/);
-  assert.match(script, /function showConfirmation\(email\)/);
-  assert.match(script, /showConfirmation\(leadEmail\);/);
+  assert.match(script, /function showConfirmation\(email, liveUrl\)/);
+  assert.match(script, /showConfirmation\(leadEmail, result\.url\);/);
   assert.match(styles, /\.confirm-card/);
   assert.match(styles, /\.confirm-card\[hidden\]/);
 });
@@ -198,7 +198,7 @@ test('free page confirmation echoes the delivery email and offers a wrong-email 
   assert.match(html, /Wrong email\? Submit again/);
   assert.match(script, /confirmationReset/);
   assert.match(script, /showBriefFormAgain/);
-  assert.match(script, /confirmationEmail\.textContent = email/);
+  assert.match(script, /confirmationEmail\.textContent = liveUrl || email/);
   assert.match(styles, /\.confirm-email/);
 });
 

@@ -198,8 +198,8 @@ function hidePlaceholderEmailWarning() {
   if (emailWarning) emailWarning.hidden = true;
 }
 
-function showConfirmation(email) {
-  if (confirmationEmail) confirmationEmail.textContent = email || '';
+function showConfirmation(email, liveUrl) {
+  if (confirmationEmail) confirmationEmail.textContent = liveUrl || email || '';
   if (form) form.hidden = true;
   if (confirmationPanel) {
     confirmationPanel.hidden = false;
@@ -405,10 +405,10 @@ if (form && mailtoLink && handoffCopy) {
         sideEffects,
         new Promise(resolve => setTimeout(resolve, 800))
       ]);
-      handoffCopy.textContent = 'No approval wait. Check your email for the live link.';
-      if (submitButton) submitButton.textContent = 'Going live';
+      handoffCopy.textContent = result.url ? 'Your site is live now: ' + result.url + ' — we emailed you the link too.' : 'Request received. It needs a quick safety review; we will email you when it is ready.';
+      if (submitButton) submitButton.textContent = 'Live now';
       form.reset();
-      showConfirmation(leadEmail);
+      showConfirmation(leadEmail, result.url);
     } catch (error) {
       handoffCopy.textContent = error.status === 400 || error.status === 429
         ? error.message
