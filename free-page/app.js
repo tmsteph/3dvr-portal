@@ -104,7 +104,7 @@ async function saveBriefToCrm(formData) {
     status: 'new',
     warmth: 'warm',
     source: 'free-page',
-    offerAmount: 'Free one-page site on a 3DVR-hosted address; optional paid upgrades',
+    offerAmount: 'Instant free one-page site on a 3DVR directory address, no approval wait; you.3dvr.tech subdomain with Member $5/mo',
     nextBestAction: 'Build and publish the smallest useful one-page website, then email the live URL.',
     nextFollowUp: now.slice(0, 10),
     activityCount: 1,
@@ -140,7 +140,7 @@ function buildMailto(formData) {
 
   const subject = `Free 3DVR website request — ${name}`;
   const body = [
-    'I want a free live one-page website on a 3DVR-hosted address.',
+    'I want an instant free live one-page website on a 3DVR directory address, with no approval wait.',
     '',
     `Name/business: ${name}`,
     `Best email for the live link: ${leadEmail}`,
@@ -216,10 +216,10 @@ function showBriefFormAgain() {
   const submitButton = form.querySelector('button[type="submit"]');
   if (submitButton) {
     submitButton.disabled = false;
-    submitButton.textContent = 'Request my free live site';
+    submitButton.textContent = 'Publish my free site instantly';
   }
   if (handoffCopy) {
-    handoffCopy.textContent = 'Your request goes straight to the automated build queue. We’ll email you right away to confirm we got it, then email you again when the live site is ready.';
+    handoffCopy.textContent = 'Your free directory page publishes instantly, with no approval wait. We email you the live link so you can share it.';
   }
   form.scrollIntoView({ behavior: 'smooth', block: 'center' });
   form.querySelector('input[name="email"]')?.focus({ preventScroll: true });
@@ -241,7 +241,7 @@ trackFirstPartyEvent('page_view');
 shareButton?.addEventListener('click', async () => {
   const shareData = {
     title: 'Get a free live website from 3DVR',
-    text: '3DVR will build a simple one-page site, publish it on a 3DVR-hosted address, and email you the live link for free.',
+    text: '3DVR will build a simple one-page site, publish it instantly on a free directory address with no approval wait, and email you the live link. Your own you.3dvr.tech subdomain comes with Member at $5/mo.',
     url: shareUrl
   };
   try {
@@ -394,7 +394,7 @@ if (form && mailtoLink && handoffCopy) {
     const submitButton = form.querySelector('button[type="submit"]');
     mailtoLink.href = href;
     if (submitButton) submitButton.disabled = true;
-    handoffCopy.textContent = 'Submitting your request to the automated build queue…';
+    handoffCopy.textContent = 'Publishing your free directory page instantly…';
 
     try {
       const result = await submitDirectRequest(formData);
@@ -405,8 +405,8 @@ if (form && mailtoLink && handoffCopy) {
         sideEffects,
         new Promise(resolve => setTimeout(resolve, 800))
       ]);
-      handoffCopy.textContent = 'Request received. Check your email for confirmation now. We’ll email you again when the live site is ready.';
-      if (submitButton) submitButton.textContent = 'Request received';
+      handoffCopy.textContent = 'No approval wait. Check your email for the live link.';
+      if (submitButton) submitButton.textContent = 'Going live';
       form.reset();
       showConfirmation(leadEmail);
     } catch (error) {
