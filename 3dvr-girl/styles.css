@@ -1947,3 +1947,44 @@ body.hud .footer p { margin: 0; }
 .cast-sheet-backdrop { z-index: 59; }
 @media (max-width: 760px) { body.hud .footer { display: none; } }
 [data-stage][hidden] { display: none !important; }
+
+/* Full screen any media: tap affordance, viewer video, native
+   fullscreen button. Hero veil/content must not swallow the tap
+   on the hero video; text blocks stay readable, links clickable. */
+.fullscreen-tap { cursor: zoom-in; }
+.hero__veil { pointer-events: none; }
+.hero__content { pointer-events: none; }
+.hero__content a, .hero__content button { pointer-events: auto; }
+.motion-card figcaption,
+.world-card figcaption,
+.living-card__caption,
+.carousel__slide figcaption { pointer-events: none; }
+.gallery-dialog__figure video {
+  max-width: 100vw;
+  max-height: calc(100svh - 96px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  background: #000;
+}
+.gallery-dialog__figure video[hidden],
+.gallery-dialog__figure img[hidden] { display: none; }
+.gallery-dialog__fullscreen {
+  position: absolute;
+  top: 10px;
+  right: 66px;
+  z-index: 2;
+  width: 48px;
+  height: 48px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.45rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.gallery-dialog:fullscreen { width: 100%; height: 100%; }
+@media (max-width: 480px) {
+  .gallery-dialog__nav { width: 44px; }
+  .gallery-dialog__caption { padding: 0 48px; text-align: center; }
+}

@@ -392,11 +392,12 @@ function createArchiveCard(scene) {
 
 function openScene(scene) {
   if (window.PortalViewer) {
-    const visible = scenes.filter(item => {
-      const card = archiveGrid?.querySelector(`[data-scene-id="${item.id}"]`);
-      return !card || !card.hidden;
-    });
-    const list = visible.length ? visible : scenes;
+    /* Full matching set, not just the lazy-revealed chunk: the
+       viewer counter and swipe must cover every scene the filter
+       selects, loaded or not. */
+    const list = archiveFilter === 'all'
+      ? scenes
+      : scenes.filter(item => item.collection === archiveFilter);
     window.PortalViewer.open(list.map(item => ({
       src: item.image,
       alt: item.alt,
@@ -850,11 +851,8 @@ function createGoldenHourCard(item) {
 function openGoldenHour(item) {
   if (!window.PortalViewer) return;
   const photos = goldenHour.filter(entry => entry.kind === 'photo');
-  const visible = photos.filter(entry => {
-    const card = goldenHourGrid?.querySelector(`[data-golden-id="${entry.id}"]`);
-    return !card || !card.hidden;
-  });
-  const list = visible.length ? visible : photos;
+  /* All photos, not just the lazy-revealed chunk. */
+  const list = photos;
   window.PortalViewer.open(list.map(entry => ({
     src: entry.image,
     alt: entry.alt,
