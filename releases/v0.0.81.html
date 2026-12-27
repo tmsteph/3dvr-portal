@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.81 (December 27, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.80.html">Previous release</a>
+    <span>Latest release</span>
+  </nav>
+  <h1>Release v0.0.81</h1>
+  <div class="tag">December 27, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>The old self-hosted guide address stops dead-ending.</strong> The daily traffic aggregates counted 3 filtered document requests that returned 404 at /deployment-guides/self-hosted.html: one each on December 15, 20, and 26. Filtered counts are an upper bound on human traffic. The live guide sits at a slightly different address, /deployment-guides/self-hosted/, and the deployment guides index already links there. The old .html address now redirects to it, the same fix the stale freelance addresses got in v0.0.78 and v0.0.80.</p>
+    <ul>
+      <li>The old address, /deployment-guides/self-hosted.html, now lands on the <a href="/deployment-guides/self-hosted/">self-hosted guide</a> (Forgejo + Coolify quick start).</li>
+    </ul>
+    <p>Scanner probes and addresses with no clear live target were left alone. No page content changed.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.81 shipped December 27, 2026: the old self-hosted guide link now reaches the real guide instead of a dead end.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>
