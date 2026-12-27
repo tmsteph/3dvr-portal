@@ -15,6 +15,7 @@ import kbNotesHandler from '../kb-notes-handler.js';
 import hostedOperatorHandler from '../src/operator-runtime/hosted-operator-api.js';
 import stripeDashboardHandler from '../api/stripe/[route].js';
 import trialHandler from '../api/trial.js';
+import { readFreeSite, renderFreeSite, updateFreeSite, checkManageToken } from '../src/free-sites/instant-site.js';
 import scheduleShareHandler from '../src/schedule-share/handler.js';
 import stripeWebhookHandler from '../api/webhooks/stripe.js';
 import secretsBrokerHandler from '../src/secrets-broker/handler.js';
@@ -442,6 +443,35 @@ const server = createServer(async (req, res) => {
       organismRecall: STANDBY_MODE ? 'standby' : 'signed-owner',
       standby: STANDBY_MODE
     });
+  }
+
+  const freeSiteMatch = /^\/sites\/([a-z0-9][a-z0-9-]{0,63})(\/(remove|verify))?(\/?)$/.exec(url.pathname);
+  if (freeSiteMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+    const record = process.env.FREE_SITES_DARK === '1' ? null : readFreeSite(freeSiteMatch[1]);
+    if (record && record.status === 'live') {
+      const action = freeSiteMatch[3];
+      if (action) {
+        const token = url.searchParams.get('token') || '';
+        if (!checkManageToken(record, token)) return json(res, 403, { error: 'Invalid manage link.' });
+        updateFreeSite(record.slug, action === 'remove' ? { status: 'removed' } : { verified: true });
+        res.statusCode = 200; res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.end(action === 'remove' ? '<p>Your page has been removed.</p>' : '<p>Verified. Your page is live and indexable.</p>');
+      }
+      if (!freeSiteMatch[4]) { res.statusCode = 302; res.setHeader('Location', `/sites/${freeSiteMatch[1]}/`); return res.end(); }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      // Sandbox = opaque origin: page cannot touch portal cookies/localStorage.
+      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (!record.verified) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      return res.end(req.method === 'HEAD' ? undefined : renderFreeSite(record));
+    }
+    if (freeSiteMatch[1] && !existsSync(join(ROOT, 'sites', freeSiteMatch[1]))) {
+      // fall through to static 404
+    }
   }
 
   if (url.pathname === '/downloads/3dvr-companion.apk') {

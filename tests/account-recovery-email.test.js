@@ -8,6 +8,7 @@ const baseConfig = {
   GMAIL_APP_PASSWORD: 'app_password',
   ACCOUNT_RECOVERY_TEAM_EMAILS: 'admin1@example.com,admin2@example.com',
   PORTAL_PUBLIC_ORIGIN: 'https://portal.3dvr.tech',
+  FREE_SITES_DATA_DIR: '/tmp/3dvr-free-sites-test',
   AGENT_OPERATOR_EMAIL_TOKEN: 'operator-secret'
 };
 
@@ -328,7 +329,7 @@ describe('account recovery email api', () => {
     assert.match(res.body.error, /not configured on this deployment/i);
   });
 
-  it('queues a public free-site request and immediately confirms it to the requester', async () => {
+  it('publishes a public free-site request instantly and emails the live link', async () => {
     const mail = createMailTransport();
     const handler = createUnifiedEmailHandler({
       config: baseConfig,
@@ -358,18 +359,18 @@ describe('account recovery email api', () => {
     const intake = mail.sendMail.mock.calls[0].arguments[0];
     assert.deepEqual(intake.to, ['bot@example.com']);
     assert.equal(intake.replyTo, 'rosa@example.com');
-    assert.equal(intake.subject, 'Free 3DVR website request — Rosa Garden Care');
+    assert.equal(intake.subject, 'Instant free site live — Rosa Garden Care');
     assert.match(intake.text, /Name\/business: Rosa Garden Care/);
     assert.match(intake.text, /Best email for the live link: rosa@example\.com/);
-    assert.match(intake.text, /build the smallest useful version and email me the live URL/i);
+    assert.match(intake.text, /Instant free site published: https:\/\/portal\.3dvr\.tech\/sites\/rosa-garden-care\//);
 
     const confirmation = mail.sendMail.mock.calls[1].arguments[0];
     assert.equal(confirmation.to, 'rosa@example.com');
     assert.equal(confirmation.replyTo, 'bot@example.com');
-    assert.equal(confirmation.subject, 'We’re building your 3DVR site — Rosa Garden Care');
-    assert.match(confirmation.text, /We got your request for Rosa Garden Care/);
-    assert.match(confirmation.text, /building your free one-page site now/i);
-    assert.match(confirmation.text, /email you again when the live site is ready/i);
+    assert.equal(confirmation.subject, 'Your free 3DVR page is live');
+    assert.match(confirmation.text, /your free one-page website is live here: https:\/\/portal\.3dvr\.tech\/sites\/rosa-garden-care\//);
+    assert.match(confirmation.text, /rosa-garden-care\.3dvr\.tech instead, that comes with the \$5\/mo membership/);
+    assert.equal(res.body.published, true); assert.equal(res.body.slug, 'rosa-garden-care');
   });
 
   it('rejects invalid free-site request fields before sending mail', async () => {

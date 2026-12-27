@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { createBookingRequestHandler } from '../../src/calendar/booking-request-email.js';
 import { canonicalRecipient, createPublicRequestProtection, requestSource } from '../../src/security/public-request-protection.js';
 import suppressionModule from '../../src/outreach/suppression.cjs';
+import { publishFreeSite, screenFreeSite } from '../../src/free-sites/instant-site.js';
 
 const { enforcementEnabled, recipientDecision, recordOutboundContact } = suppressionModule;
 
@@ -1022,7 +1023,8 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
     mailTransport,
     protection = createPublicRequestProtection(),
     sourceFor = requestSource,
-    audit
+    audit,
+    publishSite = publishFreeSite
   } = options;
 
   function getTransport() {
@@ -1090,16 +1092,23 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
       { key: 'free-site:global', limit: 30, windowMs: 3_600_000 }
     ])) return res;
 
+    // Instant publish: no approval step. Only safety screening can hold a
+    // request (impersonation/illegal/spam patterns), never a human queue.
+    const screen = screenFreeSite({ name, offer });
+    let published = null;
+    if (!screen.held) {
+      try { published = publishSite({ name, offer, email }, { config }); }
+      catch { audit?.('publish-failed', protection.fingerprint(req, source)); }
+    }
+    const liveUrl = published?.url || '';
     const text = [
-      'I want a free live one-page website on a 3DVR-hosted address.',
+      published ? `Instant free site published: ${liveUrl}` : `Free site request HELD for safety review (${screen.reason || 'publish-failed'}).`,
       '',
       `Name/business: ${name}`,
       `Best email for the live link: ${email}`,
       '',
       'What the website should explain:',
-      offer,
-      '',
-      'Please build the smallest useful version and email me the live URL.'
+      offer
     ].join('\n');
 
     try {
@@ -1107,37 +1116,46 @@ export function createFreeSiteRequestEmailHandler(options = {}) {
         from: `"3DVR Free Site" <${inbox}>`,
         to: [inbox],
         replyTo: email,
-        subject: `Free 3DVR website request — ${name}`,
+        subject: published ? `Instant free site live — ${name}` : `Free site held for safety review — ${name}`,
         text
       });
 
-      const confirmationText = [
+      const confirmationText = published ? [
+        `Hi, your free one-page website is live here: ${liveUrl}`,
+        '',
+        'It is the smallest useful version, built from what you sent. Reply with any wording changes and we will update it.',
+        '',
+        `If you want ${published.slug}.3dvr.tech instead, that comes with the $5/mo membership.`,
+        ...(published.manageToken ? ['', `Verify it is yours (makes it indexable): ${liveUrl}verify?token=${published.manageToken}`, `Remove it anytime: ${liveUrl}remove?token=${published.manageToken}`] : []),
+        '',
+        '- Peter, 3DVR'
+      ].join('\n') : [
         `We got your request for ${name}.`,
         '',
-        '3DVR is building your free one-page site now.',
-        'We will email you again when the live site is ready.',
+        'It needs a quick safety review before it can go live. We will email you when it is ready.',
         '',
-        'If you need to add or correct anything, just reply to this email.',
-        '',
-        '— 3DVR'
-      ].join('\\n');
+        '- Peter, 3DVR'
+      ].join('\n');
 
       await transport.sendMail({
         from: `"3DVR Free Site" <${inbox}>`,
         to: email,
         replyTo: inbox,
-        subject: `We’re building your 3DVR site — ${name}`,
+        subject: published ? 'Your free 3DVR page is live' : `We got your 3DVR site request — ${name}`,
         text: confirmationText
       });
 
-      audit?.('queued', protection.fingerprint(req, source));
+      audit?.(published ? 'published' : 'held', protection.fingerprint(req, source));
       return res.status(200).json({
         success: true,
         mode: 'free-site-request',
-        confirmationSent: true
+        confirmationSent: true,
+        published: Boolean(published),
+        ...(published ? { url: liveUrl, slug: published.slug } : { held: true })
       });
     } catch {
       audit?.('mail-failed', protection.fingerprint(req, source));
+      if (published) return res.status(200).json({ success: true, mode: 'free-site-request', confirmationSent: false, published: true, url: liveUrl, slug: published.slug, emailQueued: true });
       return res.status(500).json({ error: 'Unable to queue the free-site request.' });
     }
   };
