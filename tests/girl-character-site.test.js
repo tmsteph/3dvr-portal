@@ -187,20 +187,19 @@ test('galleries reveal by scrolling: no show-more buttons remain', async () => {
   }
 });
 
-test('phone top nav stays one scrollable line: no destination hidden, no mid-phrase wrap', async () => {
-  const css = await read('3dvr-girl/styles.css');
-  // The old phone rule hid three destinations (Worlds, Carousel, Woods)
-  // and the rest wrapped mid-phrase and bled off the right edge. The nav
-  // must keep every destination and scroll sideways on one line instead,
-  // the same pattern the cast strip below it uses.
-  assert.equal(/topbar__nav a:(first-child|nth-child)/.test(css), false,
-    'phone nav must not hide any destination');
-  assert.match(css, /\.topbar__nav \{[^}]*overflow-x: auto[^}]*white-space: nowrap/,
-    'phone nav must be a single-line sideways-scrolling row');
-  assert.match(css, /\.topbar__nav::-webkit-scrollbar \{ display: none; \}/,
-    'phone nav hides its scrollbar like the cast strip does');
-  assert.match(css, /\.topbar__nav a \{[^}]*flex: none/,
-    'phone nav links must not be squeezed into wrapping');
+test('phone nav is the bottom bar: five targets, none hidden or wrapping', async () => {
+  const [html, css] = await Promise.all([
+    read('3dvr-girl/index.html'),
+    read('3dvr-girl/styles.css')
+  ]);
+  // The stacked top rows are gone; every main destination is one
+  // thumb target in the bottom bar, equal columns at any width.
+  assert.equal(html.includes('topbar__nav'), false);
+  assert.match(css, /\.bottom-bar \{[^}]*grid-template-columns: repeat\(5, 1fr\)/);
+  assert.match(css, /\.bottom-bar__btn \{[^}]*min-height: 56px/);
+  for (const go of ['world', 'golden', 'motion', 'story', 'girls']) {
+    assert.match(html, new RegExp(`data-go="${go}"`), `bottom target ${go}`);
+  }
 });
 
 test('After Dark is organized by who and by set, derived from the batches', async () => {

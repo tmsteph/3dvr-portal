@@ -1,11 +1,9 @@
-// The Ladies HUD: the world page as a game shell. A fixed frame —
-// top bar with stage select, a character-select roster rail, and a
-// stage that swaps panels in place — so the page itself never
-// scrolls; only the stage does. Sections keep their anchors and
-// order; each carries a data-stage group, and the stage shows one
-// group at a time: the editorial World, the scene Archive, the
-// Golden hour shelf, and After dark behind its curtain.
-// Without this module every section simply shows, as before.
+// The Ladies shell: slim top bar, five-target bottom bar
+// (World, Golden, Motion, Story, Girls), and a cast sheet.
+// Sections keep anchors/order and data-stage groups; desktop swaps
+// stage panels, phones keep one scroll and jump to the shelf.
+// The private shelf lives inside Girls, never labeled in the bars.
+// Without this module every section simply shows, stacked.
 import { characters } from './characters.js';
 
 const STAGES = ['world', 'archive', 'goldenhour', 'afterdark'];
@@ -20,129 +18,132 @@ const SECTION_FOR_STAGE = {
   goldenhour: 'golden-hour',
   afterdark: 'after-dark'
 };
+const GO = {
+  world: { stage: 'world', section: null, hash: '#top' },
+  golden: { stage: 'goldenhour', section: 'golden-hour', hash: '#golden-hour' },
+  motion: { stage: 'world', section: 'motion', hash: '#motion' },
+  story: { stage: 'world', section: 'storybook', hash: '#storybook' }
+};
 
 const stageEl = document.querySelector('.hud-stage');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const phoneLayout = window.matchMedia('(max-width: 760px)');
+const stageSections = [...document.querySelectorAll('[data-stage]')];
+const bottomButtons = [...document.querySelectorAll('.bottom-bar__btn[data-go]')];
+let currentStage = 'world';
+let currentGo = 'world';
 
-/* ---------- Roster rail: character select. The World chip stays on
-   this page; a girl's chip loads her own site, which wears the same
-   HUD shell, so the frame never changes — only who is in it. Martha
-   rides along as staff, not cast, exactly as the cast strip labels
-   her. ---------- */
-const rail = document.querySelector('#hudRail');
-if (rail) {
-  const chip = ({ href, image, alt, name, note, active }) => {
+/* ---------- Cast sheet: built from the cast data, same sheet from
+   the top-bar avatar and the Girls bottom target. ---------- */
+const sheet = document.querySelector('#castSheet');
+const backdrop = document.querySelector('#castSheetBackdrop');
+const grid = document.querySelector('#castSheetGrid');
+const avatarBtn = document.querySelector('#castAvatar');
+
+if (grid) {
+  for (const entry of characters) {
     const link = document.createElement('a');
-    link.className = `hud-chip${active ? ' is-active' : ''}`;
-    link.href = href;
-    if (active) link.setAttribute('aria-current', 'page');
+    link.className = 'cast-sheet__girl';
+    link.href = `character/?c=${encodeURIComponent(entry.id)}`;
     const img = document.createElement('img');
-    img.src = image;
-    img.alt = alt;
+    img.src = entry.heroImage.src;
+    img.alt = entry.heroImage.alt;
     img.loading = 'lazy';
     const label = document.createElement('span');
-    label.className = 'hud-chip__name';
-    label.textContent = name;
+    label.textContent = entry.name;
     link.append(img, label);
-    if (note) {
-      const small = document.createElement('small');
-      small.textContent = note;
-      link.append(small);
-    }
-    return link;
-  };
-  rail.append(chip({
-    href: '#top',
-    image: 'assets/courtyard-warrior.jpg',
-    alt: '3DVR Girl in a warrior pose in a sunlit courtyard',
-    name: 'World',
-    note: 'the whole cast',
-    active: true
-  }));
-  for (const entry of characters) {
-    rail.append(chip({
-      href: `character/?c=${encodeURIComponent(entry.id)}`,
-      image: entry.heroImage.src,
-      alt: entry.heroImage.alt,
-      name: entry.name,
-      note: 'her site'
-    }));
+    grid.append(link);
   }
-  rail.append(chip({
-    href: '../martha/',
-    image: '../martha/assets/martha-avatar.webp',
-    alt: 'Martha, a pineapple character with a green leafy crown, wearing a black dress with red and gold trim',
-    name: 'Martha',
-    note: 'staff'
-  }));
 }
+
+function setSheet(open) {
+  if (!sheet) return;
+  sheet.hidden = !open;
+  if (backdrop) backdrop.hidden = !open;
+  avatarBtn?.setAttribute('aria-expanded', String(open));
+  if (open) {
+    currentGo = 'girls';
+    syncBottom();
+    sheet.querySelector('.cast-sheet__close')?.focus();
+  }
+}
+const sheetOpen = () => sheet && !sheet.hidden;
+avatarBtn?.addEventListener('click', () => setSheet(!sheetOpen()));
+document.querySelector('#castSheetClose')?.addEventListener('click', () => setSheet(false));
+backdrop?.addEventListener('click', () => setSheet(false));
+sheet?.addEventListener('click', event => {
+  if (event.target.closest('a')) setSheet(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && sheetOpen()) setSheet(false);
+});
 
 /* ---------- Stage select ---------- */
-const stageSections = [...document.querySelectorAll('[data-stage]')];
-const stageButtons = [...document.querySelectorAll('[data-stage-tab]')];
-let currentStage = 'world';
-
 function scrollStageTo(el) {
   if (!stageEl) return;
-  if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
-  else stageEl.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  const go = behavior => {
+    if (el) el.scrollIntoView({ block: 'start', behavior });
+    else stageEl.scrollTo({ top: 0, behavior });
+  };
+  go(reduceMotion ? 'auto' : 'smooth');
+  // Grids above the shelf keep growing as media loads; land again
+  // once layout settles so a deep link ends on its shelf.
+  if (el) setTimeout(() => go('auto'), 700);
 }
 
-/* On phone widths (the breakpoint where styles.css stacks the frame)
-   the stage does not swap panels: every shelf stays in one scroll, so
-   no section waits behind a tap, and the stage tabs jump to their
-   shelf instead of switching to it. Wider screens keep the shell. */
-const phoneLayout = window.matchMedia('(max-width: 760px)');
-
 function applyStageVisibility(name) {
-  const stacked = phoneLayout.matches;
+  // One shelf at a time at every width, like the mockup: the
+  // bottom bar is the map, no endless scroll past every shelf.
   stageSections.forEach(section => {
-    section.hidden = !stacked && section.dataset.stage !== name;
+    section.hidden = section.dataset.stage !== name;
   });
 }
 
-function activateStage(name, { scrollTarget = null } = {}) {
-  if (!STAGES.includes(name)) name = 'world';
-  currentStage = name;
-  applyStageVisibility(name);
-  stageButtons.forEach(button => {
-    const on = button.dataset.stageTab === name;
+function syncBottom() {
+  bottomButtons.forEach(button => {
+    const on = button.dataset.go === currentGo;
     button.classList.toggle('is-active', on);
     button.setAttribute('aria-pressed', String(on));
   });
-  if (!scrollTarget && phoneLayout.matches) {
+}
+
+function activateStage(name, { scrollTarget = null, go = null } = {}) {
+  if (!STAGES.includes(name)) name = 'world';
+  currentStage = name;
+  applyStageVisibility(name);
+  if (go) currentGo = go;
+  else if (name === 'goldenhour') currentGo = 'golden';
+  else if (name === 'afterdark') currentGo = 'girls';
+  else if (name === 'world' && !['motion', 'story'].includes(currentGo)) currentGo = 'world';
+  syncBottom();
+  if (!scrollTarget && name !== 'world') {
     const id = SECTION_FOR_STAGE[name];
-    scrollTarget = id && id !== 'top' ? document.getElementById(id) : null;
+    scrollTarget = id ? document.getElementById(id) : null;
   }
-  scrollStageTo(scrollTarget);
+  // A shelf stage starts at its own top; only World sub-shelves
+  // (Motion, Story) scroll inside their stage.
+  scrollStageTo(name === 'world' ? scrollTarget : null);
   return name;
 }
 
 phoneLayout.addEventListener?.('change', () => applyStageVisibility(currentStage));
 
-/* Counts in the stage tabs, counted from the rendered grids so they
-   can never drift from what is actually on the shelves. */
-const counts = {
-  archive: document.querySelectorAll('#archiveGrid .archive-card').length,
-  goldenhour: (document.querySelector('#goldenHourGrid')?.childElementCount || 0)
-    + (document.querySelector('#danceVideoGrid')?.childElementCount || 0),
-  afterdark: document.querySelectorAll('#afterDarkGrid .private-card').length
-};
-document.querySelectorAll('[data-stage-count]').forEach(el => {
-  const n = counts[el.dataset.stageCount];
-  if (n) el.textContent = String(n);
-});
+function goTo(name) {
+  if (name === 'girls') { setSheet(!sheetOpen()); return; }
+  const target = GO[name];
+  if (!target) return;
+  setSheet(false);
+  const el = target.section ? document.getElementById(target.section) : null;
+  activateStage(target.stage, { scrollTarget: el, go: name });
+  if (location.hash !== target.hash) history.replaceState(null, '', target.hash);
+}
 
-stageButtons.forEach(button => {
-  button.addEventListener('click', () => {
-    const name = activateStage(button.dataset.stageTab);
-    const target = `#${SECTION_FOR_STAGE[name]}`;
-    if (location.hash !== target) history.replaceState(null, '', target);
-  });
+bottomButtons.forEach(button => {
+  button.addEventListener('click', () => goTo(button.dataset.go));
 });
 
 /* Anchors keep their meaning: a link to a section opens its stage
-   and scrolls the stage to it, instead of scrolling the page. */
+   and scrolls the stage to it. */
 document.addEventListener('click', event => {
   const link = event.target.closest('a[href^="#"]');
   if (!link) return;
@@ -151,11 +152,10 @@ document.addEventListener('click', event => {
   const el = document.getElementById(id);
   if (id !== 'top' && !el) return;
   event.preventDefault();
-  if (id === 'top') {
-    activateStage('world');
-  } else {
-    activateStage(STAGE_FOR_SECTION[id] || 'world', { scrollTarget: el });
-  }
+  if (id === 'top') activateStage('world', { go: 'world' });
+  else if (id === 'motion') activateStage('world', { scrollTarget: el, go: 'motion' });
+  else if (id === 'storybook') activateStage('world', { scrollTarget: el, go: 'story' });
+  else activateStage(STAGE_FOR_SECTION[id] || 'world', { scrollTarget: el });
   const target = `#${id}`;
   if (location.hash !== target) history.replaceState(null, '', target);
 });
@@ -169,25 +169,23 @@ function stageFromHash() {
 function applyHash() {
   const id = location.hash.replace(/^#/, '').split('/')[0];
   const el = id && id !== 'top' ? document.getElementById(id) : null;
-  activateStage(stageFromHash(), { scrollTarget: el });
+  const go = id === 'motion' ? 'motion' : id === 'storybook' ? 'story' : null;
+  activateStage(stageFromHash(), { scrollTarget: el, go });
 }
 
 applyHash();
+if (new URLSearchParams(location.search).has('sheet')) setSheet(true);
 window.addEventListener('hashchange', applyHash);
 
-/* Stage select on the number keys, like a game menu: 1 World,
-   2 Archive, 3 Golden hour, 4 After dark. Never while a viewer is
-   open or the visitor is typing. */
+/* Bottom bar on the number keys: 1 World, 2 Golden, 3 Motion,
+   4 Story, 5 Girls. Never while a viewer is open or typing. */
 document.addEventListener('keydown', event => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (document.querySelector('dialog[open]')) return;
   const target = event.target;
   if (target && (target.matches?.('input, textarea, select') || target.isContentEditable)) return;
-  const index = ['1', '2', '3', '4'].indexOf(event.key);
-  if (index < 0) return;
-  const name = activateStage(STAGES[index]);
-  const hash = `#${SECTION_FOR_STAGE[name]}`;
-  if (location.hash !== hash) history.replaceState(null, '', hash);
+  const name = ['world', 'golden', 'motion', 'story', 'girls'][['1', '2', '3', '4', '5'].indexOf(event.key)];
+  if (name) goTo(name);
 });
 
-window.LadiesHud = { activateStage, get stage() { return currentStage; } };
+window.LadiesHud = { activateStage, goTo, get stage() { return currentStage; } };

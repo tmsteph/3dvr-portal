@@ -6,6 +6,7 @@
   <title>3DVR Girl — Build the Future</title>
   <meta name="description" content="The evolving visual world of 3DVR Girl: nature, movement, open technology, and the stories between them.">
   <meta name="theme-color" content="#0b0f0d">
+  <meta name="color-scheme" content="dark">
   <link rel="manifest" href="/app-manifests/3dvr-girl.webmanifest">
   <link rel="apple-touch-icon" href="/icons/3dvr-girl-192.png">
   <script>
@@ -28,41 +29,13 @@
         <span class="brand__mark">3DVR</span>
         <span>Girl</span>
       </a>
-      <nav class="topbar__nav" aria-label="Page navigation">
-      <a href="#worlds">Worlds</a>
-      <a href="field-portraits/">Field portraits</a>
-      <a href="#motion">In motion</a>
-      <a href="#carousel">Carousel</a>
-      <a href="#woods">Woods</a>
-      <a href="#archive">Archive</a>
-      <a href="#golden-hour">Golden hour</a>
-      <a href="storybook/">Storybook</a>
-      <a href="character/">Her site &amp; chat</a>
-      <a href="#after-dark">After dark</a>
-      <a href="../characters/">Characters</a>
-        <a class="topbar__portal" href="../index.html">Portal ↗</a>
-      </nav>
+      <button type="button" class="cast-avatar" id="castAvatar" aria-label="Switch girl" aria-haspopup="dialog" aria-expanded="false">
+        <img src="assets/courtyard-warrior.jpg" alt="">
+      </button>
     </div>
-    <nav class="cast-strip" aria-label="Character sites">
-      <span class="cast-strip__label">Meet the cast:</span>
-      <a href="character/?c=3dvr-girl">3DVR Girl</a>
-      <a href="character/?c=kayla">Kayla</a>
-      <a href="character/?c=garden-muse">The Garden Muse</a>
-      <a href="character/?c=explorer">The Explorer</a>
-      <a href="character/?c=muse">Muse</a>
-      <a class="cast-strip__staff" href="../martha/">Martha &middot; the assistant</a>
-      <a class="cast-strip__key" href="character/">Her site &amp; chat →</a>
-    </nav>
-    <nav class="hud-tabs" aria-label="Stage select">
-      <button type="button" class="hud-tab is-active" data-stage-tab="world" aria-pressed="true">World</button>
-      <button type="button" class="hud-tab" data-stage-tab="archive" aria-pressed="false">Archive <span class="hud-tab__count" data-stage-count="archive"></span></button>
-      <button type="button" class="hud-tab" data-stage-tab="goldenhour" aria-pressed="false">Golden hour <span class="hud-tab__count" data-stage-count="goldenhour"></span></button>
-      <button type="button" class="hud-tab" data-stage-tab="afterdark" aria-pressed="false">After dark <span class="hud-tab__count" data-stage-count="afterdark"></span></button>
-    </nav>
   </header>
 
   <div class="hud-body">
-    <nav class="hud-rail" id="hudRail" aria-label="Character select"></nav>
     <main id="top" class="hud-stage">
     <section class="hero" data-stage="world" aria-labelledby="pageTitle">
       <video class="hero__image" autoplay muted loop playsinline preload="metadata" poster="assets/courtyard-warrior.jpg" aria-label="3DVR Girl flowing through a warrior pose in a sunlit courtyard">
@@ -1212,6 +1185,36 @@
     <a href="../index.html">Back to 3DVR Portal →</a>
     <p><a href="#" data-install-link hidden>Install 3DVR Girl</a></p>
   </footer>
+
+  <div class="cast-sheet-backdrop" id="castSheetBackdrop" hidden></div>
+  <section class="cast-sheet" id="castSheet" role="dialog" aria-modal="true" aria-labelledby="castSheetTitle" hidden>
+    <div class="cast-sheet__head">
+      <h2 id="castSheetTitle">The Girls</h2>
+      <button type="button" class="cast-sheet__close" id="castSheetClose" aria-label="Close">×</button>
+    </div>
+    <p class="cast-sheet__sub">Tap a girl to open her page and chat.</p>
+    <div class="cast-sheet__grid" id="castSheetGrid"></div>
+    <nav class="cast-sheet__links" aria-label="More shelves">
+      <a href="#archive">Archive</a>
+      <a href="#golden-hour">Golden hour</a>
+      <a href="#motion">In motion</a>
+      <a href="field-portraits/">Field portraits</a>
+      <a href="character/">Her site &amp; chat</a>
+      <a href="storybook/">Storybook</a>
+      <a href="../characters/">Characters</a>
+      <a href="../martha/">Martha, staff</a>
+      <a href="../index.html">Portal</a>
+    </nav>
+    <a class="cast-sheet__private" href="#after-dark">🔒 Private shelf</a>
+  </section>
+
+  <nav class="bottom-bar" aria-label="Main">
+    <button type="button" class="bottom-bar__btn is-active" data-go="world" aria-pressed="true"><span class="bottom-bar__ic" aria-hidden="true">🌍</span>World</button>
+    <button type="button" class="bottom-bar__btn" data-go="golden" aria-pressed="false"><span class="bottom-bar__ic" aria-hidden="true">☀</span>Golden</button>
+    <button type="button" class="bottom-bar__btn" data-go="motion" aria-pressed="false"><span class="bottom-bar__ic" aria-hidden="true">▶</span>Motion</button>
+    <button type="button" class="bottom-bar__btn" data-go="story" aria-pressed="false"><span class="bottom-bar__ic" aria-hidden="true">📖</span>Story</button>
+    <button type="button" class="bottom-bar__btn" data-go="girls" aria-pressed="false" aria-haspopup="dialog"><span class="bottom-bar__ic" aria-hidden="true">✿</span>Girls</button>
+  </nav>
 
   <script src="app.js"></script>
   <script src="../auth-identity.js"></script>

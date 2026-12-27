@@ -5,25 +5,35 @@ import { runInNewContext } from 'node:vm';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('the world page wears the HUD shell: frame, roster rail, stage select', async () => {
+test('the world page wears the slim shell: top bar, bottom bar, cast sheet', async () => {
   const [html, hud] = await Promise.all([
     read('3dvr-girl/index.html'),
     read('3dvr-girl/hud.js')
   ]);
   assert.match(html, /<body class="hud">/);
   assert.match(html, /class="hud-stage"/);
-  assert.match(html, /id="hudRail"/);
-  // Stage select is a game menu in the header: World, Archive,
-  // Golden hour, After dark.
-  for (const stage of ['world', 'archive', 'goldenhour', 'afterdark']) {
-    assert.match(html, new RegExp(`data-stage-tab="${stage}"`), `stage tab ${stage}`);
+  // Slim top bar: brand plus cast avatar, no stacked nav rows.
+  assert.match(html, /id="castAvatar"/);
+  assert.equal(html.includes('topbar__nav'), false);
+  assert.equal(html.includes('cast-strip'), false);
+  assert.equal(html.includes('hud-tabs'), false);
+  assert.equal(html.includes('id="hudRail"'), false);
+  // Five thumb targets in the bottom bar.
+  for (const go of ['world', 'golden', 'motion', 'story', 'girls']) {
+    assert.match(html, new RegExp(`data-go="${go}"`), `bottom target ${go}`);
   }
+  // The private shelf lives inside the Girls sheet, never labeled
+  // in the persistent bars.
+  const bars = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    + html.slice(html.indexOf('class="bottom-bar"'), html.indexOf('</nav>', html.indexOf('class="bottom-bar"')));
+  assert.equal(/after dark/i.test(bars), false, 'no After Dark label in persistent nav');
+  assert.match(html, /cast-sheet__private" href="#after-dark"/);
   assert.match(html, /<script type="module" src="hud\.js"><\/script>/);
-  // The roster rail is character select, built from the cast data:
-  // her chip loads her own site into the same shell.
+  // The cast sheet is built from the cast data: her tile loads her
+  // own site into the same shell.
   assert.match(hud, /from '\.\/characters\.js'/);
   assert.match(hud, /character\/\?c=/);
-  assert.match(hud, /hud-chip/);
+  assert.match(hud, /castSheetGrid/);
 });
 
 test('world page sections are grouped into stages in shelf order', async () => {
