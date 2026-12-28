@@ -244,3 +244,24 @@ test('archive helpers include kind, route, and source in the group key', () => {
     'form | form | local (2)',
   );
 });
+
+test('missing outreach status stays unknown in log and CRM instead of implying a send', () => {
+  const { buildOutreachTouch } = require('../thomas-agent/node/crm-sync');
+  const tmp = mkdtempSync(path.join(os.tmpdir(), '3dvr-outreach-unknown-'));
+  const logPath = path.join(tmp, 'outreach-log.ndjson');
+  try {
+    for (const status of [undefined, '', '  ', 'sent', 'submitted', 'replied', 'failed']) {
+      const entry = { name: 'Synthetic fixture', status, timestamp: '2026-12-13T00:00:00Z' };
+      const expected = status?.trim() || 'unknown';
+      const touchType = ['sent', 'submitted'].includes(expected) ? 'outreach-sent'
+        : expected === 'replied' ? 'reply-received' : 'outreach-failed';
+      const written = appendOutreachLog(entry, { filePath: logPath });
+      assert.equal(written.status, expected);
+      assert.match(formatOutreachLogEntry(written), new RegExp(' \\| ' + expected + ' \\| '));
+      assert.equal(buildOutreachTouch(entry, { id: 'synthetic' }).touchType, touchType);
+      assert.equal(buildOutreachTouch(readOutreachLog({ filePath: logPath }).at(-1), { id: 'synthetic' }).touchType, touchType);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
