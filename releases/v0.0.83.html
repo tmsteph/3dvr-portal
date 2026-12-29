@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3dvr Portal - Release v0.0.83 (December 29, 2026)</title>
+  <style>
+    body { margin: 0 auto; font-family: Arial, Helvetica, sans-serif; background: #0d1117; color: #e6edf3; line-height: 1.65; padding: 20px; max-width: 920px; }
+    h1, h2 { color: #58a6ff; }
+    a { color: #58a6ff; }
+    .section { margin: 30px 0; padding: 20px; background: #161b22; border-radius: 10px; border: 1px solid #30363d; }
+    .tag { background: #1f6feb; padding: 4px 10px; border-radius: 6px; display: inline-block; font-size: 14px; margin-bottom: 20px; }
+    .release-nav { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0 40px; }
+    .release-nav a { text-decoration: none; font-weight: 600; }
+    li + li { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">Back to releases</a></p>
+  <nav class="release-nav" aria-label="Release navigation">
+    <a href="v0.0.82.html">Previous release</a>
+    <span>Latest release</span>
+  </nav>
+  <h1>Release v0.0.83</h1>
+  <div class="tag">December 29, 2026</div>
+  <div class="section">
+    <h2>What shipped</h2>
+    <p><strong>Three stale-link dead ends stop dead-ending.</strong> The December 28 daily traffic aggregate counted 3 filtered document requests that returned 404, one each at /consulting, /portfolio, and /sales/lead-generation.html. Filtered counts are an upper bound on human traffic. The live pages sit at /consulting/, /portfolio/, and /lead-generation.html, the last one linked from the sales directory. The stale addresses now redirect to them, the same fix the earlier stale addresses got in v0.0.78, v0.0.80, v0.0.81, and v0.0.82.</p>
+    <ul>
+      <li>The bare address, /consulting, now lands on the <a href="/consulting/">consulting page</a>.</li>
+      <li>The bare address, /portfolio, now lands on the <a href="/portfolio/">portfolio page</a>.</li>
+      <li>The old sales address, /sales/lead-generation.html, now lands on the <a href="/lead-generation.html">lead capture page</a>.</li>
+    </ul>
+    <p>Scanner probes, including the openid-configuration requests, were left alone. No page content changed.</p>
+  </div>
+  <div class="section">
+    <h2>In short</h2>
+    <p>v0.0.83 shipped December 29, 2026: three stale addresses now reach the real pages instead of dead ends.</p>
+  </div>
+  <p style="margin-top: 40px; opacity: 0.6;">&copy; 2026 3dvr.tech - Open source for everyone.</p>
+</body>
+</html>
