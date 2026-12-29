@@ -1,0 +1,5 @@
+*.npz
+__pycache__/
+*.pyc
+tinystories-valid.txt
+messages.jsonl

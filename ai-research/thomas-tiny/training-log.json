@@ -1,0 +1,11 @@
+{
+  "params": 347871,
+  "vocab": 31,
+  "hidden": 320,
+  "data_chars": 6901,
+  "steps": 4000,
+  "seq_len": 64,
+  "final_loss_avg100": 0.23371138925791052,
+  "first_loss_avg100": 2.656419367075317,
+  "train_seconds": 581.0
+}

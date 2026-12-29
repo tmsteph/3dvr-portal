@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tiny Poet — 3DVR</title>
+<meta name="description" content="A 240,426-parameter poetry model running entirely in your browser.">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif;background:#10141f;color:#f2ead8}
+html,body{overflow-x:hidden}main{width:100%;max-width:640px;margin:0 auto;padding:28px 18px 48px}
+h1{font-size:2.2rem;margin:.2em 0}.sub{color:#c9bfa5;line-height:1.5}
+.card{background:#1a2030;border:1px solid #333d55;border-radius:16px;padding:18px;margin:20px 0}
+label{display:block;font-family:system-ui,sans-serif;font-size:.9rem;margin:14px 0 6px;color:#c9bfa5}
+input[type=text]{width:100%;font-size:1.1rem;padding:14px;border-radius:10px;border:1px solid #46536f;background:#0d1119;color:#fff;font-family:Georgia,serif}
+input[type=range]{width:100%;height:36px}
+button{width:100%;padding:16px;font-size:1.15rem;border:0;border-radius:12px;background:#e8b64c;color:#1a1405;font-weight:700;cursor:pointer;margin-top:16px}
+button:disabled{opacity:.5}
+#out{white-space:pre-wrap;font-size:1.15rem;line-height:1.65;min-height:180px}
+.seed{color:#e8b64c}.note{font-family:system-ui,sans-serif;font-size:.9rem;color:#a99f88;line-height:1.55}
+a{color:#e8b64c}
+</style></head><body><main>
+<p class="note">3DVR · built December 27, 2026</p>
+<h1>🌱 Tiny Poet</h1>
+<p class="sub">A real neural network with only <b>240,426 parameters</b> — about a millionth the size of the big AI models. It runs entirely in your browser. No server, no tracking, your words never leave your phone.</p>
+<div class="card">
+<label for="seed">Start a line, the poet continues it</label>
+<input id="seed" type="text" value="she sings of " maxlength="80" autocomplete="off">
+<label>Style</label>
+<div style="display:flex;gap:8px">
+<button type="button" class="preset" data-preset="calm" style="margin:0;padding:12px 4px;font-size:1rem;background:#2a3350;color:#f2ead8">🌙 Calm</button>
+<button type="button" class="preset" data-preset="balanced" style="margin:0;padding:12px 4px;font-size:1rem">🌱 Balanced</button>
+<button type="button" class="preset" data-preset="wild" style="margin:0;padding:12px 4px;font-size:1rem;background:#2a3350;color:#f2ead8">🔥 Wild</button>
+</div>
+<label for="temp">Wildness <span id="tv">0.7</span></label>
+<input id="temp" type="range" min="0.3" max="1.2" step="0.1" value="0.7">
+<label style="display:flex;gap:10px;align-items:center;font-size:1rem"><input id="dict" type="checkbox" checked style="width:22px;height:22px"> Real words only <span style="color:#a99f88">(dictionary filter)</span></label>
+<label for="len">Length <span id="lv">300</span> characters</label>
+<input id="len" type="range" min="100" max="600" step="50" value="300">
+<button id="go" disabled>Loading tiny brain…</button>
+</div>
+<div class="card"><div id="out">Your poem will appear here.</div></div>
+<p class="note">Honest note: Tiny Poet trained for about three minutes on 2,819 characters — short public-domain excerpts from Blake, Dickinson, and Wordsworth, plus original 3DVR mission lines about making and saving money for everyone, free websites, community, and farms. It mostly memorizes and remixes those lines, letter by letter. That's the point of the tiny poetry model test: a very small model trained on a few songs we chose, not a smart model. No private data was used.</p>
+<p class="note">Part of <a href="https://portal.3dvr.tech/">3DVR</a> — make and save money for everyone.</p>
+</main>
+<script>
+let M=null;
+const $=id=>document.getElementById(id);
+$('temp').oninput=e=>$('tv').textContent=e.target.value;
+$('len').oninput=e=>$('lv').textContent=e.target.value;
+async function load(){
+ const j=await (await fetch('weights.json')).json();
+ const W={};
+ for(const k in j.weights){const w=j.weights[k];
+  const bin=atob(w.b64),a=new Float32Array(bin.length);
+  for(let i=0;i<bin.length;i++){let v=bin.charCodeAt(i);if(v>127)v-=256;a[i]=v*w.scale;}
+  W[k]=a;}
+ M={chars:j.chars,H:j.H,W,stoi:Object.fromEntries(j.chars.map((c,i)=>[c,i]))};
+ $('go').disabled=false;$('go').textContent='✨ Generate poem';
+}
+function step(x,h){
+ const{H,W}=M,V=M.chars.length;
+ const z=new Float32Array(H),r=new Float32Array(H),n=new Float32Array(H),hn=new Float32Array(H);
+ for(let j=0;j<H;j++){
+  let az=W.Wz[x*H+j]+W.bz[j],ar=W.Wr[x*H+j]+W.br[j];
+  for(let i=0;i<H;i++){az+=h[i]*W.Uz[i*H+j];ar+=h[i]*W.Ur[i*H+j];}
+  z[j]=1/(1+Math.exp(-az));r[j]=1/(1+Math.exp(-ar));}
+ for(let j=0;j<H;j++){
+  let an=W.Wh[x*H+j]+W.bh[j];
+  for(let i=0;i<H;i++)an+=r[i]*h[i]*W.Uh[i*H+j];
+  n[j]=Math.tanh(an);hn[j]=(1-z[j])*n[j]+z[j]*h[j];}
+ const logits=new Float32Array(V);
+ for(let v=0;v<V;v++){let s=W.by[v];for(let i=0;i<H;i++)s+=hn[i]*W.Wy[i*V+v];logits[v]=s;}
+ return{hn,logits};
+}
+const WORDS=new Set("a,again,all,an,and,are,as,assistant,at,audio,because,belong,big,bright,bring,build,burning,businesses,but,by,can,carriage,carry,checks,chickens,cloud,coffee,community,could,crew,crews,crowd,daffodils,dark,data,death,device,do,doing,dollars,door,dream,each,eternity,everyone,eye,family,farm,farms,fearful,feathers,five,floats,flower,food,for,forests,frame,free,fruit,goes,golden,grain,grow,hand,hands,he,heart,heaven,held,help,high,hills,hold,home,honest,hope,host,hour,i,immortal,immortality,in,inability,infinity,instantly,is,it,join,just,keys,kindly,learn,learns,leaves,light,lights,lonely,longer,make,me,model,money,month,more,morning,name,never,night,nobody,not,o'er,of,offer,on,once,open,or,other,our,ourselves,own,page,palm,pay,peace,people,perches,poem,portal,private,ready,real,reps,road,safety,sand,save,saved,saw,see,shared,shares,she,ship,show,simple,simpler,sings,site,small,songs,soul,sound,source,stagehands,stay,stays,stop,stopped,stops,subdomain,symmetry,that,the,thing,thy,tiny,to,together,tools,trees,tune,tyger,up,vales,video,wandered,we,website,websites,weights,what,when,wide,wild,win,with,without,words,work,world,write,yard,you,your,yours".split(','));
+const PREFIX=new Set();for(const w of WORDS)for(let i=1;i<=w.length;i++)PREFIX.add(w.slice(0,i));
+let TOPP=0.9;
+const PRESETS={calm:{temp:0.5,topp:0.9,dict:true},balanced:{temp:0.7,topp:0.9,dict:true},wild:{temp:1.0,topp:0.95,dict:false}};
+document.querySelectorAll('.preset').forEach(b=>b.onclick=()=>{
+ const p=PRESETS[b.dataset.preset];TOPP=p.topp;
+ $('temp').value=p.temp;$('tv').textContent=p.temp.toFixed(1);$('dict').checked=p.dict;
+ document.querySelectorAll('.preset').forEach(o=>{o.style.background='#2a3350';o.style.color='#f2ead8';});
+ b.style.background='#e8b64c';b.style.color='#1a1405';
+ if(!$('go').disabled)$('go').click();
+});
+function generate(seed,count,temp){
+ if(!seed)seed=' ';
+ const useDict=$('dict').checked;
+ let h=new Float32Array(M.H);
+ for(const c of seed.slice(0,-1)) if(c in M.stoi) h=step(M.stoi[c],h).hn;
+ let x=M.stoi[seed[seed.length-1]]??M.stoi[' '],out='',cur='';
+ for(let t=0;t<count;t++){
+  const s=step(x,h);h=s.hn;
+  const logits=Float64Array.from(s.logits);
+  if(useDict){
+   let any=false;const allow=new Array(logits.length).fill(false);
+   for(let v=0;v<logits.length;v++){const c=M.chars[v],cl=c.toLowerCase();
+    if(/[a-z']/.test(cl)){if(PREFIX.has(cur+cl))allow[v]=true;}
+    else if(' \n,.;'.includes(c)){if(cur===''||WORDS.has(cur))allow[v]=true;}
+    else allow[v]=true;
+    if(allow[v])any=true;}
+   if(any)for(let v=0;v<logits.length;v++)if(!allow[v])logits[v]=-1e9;
+  }
+  const mx=Math.max(...logits);let sum=0;const p=new Float64Array(logits.length);
+  for(let v=0;v<p.length;v++){p[v]=Math.exp((logits[v]-mx)/temp);sum+=p[v];}
+  for(let v=0;v<p.length;v++)p[v]/=sum;
+  // top-p (nucleus) sampling, tuned Dec 28 trials
+  const order=[...p.keys()].sort((a,b)=>p[b]-p[a]);let cum=0,keep=0;
+  while(keep<order.length&&cum<TOPP){cum+=p[order[keep]];keep++;}
+  let ksum=0;for(let i=0;i<keep;i++)ksum+=p[order[i]];
+  let u=Math.random()*ksum;x=order[keep-1];
+  for(let i=0;i<keep;i++){u-=p[order[i]];if(u<=0){x=order[i];break;}}
+  const c=M.chars[x];out+=c;
+  cur=/[a-z']/i.test(c)?cur+c.toLowerCase():'';
+ }
+ return out;
+}
+$('go').onclick=()=>{
+ const seed=$('seed').value||' ';
+ $('out').innerHTML='<span class="seed"></span><span></span>';
+ $('out').children[0].textContent=seed;
+ $('out').children[1].textContent=generate(seed,+$('len').value,+$('temp').value);
+};
+load().then(()=>$('go').click());
+</script></body></html>

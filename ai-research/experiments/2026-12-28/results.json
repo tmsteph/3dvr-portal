@@ -1,0 +1,42 @@
+{
+  "char_large": {
+    "params": 383739,
+    "vocab": 59,
+    "hidden": 320,
+    "data_chars": 1638040,
+    "steps": 700,
+    "train_seconds": 642.1,
+    "final_loss": 1.369,
+    "heldout_loss": 1.421,
+    "score": {
+      "real_word_rate": 0.8405,
+      "repeated_trigram_rate": 0.0093,
+      "unique_word_ratio": 0.3196,
+      "words": 1549
+    },
+    "samples": []
+  },
+  "word_level": {
+    "params": 1264668,
+    "vocab": 1500,
+    "hidden": 192,
+    "data_tokens": 705563,
+    "steps": 700,
+    "train_seconds": 405.2,
+    "final_loss": 3.278,
+    "heldout_loss": 3.395,
+    "score": {
+      "real_word_rate": 0.9523,
+      "repeated_trigram_rate": 0.0284,
+      "unique_word_ratio": 0.2323,
+      "words": 1343
+    },
+    "samples": [
+      "once upon a time, there was a little boy named timmy. timmy loved to play with his friends and <unk> on his face. endoftext once upon a time, there was a large <unk>. he was so happy and he felt better. he gave him a big box. the <unk> were very sad and said, there,",
+      "the little robot and <unk> <unk> with his mom. he had a wonderful all day. she <unk> the duck with it, but it didn't mind. he didn't want to <unk> it. he looked up and saw a big, <unk>, <unk>, <unk>, then, <unk> <unk> the <unk> <unk> <unk>! the little girl said",
+      "make and save a support layer for builders get a free page and show your work help each other get the next job you are not just a customer dream what you does not work, simpler words, longer road do the library, assemble your system small modules, each one does one thing well behind the scenes for an average",
+      "a free website and show your work help each other get the next job you are not live in audio and video, lights and sound the show goes on because hands are ready live event audio, video, crew pages connect routine steps with less manual work organize prospects and follow up outreach only with approval we label early proof honestly",
+      "the community site say what you do and hugged lily. endoftext once upon a time, there was a little girl named timmy. she loved to play with the trees and sat on inside. one day, the little girl was so happy that she loved to play in the park. she was very sad and she had"
+    ]
+  }
+}

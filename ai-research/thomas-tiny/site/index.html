@@ -1,0 +1,191 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thomas Tiny — ask about Thomas and 3DVR</title>
+<meta name="description" content="A tiny model plus knowledge base. Ask about Thomas Stephens and 3DVR, get general advice, or leave a message.">
+<meta name="robots" content="index,follow">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif;background:#10141f;color:#f2ead8}
+body{overflow-x:clip}main{width:100%;max-width:640px;margin:0 auto;padding:18px 14px 48px}
+h1{font-size:1.7rem;margin:.15em 0}.sub{color:#c9bfa5;line-height:1.55}
+.card{background:#1a2030;border:1px solid #333d55;border-radius:16px;padding:16px;margin:18px 0}
+label{display:block;font-family:system-ui,sans-serif;font-size:.9rem;margin:12px 0 6px;color:#c9bfa5}
+input[type=text],textarea{width:100%;font-size:1.05rem;padding:13px;border-radius:10px;border:1px solid #46536f;background:#0d1119;color:#fff;font-family:Georgia,serif}
+textarea{min-height:90px;resize:vertical}
+button{width:100%;padding:15px;font-size:1.1rem;border:0;border-radius:12px;background:#e8b64c;color:#1a1405;font-weight:700;cursor:pointer;margin-top:12px;min-height:52px}
+button:disabled{opacity:.5}
+.chips{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:8px;padding:10px 12px 2px;scrollbar-width:none;touch-action:pan-x pan-y;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}.chips::-webkit-scrollbar{display:none}.chip{flex:0 0 auto}
+.chip{width:auto;padding:10px 14px;font-size:.95rem;margin:0;background:#232c42;color:#f2ead8;border:1px solid #46536f;font-weight:400}
+#chat{display:flex;flex-direction:column;gap:10px;max-height:min(50dvh,480px);min-height:140px;overflow-y:auto;overscroll-behavior:auto;touch-action:pan-y;-webkit-overflow-scrolling:touch;padding:14px;background:#141a29}
+.chatcard{padding:0;overflow:hidden}
+.chathead{padding:12px 16px 10px;border-bottom:1px solid #333d55}
+.chathead h2{margin:0;font-size:1.15rem}
+.chathead p{margin:4px 0 0}
+.composer{display:flex;gap:8px;align-items:stretch;padding:10px 12px 12px;border-top:1px solid #333d55;background:#1a2030}
+.composer input{flex:1;min-width:0}
+.composer button{width:auto;margin:0;padding:13px 20px;flex:0 0 auto}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.msg{padding:12px 14px;border-radius:14px;line-height:1.55;max-width:92%}
+.me{align-self:flex-end;background:#2c3a5c}
+.bot{align-self:flex-start;background:#0d1119;border:1px solid #333d55}
+.voice{color:#e8b64c;font-style:italic}
+.src{font-family:system-ui,sans-serif;font-size:.8rem;color:#a99f88;margin-top:8px}
+.src a{color:#c9bfa5}
+.note{font-family:system-ui,sans-serif;font-size:.9rem;color:#a99f88;line-height:1.55}
+a{color:#e8b64c}.hp{position:absolute;left:-9999px;top:-9999px}
+</style></head><body><main>
+<p class="note">3DVR · built December 28, 2026</p>
+<h1>🌱 Thomas Tiny</h1>
+<p class="sub">Ask about Thomas and 3DVR, get a bit of general advice, or leave Thomas a message. <b>Honest label:</b> tiny model plus knowledge base, <b>not Thomas himself</b>. If it is not in the knowledge base, it will say so.</p>
+
+<div class="card chatcard" id="chatcard">
+<div class="chathead"><h2>💬 Conversation</h2><p class="note">Answers appear here, newest at the bottom. The box to ask stays right under the chat.</p></div>
+<div id="chat" aria-live="polite"><div class="msg bot">Hi, I'm Thomas Tiny. Ask me who Thomas is, what 3DVR offers, or tap a topic below. You can also leave Thomas a message further down this page.</div></div>
+<div class="chips">
+<button class="chip" data-q="Who is Thomas?">Who is Thomas?</button>
+<button class="chip" data-q="How do I get a free website?">Free website</button>
+<button class="chip" data-q="What does the subdomain cost?">Subdomain price</button>
+<button class="chip" data-q="Advice for starting a business">Starting something</button>
+<button class="chip" data-q="What is the month test?">Month test</button>
+<button class="chip" data-q="How do I contact Thomas?">Contact</button>
+</div>
+<div class="composer">
+<label class="sr" for="q">Your question</label>
+<input id="q" type="text" maxlength="200" autocomplete="off" enterkeyhint="send" placeholder="Ask about Thomas or 3DVR…">
+<button id="ask">Ask</button>
+</div>
+</div>
+<p class="note"><b>Full honest label:</b> this is a tiny model (347,871 parameters, trained in minutes on public writing) plus a knowledge base of cited public facts. It is <b>not Thomas himself</b>, and not Peter, Paul, or OpenClaw, the bigger assistants Thomas uses today. It cannot send email, check calendars, or move money. Answers come from the knowledge base; the tiny model adds a short line in Thomas's voice. When something is not in its dataset, it says so instead of making it up.</p>
+
+<div class="card">
+<h2 style="margin:.2em 0">Leave Thomas a message</h2>
+<p class="note">Goes to Thomas's assistant Peter, who passes real messages on. No spam, please. Max 1,000 characters.</p>
+<label for="mname">Your name</label>
+<input id="mname" type="text" maxlength="80" autocomplete="name">
+<label for="mcontact">Email or phone (optional, if you want a reply)</label>
+<input id="mcontact" type="text" maxlength="120" autocomplete="email">
+<label for="mbody">Message</label>
+<textarea id="mbody" maxlength="1000"></textarea>
+<input class="hp" id="mhp" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+<button id="send">Send message</button>
+<p class="note" id="mstatus"></p>
+</div>
+
+<div class="card">
+<h2 style="margin:.2em 0">Where this is going</h2>
+<p class="note">Today Thomas works with bigger assistants: Peter coordinates, OpenClaw/Thad executes on Thomas's own servers, Paul claims-checks. This page is the tiny end of that idea: a small model plus a knowledge base that can run entirely in your browser, and one day on your own hardware or a small rented server you control. Small atomic libraries, imported behind the scenes, like Python for personal AI. Offered to others later as a one-month test, with consent and sanitized data only.</p>
+<p class="note">Sibling experiment: <a href="https://poetry.3dvr.tech/">Tiny Poet</a> · Part of <a href="https://portal.3dvr.tech/">3DVR</a>, make and save money for everyone.</p>
+</div>
+</main>
+<script>
+let M=null,KB=[];
+const $=id=>document.getElementById(id);
+async function load(){
+ const j=await (await fetch('weights.json')).json();
+ const W={};
+ for(const k in j.weights){const w=j.weights[k];
+  const bin=atob(w.b64),a=new Float32Array(bin.length);
+  for(let i=0;i<bin.length;i++){let v=bin.charCodeAt(i);if(v>127)v-=256;a[i]=v*w.scale;}
+  W[k]=a;}
+ M={chars:j.chars,H:j.H,W,stoi:Object.fromEntries(j.chars.map((c,i)=>[c,i]))};
+ KB=(await (await fetch('kb.json')).json()).entries;
+}
+function step(x,h){
+ const{H,W}=M,V=M.chars.length;
+ const z=new Float32Array(H),r=new Float32Array(H),n=new Float32Array(H),hn=new Float32Array(H);
+ for(let j=0;j<H;j++){
+  let az=W.Wz[x*H+j]+W.bz[j],ar=W.Wr[x*H+j]+W.br[j];
+  for(let i=0;i<H;i++){az+=h[i]*W.Uz[i*H+j];ar+=h[i]*W.Ur[i*H+j];}
+  z[j]=1/(1+Math.exp(-az));r[j]=1/(1+Math.exp(-ar));}
+ for(let j=0;j<H;j++){
+  let an=W.Wh[x*H+j]+W.bh[j];
+  for(let i=0;i<H;i++)an+=r[i]*h[i]*W.Uh[i*H+j];
+  n[j]=Math.tanh(an);hn[j]=(1-z[j])*n[j]+z[j]*h[j];}
+ const logits=new Float32Array(V);
+ for(let v=0;v<V;v++){let s=W.by[v];for(let i=0;i<H;i++)s+=hn[i]*W.Wy[i*V+v];logits[v]=s;}
+ return{hn,logits};
+}
+function voiceLine(seed){
+ if(!M)return '';
+ seed=(seed||'make and save ').toLowerCase().slice(0,60);
+ if(!seed.endsWith(' '))seed+=' ';
+ let h=new Float32Array(M.H);
+ for(const c of seed.slice(0,-1)) if(c in M.stoi) h=step(M.stoi[c],h).hn;
+ let x=M.stoi[seed[seed.length-1]]??M.stoi[' '],out='';
+ for(let t=0;t<140;t++){
+  const s=step(x,h);h=s.hn;
+  const mx=Math.max(...s.logits);let sum=0;const p=new Float64Array(s.logits.length);
+  for(let v=0;v<p.length;v++){p[v]=Math.exp((s.logits[v]-mx)/0.55);sum+=p[v];}
+  let u=Math.random()*sum;x=0;
+  while(u>p[x]){u-=p[x];x++;}
+  const c=M.chars[x];
+  if(c==='\n'&&out.trim().length>25)break;
+  out+=c;
+ }
+ return out.trim();
+}
+const STOP=new Set('the a an and or of to in is are do does how what who can i you me my for on with get'.split(' '));
+function answer(q){
+ const words=(q.toLowerCase().match(/[a-z0-9]+/g)||[]).filter(w=>w.length>2&&!STOP.has(w));
+ const hits=KB.map(e=>{
+  const hay=(e.title+' '+(e.keywords||'')+' '+e.text).toLowerCase();
+  let s=0;for(const w of words){s+=(hay.split(w).length-1)*((e.keywords||'').includes(w)?3:1);}
+  return{e,s};}).filter(x=>x.s>=3).sort((a,b)=>b.s-a.s).slice(0,2);
+ const content=words.filter(w=>!['thomas','3dvr','tiny','stephens'].includes(w));
+ if(content.length&&!hits.some(x=>content.some(w=>(x.e.title+' '+(x.e.keywords||'')+' '+x.e.text).toLowerCase().includes(w))))return [];
+ return hits;
+}
+function scrollChat(){
+ const c=$('chat');
+ requestAnimationFrame(()=>{c.scrollTop=c.scrollHeight;});setTimeout(()=>{c.scrollTop=c.scrollHeight;},80);
+}
+function addMsg(text,cls,extra){
+ const d=document.createElement('div');d.className='msg '+cls;
+ const p=document.createElement('div');p.textContent=text;d.appendChild(p);
+ if(extra)d.appendChild(extra);
+ $('chat').appendChild(d);scrollChat();
+ return d;
+}
+function ask(q){
+ q=(q||'').trim();if(!q)return;
+ addMsg(q,'me');$('q').value='';
+ const thinking=addMsg('Checking my knowledge base…','bot');
+ setTimeout(()=>{thinking.remove();answerNow(q);},60);
+}
+function answerNow(q){
+ const hits=answer(q);
+ if(!hits.length){
+  addMsg("I don't have a fact for that in my little knowledge base. Try asking about Thomas, the free website, the $5 subdomain, community, or contact. Or leave Thomas a message below.",'bot');
+  return;
+ }
+ const main=hits[0].e;
+ const extra=document.createElement('div');
+ const v=voiceLine(main.title.toLowerCase());
+ if(v){const vp=document.createElement('div');vp.className='voice';vp.textContent='Tiny voice: '+v;extra.appendChild(vp);}
+ const src=document.createElement('div');src.className='src';
+ src.innerHTML='Source: ';const a=document.createElement('a');a.href=main.source;a.textContent=main.source;src.appendChild(a);
+ extra.appendChild(src);
+ addMsg(main.text,'bot',extra);
+ if(hits[1]&&hits[1].s>=hits[0].s*0.6){
+  const e2=hits[1].e;const ex2=document.createElement('div');ex2.className='src';
+  ex2.innerHTML='Related: ';const a2=document.createElement('a');a2.href=e2.source;a2.textContent=e2.title;ex2.appendChild(a2);
+  addMsg(e2.text,'bot',ex2);
+ }
+}
+$('ask').onclick=()=>ask($('q').value);
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')ask($('q').value);});
+document.querySelectorAll('.chip').forEach(b=>b.onclick=()=>ask(b.dataset.q));
+$('send').onclick=async()=>{
+ const body=$('mbody').value.trim();
+ if(!body){$('mstatus').textContent='Write a message first.';return;}
+ $('send').disabled=true;$('mstatus').textContent='Sending…';
+ try{
+  const r=await fetch('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({name:$('mname').value.trim(),contact:$('mcontact').value.trim(),message:body,website:$('mhp').value})});
+  const j=await r.json().catch(()=>({}));
+  if(r.ok&&j.ok){$('mstatus').textContent='Message received. Peter will pass it to Thomas. Thank you.';$('mbody').value='';}
+  else $('mstatus').textContent=j.error||'Could not send. Email 3dvrtech@gmail.com instead.';
+ }catch(e){$('mstatus').textContent='Could not send. Email 3dvrtech@gmail.com instead.';}
+ $('send').disabled=false;
+};
+load();
+</script></body></html>
