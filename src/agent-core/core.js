@@ -1,6 +1,6 @@
-// 3DVR Core: Thomas's own agent engine for Helm. A conversation turn goes
-// to DeepInfra's OpenAI-compatible API (DeepSeek V4.1 Flash, thinking
-// disabled) and the reply comes back in the Helm result shape
+// 3DVR Core: Thomas's own agent engine for Helm. It uses DeepInfra by
+// default or an explicitly configured loopback OpenAI-compatible local model.
+// The reply comes back in the Helm result shape
 // ({ ok, reply, engine, session }). The DeepInfra key is never configured
 // here: it is resolved at runtime through the secrets broker (alias
 // deepinfra.api) and held only in process memory.
@@ -27,6 +27,24 @@ export const CORE_ENGINE_LABEL = '3DVR Core';
 export const DEFAULT_CORE_MODEL = 'deepseek-ai/DeepSeek-V4.1-Flash-1017';
 export const DEFAULT_CORE_API_URL = 'https://api.deepinfra.com/v1/openai/chat/completions';
 export const CORE_KEY_ALIAS = 'deepinfra.api';
+export const LOCAL_CORE_API_URL = 'http://127.0.0.1:11434/v1/chat/completions';
+
+// Only the server operator selects this mode. A turn cannot override it.
+export function coreRoute(config = process.env) {
+  const provider = config.THREEDVR_CORE_PROVIDER || 'deepinfra';
+  if (provider === 'deepinfra') return { provider, label: 'DeepInfra', model: coreModel(config), apiUrl: config.THREEDVR_CORE_API_URL || DEFAULT_CORE_API_URL };
+  if (provider !== 'local') throw new Error('Unsupported 3DVR Core provider.');
+  const model = config.THREEDVR_CORE_MODEL;
+  if (typeof model !== 'string' || !model.trim()) throw new Error('Local mode requires THREEDVR_CORE_MODEL.');
+  let endpoint;
+  try { endpoint = new URL(config.THREEDVR_CORE_API_URL || LOCAL_CORE_API_URL); } catch { throw new Error('Invalid local inference endpoint.'); }
+  if (endpoint.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(endpoint.hostname)
+      || !endpoint.port || endpoint.username || endpoint.password || endpoint.search || endpoint.hash
+      || endpoint.pathname !== '/v1/chat/completions') {
+    throw new Error('Local inference must use a loopback HTTP /v1/chat/completions endpoint with an explicit port.');
+  }
+  return { provider, label: 'Local model', model: model.trim(), apiUrl: endpoint.href, modelsUrl: new URL('/v1/models', endpoint).href };
+}
 
 const HISTORY_LIMIT = 40;
 const KEY_CACHE_MS = 5 * 60 * 1000;
@@ -46,13 +64,13 @@ function validHistory(entries) {
     && typeof entry.content === 'string' && entry.content.length > 0);
 }
 
-function providerError(status, bodyText) {
+function providerError(status, bodyText, label) {
   try {
     const parsed = JSON.parse(bodyText);
     const message = parsed?.error?.message || parsed?.error;
-    if (typeof message === 'string' && message) return `DeepInfra error ${status}: ${message.slice(0, 200)}`;
+    if (typeof message === 'string' && message) return `${label} error ${status}: ${message.slice(0, 200)}`;
   } catch {}
-  return `DeepInfra error ${status}.`;
+  return `${label} error ${status}.`;
 }
 
 export function createAgentCore(options = {}) {
@@ -62,8 +80,11 @@ export function createAgentCore(options = {}) {
   const resolveSecret = options.resolveSecret || (alias => resolveBrokerSecret(alias, { config }));
   const now = options.now || Date.now;
   const log = options.log || (line => console.log(line));
-  const model = coreModel(config);
-  const apiUrl = config.THREEDVR_CORE_API_URL || DEFAULT_CORE_API_URL;
+  let route;
+  let configError;
+  try { route = coreRoute(config); } catch (error) { configError = error.message; }
+  const { provider, label, model, apiUrl, modelsUrl } = route || {};
+  const local = provider === 'local';
   const timeoutMs = Number.parseInt(config.THREEDVR_CORE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS;
 
   let keyCache = null;
@@ -87,7 +108,7 @@ export function createAgentCore(options = {}) {
   }
 
   function historyPath(session) {
-    return join(stateDir, 'core-history', `${digest(`core|${session}`)}.json`);
+    return join(stateDir, 'core-history', `${digest(local ? `core-local|${session}` : `core|${session}`)}.json`);
   }
 
   async function loadHistory(session) {
@@ -112,6 +133,7 @@ export function createAgentCore(options = {}) {
       at: new Date(now()).toISOString(),
       session: session ? digest(session).slice(0, 16) : null,
       model,
+      provider,
       promptTokens: usage?.prompt_tokens ?? null,
       completionTokens: usage?.completion_tokens ?? null,
       totalTokens: usage?.total_tokens ?? null,
@@ -127,9 +149,22 @@ export function createAgentCore(options = {}) {
     return entry;
   }
 
-  // Connection check for Helm's status action: proves the whole key path
-  // (token file, broker, policy) without spending a model call.
+  // Local health checks only fetch model inventory. No chat prompts or
+  // provider credentials leave the process; a failed local model stays local.
+  // Remote health preserves the existing broker-key check without inference.
   async function status() {
+    if (configError) return { ok: false, engine: CORE_ENGINE_LABEL, error: configError };
+    if (local) {
+      try {
+        const response = await fetchImpl(modelsUrl, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+        if (!response.ok) throw new Error(`model inventory returned HTTP ${response.status}`);
+        const data = JSON.parse(await response.text());
+        if (!Array.isArray(data?.data) || !data.data.some(entry => entry?.id === model)) throw new Error('configured model is not listed');
+        return { ok: true, engine: CORE_ENGINE_LABEL, model, provider };
+      } catch (error) {
+        return { ok: false, engine: CORE_ENGINE_LABEL, model, provider, error: `Local model is unavailable: ${error.message}` };
+      }
+    }
     try {
       await getKey();
       return { ok: true, engine: CORE_ENGINE_LABEL, model };
@@ -139,9 +174,10 @@ export function createAgentCore(options = {}) {
   }
 
   async function run(request, runOptions = {}) {
+    if (configError) return { ok: false, error: configError };
     let apiKey;
     try {
-      apiKey = await getKey();
+      if (!local) apiKey = await getKey();
     } catch (error) {
       return { ok: false, error: `3DVR Core could not resolve its DeepInfra key from the secrets broker: ${error.message}` };
     }
@@ -155,25 +191,26 @@ export function createAgentCore(options = {}) {
     try {
       response = await fetchImpl(apiUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, messages, thinking: { type: 'disabled' } }),
+        headers: local ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(local ? { model, messages } : { model, messages, thinking: { type: 'disabled' } }),
+        ...(local ? { redirect: 'error' } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       const reason = error?.name === 'TimeoutError' ? `no answer within ${Math.round(timeoutMs / 1000)}s` : error.message;
-      return { ok: false, error: `3DVR Core could not reach DeepInfra: ${reason}` };
+      return { ok: false, error: `3DVR Core could not reach ${label}: ${reason}` };
     }
     const bodyText = await response.text();
     if (!response.ok) {
-      return { ok: false, error: `3DVR Core could not answer: ${providerError(response.status, bodyText)}` };
+      return { ok: false, error: `3DVR Core could not answer: ${providerError(response.status, bodyText, label)}` };
     }
     let data;
     try { data = JSON.parse(bodyText); } catch {
-      return { ok: false, error: '3DVR Core received an unreadable reply from DeepInfra.' };
+      return { ok: false, error: `3DVR Core received an unreadable reply from ${label}.` };
     }
     const reply = data?.choices?.[0]?.message?.content;
     if (typeof reply !== 'string' || !reply.trim()) {
-      return { ok: false, error: '3DVR Core received an empty reply from DeepInfra.' };
+      return { ok: false, error: `3DVR Core received an empty reply from ${label}.` };
     }
     const usage = await meter(request.session, data.usage);
     await saveHistory(request.session, [...history,
