@@ -23,3 +23,19 @@ test('slug, escape, disclaimer, hold, collision', () => {
   assert.equal(again.slug, a.slug); assert.equal(again.existing, true);
   assert.equal(readFreeSite('../etc', { dir }), null);
 });
+
+test('wall-of-text offer renders structured: chips, contact, link buttons', () => {
+  const html = renderFreeSite({ slug: 'abm', name: 'ABM Chartered Accountants', verified: false,
+    offer: 'London accounting firm in Canary Wharf specialising in accounting, bookkeeping, payroll, VAT and tax planning for startups and SMEs. Suite 3G/H, 10 Tiller Rd, London E14 8PX, UK. Phone 020 7515 7080. Mon-Fri 10am-6pm. Contact: Dennis Wright, Accountant. Website: https://example.com/ Bookkeeping: https://example.com/services/bookkeeping/' });
+  assert.match(html, /class="chips"/);
+  assert.match(html, /<li>Bookkeeping<\/li>/);
+  assert.match(html, /href="tel:02075157080"/);
+  assert.match(html, />Website<\/a>/);
+  assert.match(html, />Bookkeeping<\/a>/);
+  assert.match(html, /Dennis Wright, Accountant/);
+  assert.doesNotMatch(html, />https:\/\/example\.com/); // no raw URL wall
+  const evil = renderFreeSite({ slug: 'y', name: 'Y', verified: false,
+    offer: 'Hi <img src=x onerror=alert(1)> javascript:alert(1) https://ok.example/a' });
+  assert.doesNotMatch(evil, /<img/);
+  assert.doesNotMatch(evil, /href="javascript:/);
+});
