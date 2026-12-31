@@ -135,7 +135,8 @@ test('self improve routes an approved developer to one bounded Forge task even w
     assert.equal(result.action.repo, 'portal');
     assert.match(result.action.text, /one reproducible weakness/i);
     assert.match(result.action.text, /regression test/i);
-    assert.match(result.action.text, /no merge, publish, deploy, spend/i);
+    assert.match(result.action.text, /Only local source edits and local tests/i);
+    assert.match(result.action.text, /all other actions are out of scope/i);
     assert.match(result.reply, /not verified yet/i);
   }
 });

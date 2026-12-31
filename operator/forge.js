@@ -757,14 +757,14 @@ export async function saveCodeSuggestion(action = {}) {
   };
 }
 
-export async function queueCodeChange(action = {}) {
-  const context = await getGunContext();
-  if (!context) throw new Error('3DVR Forge is unavailable in this browser.');
+export function buildForgeCodeRequest(action = {}) {
   const repo = normalizeRepo(action.repo);
   const requestedChange = normalizeText(action.text);
   if (!requestedChange) throw new Error('A code change request is required.');
   const githubWriteRequested = GITHUB_WRITE_PATTERN.test(requestedChange);
-  const id = makeId('operator-task');
+  if (action.localOnly === true && githubWriteRequested) {
+    throw new Error('A local-only Forge task cannot request GitHub writes.');
+  }
   const task = [
     `Operator code request: ${requestedChange}`,
     'Make the smallest useful change in the working repository and run focused tests.',
@@ -774,6 +774,14 @@ export async function queueCodeChange(action = {}) {
       ? 'The signed request includes GitHub write intent. Preserve exactly the requested repository workflow.'
       : 'Keep repository changes local for review unless the signed request explicitly authorized a GitHub write.'
   ].join(' ');
+  return { repo, task, githubWriteRequested };
+}
+
+export async function queueCodeChange(action = {}) {
+  const context = await getGunContext();
+  if (!context) throw new Error('3DVR Forge is unavailable in this browser.');
+  const { repo, task, githubWriteRequested } = buildForgeCodeRequest(action);
+  const id = makeId('operator-task');
   const proof = await signedPortalProof('operator-forge-task', 'queue-code-change', {
     taskId: id,
     repo,

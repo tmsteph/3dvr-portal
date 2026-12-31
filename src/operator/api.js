@@ -352,7 +352,7 @@ export function buildOperatorRequest({ prompt, images = [], history = [], portal
         'For create_note fill title and text. For create_checklist fill title and put one checklist item per line in text. For save_link fill title, optional text, and an absolute http or https URL. For add_lead fill business and location. For open_app use only an exact relative URL from the verified Portal app directory above.',
         'For delegate_task fill title and text. Use it for safe research, analysis, drafting, inspection, or bounded internal work that needs a worker and is not covered by a more specific native action. Do not use delegate_task for sending messages, payments, credentials/account changes, deploy/release, deletion, or other external writes; use none and explain the required protected capability or approval instead.',
         'For server_control, use only when the user explicitly asks to inspect or control their 3DVR servers. Fill server with ovh, hetzner, or digitalocean. Fill operation with health, service_status, or service_restart. For health leave service empty. service_status and service_restart currently apply only to OVH and only these allowlisted services: 3dvr-personal-mcp.service, 3dvr-secrets-broker.service, 3dvr-self-host-portal.service, openbao.service. Use service_restart only when developer access says role=owner and the user explicitly requested that restart or a repair that clearly requires it. Never turn deploys, arbitrary shell commands, credential changes, account changes, or destructive actions into server_control.',
-        `For the exact command self improve or self-improve, do not brainstorm new features or announce a completed fix. ${SELF_IMPROVE_SCOPE} With verified developer access route through request_code_change; signed-in members without approval use suggest_code_change.`,
+        `For the exact command self improve or self-improve, do not brainstorm new features or announce a completed fix. ${SELF_IMPROVE_SCOPE} No merge, publish, deploy, spend, external actions or privilege changes. With verified developer access route through request_code_change; signed-in members without approval use suggest_code_change.`,
         'For code actions fill title, text, and repo. Use repo=portal for Portal and apps in the portal monorepo. Use repo=agent only when the request is specifically about the 3DVR agent package. Preserve explicit GitHub intent such as create branch, commit, push, open a pull request, or merge in the action text.',
         developerApproved
           ? ownerGithubApproved
@@ -400,7 +400,7 @@ export function normalizeOperatorResult(value = {}) {
 }
 
 const SELF_IMPROVE_COMMAND = /^self[ -]improve[.!]?$/i;
-const SELF_IMPROVE_SCOPE = 'Inspect recent Operator failure evidence and select one reproducible weakness. Add a regression test first, then make one minimal local fix and compare baseline and candidate. Stop if no reproducible failure or authorization is available. Record evidence and cost; no merge, publish, deploy, spend, external actions or privilege changes.';
+const SELF_IMPROVE_SCOPE = 'Inspect recent Operator failure evidence and select one reproducible weakness. Add a regression test first, then make one minimal local fix and compare baseline and candidate. Stop if no reproducible failure or authorization is available. Record evidence and cost. Only local source edits and local tests using existing resources are authorized; all other actions are out of scope.';
 
 const CODE_EDIT_INTENT_PATTERN = /\b(?:fix|edit|update|change|modify|improve|refactor|implement|add|remove|rename|rewrite|build|create|make)\b/i;
 const CODE_EDIT_TARGET_PATTERN = /(?:\b(?:code|repo|repository|source|file)\b|(?:^|\s)(?:[a-z0-9._-]+\/)+[a-z0-9._-]+|\b[a-z0-9._-]+\.(?:js|mjs|cjs|ts|tsx|jsx|html|css|json|md|sh|py|yml|yaml|txt)\b)/i;
@@ -423,6 +423,7 @@ export function reconcileOperatorCodeAction(result = {}, developerAccess = {}, p
     result.action = {
       type: approved ? 'request_code_change' : 'suggest_code_change',
       title: 'One bounded Operator reliability improvement',
+      localOnly: true,
       text: SELF_IMPROVE_SCOPE,
       business: '', location: '', url: '', repo: 'portal'
     };
