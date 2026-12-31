@@ -513,6 +513,123 @@ if (sceneFilters) {
 const goldenHour = [
   {
     kind: 'photo',
+    id: 'gh-dec31-trio-golden',
+    title: 'Golden trio, New Year\u2019s Eve',
+    mode: 'Sun',
+    image: 'assets/golden-hour/trio-golden-hour-dec31.webp',
+    alt: 'Kayla, 3DVR Girl with blue streaks, and Muse with purple highlights together in golden-hour light',
+    copy: 'The core trio in late sun: Kayla, 3DVR Girl, and Muse, closing out the year together.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-rave-night',
+    title: 'Rave night out',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-rave-night-dec31.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse in neon club outfits under rave lasers',
+    copy: 'Neon, lasers, and the trio out past bedtime.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-rave-dancing',
+    title: 'Arms up, confetti down',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-rave-dancing-dec31.webp',
+    alt: 'The trio dancing with arms raised as confetti falls at a rave',
+    copy: 'Dancing like the drop already happened.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-rave-selfie',
+    title: 'Rave selfie',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-rave-selfie-dec31.webp',
+    alt: 'Close selfie of Kayla, 3DVR Girl, and Muse flashing peace signs at a rave',
+    copy: 'Peace signs and club lights, close enough to hear the bass.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-rave-strut',
+    title: 'The strut',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-rave-strut-dec31.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse strutting confidently toward the camera on a night out',
+    copy: 'Three abreast, walking in like they own the night.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-kayla-forest',
+    title: 'Kayla, forest trail',
+    mode: 'Sun',
+    image: 'assets/golden-hour/kayla-forest-trail-dec31.webp',
+    alt: 'Kayla on a forest trail in golden-hour light with her field guide',
+    copy: 'Field guide in hand, trail ahead: Kayla in her element.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-3dvr-rooftop',
+    title: 'Rooftop sunset',
+    mode: 'Sun',
+    image: 'assets/golden-hour/3dvr-girl-rooftop-sunset-dec31.webp',
+    alt: '3DVR Girl with blue streaks on a city rooftop at sunset',
+    copy: 'City below, sky going gold: her rooftop hour.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-muse-studio',
+    title: 'Muse, art studio',
+    mode: 'Sun',
+    image: 'assets/golden-hour/muse-art-studio-dec31.webp',
+    alt: 'Muse with purple highlights in a colorful art studio',
+    copy: 'Paint, color, and purple highlights: Muse at work.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-cafe-duo',
+    title: 'Cafe patio',
+    mode: 'Sun',
+    image: 'assets/golden-hour/kayla-3dvr-cafe-dec31.webp',
+    alt: 'Kayla and 3DVR Girl together on a sunny cafe patio',
+    copy: 'Kayla and 3DVR Girl, sun on the patio, nowhere to rush.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-neon-duo',
+    title: 'Neon pair',
+    mode: 'Festival',
+    image: 'assets/golden-hour/muse-3dvr-neon-club-dec31.webp',
+    alt: 'Muse and 3DVR Girl in neon club light on a night out',
+    copy: 'Muse and 3DVR Girl under the neon.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-boardwalk-trio',
+    title: 'Beach boardwalk',
+    mode: 'Water',
+    image: 'assets/golden-hour/trio-beach-boardwalk-dec31.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse in summer dresses on a beach boardwalk',
+    copy: 'Summer dresses on the boardwalk, ocean doing its thing.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-rooftop-party',
+    title: 'Rooftop party',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-rooftop-party-dec31.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse with two guys at a rooftop party at dusk',
+    copy: 'The trio plus company, rooftop at dusk.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31-festival-crew',
+    title: 'Festival crew',
+    mode: 'Festival',
+    image: 'assets/golden-hour/kayla-muse-festival-dec31.webp',
+    alt: 'Kayla and Muse with a guy at an outdoor music festival near the AV stage',
+    copy: 'Kayla, Muse, and crew by the stage: festival logic.'
+  },
+  {
+    kind: 'photo',
     id: 'gh-pool-duo',
     title: 'Pool rules',
     mode: 'Water',
