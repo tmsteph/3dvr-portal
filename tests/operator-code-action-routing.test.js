@@ -127,3 +127,47 @@ test('guests are not upgraded to a suggestion by the deterministic route', () =>
   }, { approved: false, authenticated: false, role: 'guest' }, 'Create a file called a.txt');
   assert.equal(result.action.type, 'none');
 });
+
+test('self improve routes an approved developer to one bounded Forge task even when the model chooses none', () => {
+  for (const prompt of ['self improve', 'self-improve', 'Self improve!']) {
+    const result = reconcileOperatorCodeAction({ reply: 'Some ideas', action: { type: 'none' } }, { approved: true, authenticated: true }, prompt);
+    assert.equal(result.action.type, 'request_code_change');
+    assert.equal(result.action.repo, 'portal');
+    assert.match(result.action.text, /one reproducible weakness/i);
+    assert.match(result.action.text, /regression test/i);
+    assert.match(result.action.text, /no merge, publish, deploy, spend/i);
+    assert.match(result.reply, /not verified yet/i);
+  }
+});
+
+test('self improve is a suggestion for signed-in members and no action for guests', () => {
+  const fresh = () => ({ reply: 'Fixed it!', action: { type: 'none' } });
+  const member = reconcileOperatorCodeAction(fresh(), { approved: false, authenticated: true }, 'self improve');
+  const guest = reconcileOperatorCodeAction(fresh(), { approved: false, authenticated: false }, 'self improve');
+  assert.equal(member.action.type, 'suggest_code_change');
+  assert.match(member.reply, /not a running task/);
+  assert.equal(guest.action.type, 'none');
+  assert.doesNotMatch(guest.reply, /Fixed it!/);
+});
+
+test('the exact self improve command cannot carry a model-selected unrelated action', () => {
+  const result = reconcileOperatorCodeAction({ reply: 'Restarting now', action: { type: 'server_control', server: 'ovh', operation: 'service_restart', service: 'openbao.service' } }, { approved: true, authenticated: true }, 'self improve');
+  assert.equal(result.action.type, 'request_code_change');
+  assert.equal(result.action.repo, 'portal');
+  assert.equal(result.action.server, undefined);
+  assert.doesNotMatch(result.reply, /Restarting now/);
+});
+
+test('discussion of self-improvement is not an execution command', () => {
+  for (const prompt of ['What is self-improvement?', 'Explain self improve', 'Do not self improve']) {
+    const result = reconcileOperatorCodeAction({ reply: 'Explanation', action: { type: 'none' } }, { approved: true, authenticated: true }, prompt);
+    assert.equal(result.action.type, 'none');
+  }
+});
+
+test('Operator request explains the bounded self-improvement path without adding authority', () => {
+  const request = buildOperatorRequest({ prompt: 'self improve', developerAccess: { authenticated: true, approved: true, role: 'owner' } });
+  assert.match(request.instructions, /self improve/i);
+  assert.match(request.instructions, /one reproducible weakness/i);
+  assert.match(request.instructions, /no merge, publish, deploy, spend/i);
+});
