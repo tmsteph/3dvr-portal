@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How we test an AI agent that improves its own software | 3DVR</title>
+<meta name="description" content="A field note from Operator: bounded tasks, explicit permissions, failing tests, and retry-safe execution receipts.">
+<link rel="canonical" href="https://portal.3dvr.tech/blog/operator-self-improvement.html">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body><div class="wrap">
+<header class="top"><a class="brand" href="../"><span class="mark">3D</span><span>3DVR</span></a><nav><a class="pill" href="./">Field guide</a></nav></header>
+<main><article class="article">
+<div class="eyebrow">AI engineering · Field note · December 31, 2026</div>
+<h1>How we test an AI agent that improves its own software</h1>
+<p class="dek">A bounded self-improvement experiment revealed two bugs that prompt changes alone couldn't fix.</p>
+<p>At <a href="https://3dvr.tech/">3DVR</a>, we want AI assistants to handle more of the work behind our software, without creating more work for the humans who use it. That means making self-improvement a repeatable engineering process, not asking a large language model (LLM) to rewrite itself and hoping for the best.</p>
+<p>One small experiment with our Operator assistant illustrates the difference. We gave it a <code>self improve</code> command and defined what a successful response should actually do: select one local software-reliability task, start with a failing test, and produce a bounded candidate change.</p>
+<h2>The model proposes; the software enforces</h2>
+<p>The command is useful even if the model returns no action or suggests an unrelated action. But it cannot create its own permission. In the implementation, verified developers route a local task to the Forge coding worker, signed-in members can suggest improvements, and guests trigger no action. The regular publishing workflow remains separate.</p>
+<p>That separation became especially important when we tested the handoff from Operator's browser interface to its worker.</p>
+<h2>Two bugs we caught at the boundaries</h2>
+<p>First, safety wording in the task matched the browser's GitHub-intent detector and incorrectly marked a local-only improvement as a request for a GitHub write. After correcting the wording, another test caught a second issue: automatic commit-and-push preparation for the owner added GitHub write intent back into the same request.</p>
+<p>Both bugs came from the application around the model. Changing the prompt wasn't enough. The fix explicitly marks this task local-only, preserves that restriction when constructing the browser request, and rejects contradictory GitHub-write wording. It leaves the normal owner publishing workflow and worker admission rules intact.</p>
+<h2>What we actually verified</h2>
+<ul>
+<li><strong>67 of 67</strong> focused tests passed for the final candidate, using pinned dependencies.</li>
+<li>Operator's <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/52984513780">portal end-to-end workflow</a> and <a href="https://github.com/tmsteph/3dvr-portal/actions/runs/52984513661">Playwright checks</a> passed on the final candidate.</li>
+<li>A synthetic integration harness exercised actual action preparation, request construction, worker admission and exact-ID task pickup. Its tiny regression failed before the candidate fix and passed afterward.</li>
+<li>The harness checked the saved completion receipt and replayed an outdated queued record through a fresh relay view. The executor ran once, not twice.</li>
+</ul>
+<p>These are useful results, but they have a boundary: the integration harness used simulated verification, a fake relay and a deterministic local executor. As of December 31, 2026, we had not verified the real signed worker, live relay, an actual model-driven task or the deployed interface. The Vercel preview workflow was skipped, and the change remained an unmerged draft.</p>
+<h2>A pattern worth reusing</h2>
+<p>If you're building agents that work on your systems, start small:</p>
+<ol>
+<li>Define one task with a clear stopping point and limited authority.</li>
+<li>Reproduce the problem in a failing test.</li>
+<li>Give the agent only the tools needed to produce a candidate.</li>
+<li>Verify the change independently, including the permissions and the handoff between components.</li>
+<li>Save an execution receipt and test retries for duplicate side effects.</li>
+<li>Review the evidence before merging or deploying.</li>
+</ol>
+<p>This is what we mean by improving an agent: an LLM can help choose work and implement fixes, while reproducible tests and explicit permissions decide what the system is allowed to do. We still have a long way to go, but a reliable, inspectable loop is more valuable than another impressive demo.</p>
+<p><strong>Source:</strong> <a href="https://github.com/tmsteph/3dvr-portal/pull/4290">3dvr-portal pull request #4290</a>, candidate <code>a3b72a9</code>. The test counts and synthetic-harness limitations are documented in the PR. The final-head workflow results were checked on December 31.</p>
+<p><a class="back" href="./">← Back to the field guide</a></p>
+</article></main>
+<footer class="footer"><a href="https://3dvr.tech/">3DVR</a> helps people turn skills into useful work and more portable lives. <a href="../">Back to the portal</a>.</footer>
+</div></body></html>
