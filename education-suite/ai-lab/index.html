@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Learn Python, JavaScript and transformers by building useful local-first agents.">
+  <title>Data Science &amp; AI Lab | 3DVR Education</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to course</a>
+  <header><nav aria-label="Education navigation"><a href="/">3DVR Portal</a><a href="/education-suite/">Education Suite</a><a href="/cs-build-lab/">CS Build Lab</a></nav></header>
+  <main id="main">
+    <section class="hero">
+      <span class="eyebrow">Education / Data science + AI</span>
+      <h1>Build useful AI, from the ground up.</h1>
+      <p>Start with Python, JavaScript and transformers. Then use tools and agents to finish real projects, train models on new tasks and measure what works. No paid API or GPU is required for the core path.</p>
+      <a class="primary" href="#lesson-1">Start Lesson 1</a>
+    </section>
+    <section id="lesson-1" class="card">
+      <span class="eyebrow">Lesson 1 · Ready · 45–60 minutes</span>
+      <h2>What is our data telling us?</h2>
+      <p>Six <strong>fictional</strong> freelance jobs show how billed revenue differs from money received. Use Python's built-in CSV and statistics libraries, then test the results.</p>
+      <p><a href="./lesson01.py" download>Download lesson01.py</a> and run <code>python3 lesson01.py</code>. Or copy the code into a Python notebook. The script needs no external packages or files.</p>
+      <details><summary>Read or copy the full Python lesson</summary><pre><code>import csv
+from collections import defaultdict
+from io import StringIO
+from statistics import median
+
+DATA = """job,category,hours,revenue,status
+A,audio,3,120,paid
+B,video,5,250,pending
+C,audio,4,200,paid
+D,setup,2,80,pending
+E,audio,6,360,paid
+F,video,4,180,paid
+"""
+
+def analyze(source):
+    rows = list(csv.DictReader(StringIO(source)))
+    totals = defaultdict(int)
+    hours = []
+    paid = pending = 0
+    for row in rows:
+        h = int(row["hours"])
+        revenue = int(row["revenue"])
+        status = row["status"]
+        if h &lt;= 0 or revenue &lt; 0 or status not in ("paid", "pending"):
+            raise ValueError("Invalid hours, revenue or status")
+        hours.append(h)
+        totals[row["category"]] += revenue
+        if status == "paid":
+            paid += revenue
+        else:
+            pending += revenue
+    if not hours:
+        raise ValueError("No jobs to analyze")
+    return {
+        "jobs": len(rows),
+        "hours": sum(hours),
+        "median_hours": median(hours),
+        "billed": paid + pending,
+        "paid": paid,
+        "pending": pending,
+        "revenue_per_hour": round((paid + pending) / sum(hours), 2),
+        "by_category": dict(sorted(totals.items())),
+    }
+
+result = analyze(DATA)
+for key, value in result.items():
+    print(f"{key}: {value}")
+
+assert result["jobs"] == 6
+assert result["hours"] == 24
+assert result["billed"] == 1190
+assert result["paid"] == 860
+assert result["pending"] == 330
+assert result["revenue_per_hour"] == 49.58
+assert result["median_hours"] == 4
+assert result["by_category"] == {"audio": 680, "setup": 80, "video": 430}
+assert result["paid"] + result["pending"] == result["billed"]
+print("9 acceptance checks passed")
+</code></pre></details>
+      <h3>Try the same dataset in your browser</h3>
+      <p>Toggle whether job B was paid, then recalculate. This browser demonstration uses JavaScript (not Python). Predict the totals before running it.</p>
+      <label class="checkbox"><input type="checkbox" id="paid-b"> Job B has been paid</label>
+      <button id="calculate" type="button">Calculate totals</button>
+      <p id="result" class="result" role="status" aria-live="polite">No calculation yet.</p>
+      <details><summary>Expected baseline and exercise answers</summary>
+        <ul><li>6 jobs, 24 hours, median shift 4 hours.</li><li>$1,190 billed; $860 paid; $330 pending; $49.58 billed per hour.</li><li>With job B marked paid: $1,110 paid, $80 pending; billed total stays $1,190.</li><li>Add a 1-hour $60 paid setup job to the original Python data: 7 jobs, 25 hours, $1,250 billed, $920 paid, $330 pending, $50 billed/hour.</li><li>Insert a zero-hour row: the Python program should reject it.</li></ul>
+      </details>
+      <p class="note">Billed dollars / total hours is not take-home income. These are invented numbers, not a financial tracking system.</p>
+    </section>
+    <section id="roadmap" class="card">
+      <span class="eyebrow">Learning roadmap · Modules 2–16 planned</span>
+      <h2>Learn by shipping</h2>
+      <ol class="roadmap">
+        <li><strong>Python for getting things done</strong> — CSV, types, functions, loops and tests. <strong>Ship:</strong> an offline freelance job summary with billed vs received revenue, validated inputs and nine assertions (Lesson 1, below).</li>
+        <li><strong>JavaScript for interfaces and automation</strong> — functions, arrays, objects, promises, JSON, DOM and fetch (with local mocks). <strong>Ship:</strong> a browser-based job dashboard consuming the Python report, with no cloud service; verify amounts, empty/error states and mobile layout.</li>
+        <li><strong>Transformers from first principles</strong> — tokenization, embeddings, attention, position, prediction and sampling; visualize a small attention calculation and understand the distinction between training and inference. <strong>Ship:</strong> a tiny tokenizer and next-token inference demonstration with deterministic tests.</li>
+        <li><strong>Train your first tiny transformer</strong> — use a tiny original corpus for next-character or next-token prediction; split train/test by document, train on CPU and report held-out loss against a frequency baseline. <strong>Ship:</strong> a saved checkpoint, reproducible training command, loss plot and limitations. Avoid claiming the toy model is a capable general assistant.</li>
+        <li><strong>Use agents immediately</strong> — give a model or deterministic mock a goal, task context, budget, tools and acceptance criteria. <strong>Ship:</strong> an agent that creates an actionable daily job queue from synthetic inbox and calendar JSON, showing inputs, decisions, tool results, deadlines and unfinished tasks.</li>
+        <li><strong>Tools that do real work</strong> — Python/JavaScript tool functions, structured argument validation, error handling, file reads and safe local writes. <strong>Ship:</strong> an agent that prepares invoice summaries and drafts follow-ups from synthetic records in a sandbox, with read-back checks and no live sends.</li>
+        <li><strong>Agent systems & orchestration</strong> — planner/executor/reviewer roles, task state, human-readable handoffs, deduplication, retry budgets, least privilege and approval gates. <strong>Ship:</strong> a three-role local workflow that turns a fictional request into a tested deliverable with a receipt and independent reviewer verdict.</li>
+        <li><strong>Train a transformer for a different task</strong> — create a synthetic/redistributable intent-classification or ticket-priority dataset; compare a simple rules/logistic baseline and a small transformer. <strong>Ship:</strong> a classifier that routes new requests, with held-out precision/recall, confusion matrix and failure examples.</li>
+        <li><strong>Train a second model on another modality/task</strong> — use a tiny public or invented sequence dataset (e.g. sensor readings, job durations or structured events); learn embeddings or forecasting, compare against a naive baseline. <strong>Ship:</strong> a model-assisted scheduling estimate with an uncertainty range and documented failure cases.</li>
+        <li><strong>Improve an agent without changing weights</strong> — prompt and template refinements, tool descriptions, memory, retrieval, workflows and feedback. <strong>Ship:</strong> an A/B comparison of two agent configurations over a frozen evaluation suite; keep the better configuration only if completion, cost and error rates justify it.</li>
+        <li><strong>Teach agent behavior with training data</strong> — collect consent-cleared or invented demonstrations (task, action, tool result, correction and outcome); separate training and held-out test tasks. Train a tiny action-policy or fine-tune a small compatible transformer only when justified. <strong>Ship:</strong> versioned demonstrations, trained checkpoint and evaluation against the unchanged agent.</li>
+        <li><strong>Agents that read and reason over documents</strong> — chunking, simple lexical retrieval before embeddings, citations, prompt-injection resistance, abstention and provenance. <strong>Ship:</strong> a local Q&A assistant answering from original manuals or publicly licensed documents, with grounded answers and unanswerable-case tests.</li>
+        <li><strong>Local AI on modest hardware</strong> — small models, CPU inference, quantization where supported, profiling and cost/quality trade-offs. <strong>Ship:</strong> a benchmark dashboard comparing deterministic scripts, a tiny model and an optional small local model; report RAM, time, task success and failure rates; no paid services required.</li>
+        <li><strong>Agents improving their workflows</strong> — capture failures, propose bounded changes, test in a disposable workspace, review before promotion, save receipts and roll back on regression. <strong>Ship:</strong> a workflow improvement pipeline with a frozen test set and reproducible before/after report; no autonomous self-modification or permission expansion.</li>
+        <li><strong>Production and personal operations</strong> — local jobs, scheduled reminders, observable state, redaction, limits, secrets isolation, backup/restore and failure recovery. <strong>Ship:</strong> an operations assistant that completes a permitted local workflow on a schedule and creates a concise, auditable digest; simulate outages and stale data.</li>
+        <li><strong>Capstone: agents that create value</strong> — select a real repeatable task (customer handoffs, freelance booking preparation, course maintenance or home inventory), initially using synthetic data. <strong>Ship:</strong> working software, task-success baseline, time/cost evidence, safety/permission test, reproducible setup, limitations and an original article describing what worked and what did not.</li>
+      </ol>
+    </section>
+    <section class="card">
+      <h2>What does training an agent mean?</h2>
+      <ul><li>Prompting, tools, retrieval, memory and orchestration can change behavior without changing the model's weights.</li><li>Training changes learned parameters, for example training a tiny action policy from demonstration trajectories or fine-tuning a transformer for classification. Keep held-out examples separate.</li><li>Always compare with a baseline, record task success and errors, and use external tools only within permission and budget limits.</li></ul>
+      <p>All lessons will use original content, synthetic or explicitly redistributable datasets, and clear reproducible checks. Upcoming modules are plans, not finished lessons.</p>
+    </section>
+  </main>
+  <script src="./app.js" type="module"></script>
+</body>
+</html>
