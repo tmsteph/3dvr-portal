@@ -5,9 +5,9 @@ import { readFile } from 'node:fs/promises';
 const releasesDir = new URL('../releases/', import.meta.url);
 
 describe('release v0.0.84: website builder dead end fixed', () => {
-  it('shows v0.0.84 as the latest release on the index', async () => {
+  it('shows v0.0.84 in the release history on the index', async () => {
     const index = await readFile(new URL('index.html', releasesDir), 'utf8');
-    assert.match(index, /<h2>Latest Release<\/h2>[\s\S]*?href="v0\.0\.84\.html">v0\.0\.84/);
+    assert.match(index, /href="v0\.0\.84\.html">v0\.0\.84/);
     assert.match(index, /December 30, 2026/);
     assert.match(index, /Website builder dead end fixed/);
   });
@@ -17,7 +17,7 @@ describe('release v0.0.84: website builder dead end fixed', () => {
     assert.match(html, /<nav class="release-nav" aria-label="Release navigation">/);
     assert.match(html, /December 30, 2026/);
     assert.match(html, /href="v0\.0\.83\.html">Previous release<\/a>/);
-    assert.match(html, /Latest release/);
+    assert.match(html, /href="v0\.0\.85\.html">Next release<\/a>/);
     const prev = await readFile(new URL('v0.0.83.html', releasesDir), 'utf8');
     assert.match(prev, /href="v0\.0\.84\.html">Next release<\/a>/);
   });
