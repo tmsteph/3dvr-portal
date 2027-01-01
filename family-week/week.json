@@ -1,0 +1,57 @@
+{
+    "days": [
+        {
+            "date": "2027-01-01",
+            "headline": "Home",
+            "label": "Fri Jan 1",
+            "note": "New Year's Day",
+            "status": "home"
+        },
+        {
+            "date": "2027-01-02",
+            "headline": "Work 9-6",
+            "label": "Sat Jan 2",
+            "note": "Manchester",
+            "status": "work"
+        },
+        {
+            "date": "2027-01-03",
+            "headline": "Work 9-6",
+            "label": "Sun Jan 3",
+            "note": "Manchester",
+            "status": "work"
+        },
+        {
+            "date": "2027-01-04",
+            "headline": "Home",
+            "label": "Mon Jan 4",
+            "note": "Union meeting 7-9 PM",
+            "status": "home"
+        },
+        {
+            "date": "2027-01-05",
+            "headline": "Work 9-5",
+            "label": "Tue Jan 5",
+            "note": "Manchester",
+            "status": "work"
+        },
+        {
+            "date": "2027-01-06",
+            "headline": "Home",
+            "label": "Wed Jan 6",
+            "note": "Interview 10:30 AM",
+            "status": "home"
+        },
+        {
+            "date": "2027-01-07",
+            "headline": "Work 2-7",
+            "label": "Thu Jan 7",
+            "note": "Manchester",
+            "status": "work"
+        }
+    ],
+    "rangeLabel": "Jan 1-7",
+    "subtitle": "Thomas at work / home",
+    "title": "Our week",
+    "updated": "2026-12-31"
+}
