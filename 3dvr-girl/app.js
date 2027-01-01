@@ -513,6 +513,78 @@ if (sceneFilters) {
 const goldenHour = [
   {
     kind: 'photo',
+    id: 'gh-dec31b-kayla-canyon',
+    title: 'Kayla, desert canyon',
+    mode: 'Sun',
+    image: 'assets/golden-hour/kayla-desert-canyon-dec31b.webp',
+    alt: 'Kayla in a linen explorer outfit walking through a desert canyon at sunrise',
+    copy: 'Sunrise in the canyon, Kayla leading the way.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-tokyo-neon',
+    title: 'Tokyo neon',
+    mode: 'Festival',
+    image: 'assets/golden-hour/3dvr-girl-tokyo-neon-dec31b.webp',
+    alt: '3DVR Girl with blue streaks laughing on a neon Tokyo street at night',
+    copy: 'Neon streets, blue streaks, laughing out loud.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-muse-greenhouse',
+    title: 'Muse, greenhouse',
+    mode: 'Sun',
+    image: 'assets/golden-hour/muse-greenhouse-dec31b.webp',
+    alt: 'Muse with purple highlights in a flowing dress holding a sketchbook in a greenhouse',
+    copy: 'Sketchbook in the greenhouse, light through the leaves.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-vinyl-duo',
+    title: 'Vinyl record store',
+    mode: 'Festival',
+    image: 'assets/golden-hour/kayla-muse-vinyl-dec31b.webp',
+    alt: 'Kayla and Muse in retro outfits dancing and browsing records in a vinyl store',
+    copy: 'Kayla and Muse digging crates and dancing in the aisles.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-cabin-duo',
+    title: 'Snowy cabin porch',
+    mode: 'Sun',
+    image: 'assets/golden-hour/kayla-3dvr-cabin-dec31b.webp',
+    alt: 'Kayla and 3DVR Girl in cozy sweaters holding mugs on a snowy cabin porch',
+    copy: 'Cozy sweaters, warm mugs, snow on the porch.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-convertible-trio',
+    title: 'Coastal road trip',
+    mode: 'Water',
+    image: 'assets/golden-hour/trio-convertible-dec31b.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse in a vintage convertible on a coastal road',
+    copy: 'Top down, coast ahead, trio on the road.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-dinner-party',
+    title: 'String-light dinner',
+    mode: 'Festival',
+    image: 'assets/golden-hour/trio-dinner-party-dec31b.webp',
+    alt: 'Kayla, 3DVR Girl, and Muse with a guy friend toasting at a backyard string-light dinner',
+    copy: 'String lights, good company, glasses up.'
+  },
+  {
+    kind: 'photo',
+    id: 'gh-dec31b-gallery-night',
+    title: 'Gallery opening',
+    mode: 'Festival',
+    image: 'assets/golden-hour/muse-3dvr-gallery-dec31b.webp',
+    alt: 'Muse and 3DVR Girl with a guy laughing at an art gallery opening',
+    copy: 'Gallery night: art on the walls, laughter in the room.'
+  },
+  {
+    kind: 'photo',
     id: 'gh-dec31-trio-golden',
     title: 'Golden trio, New Year\u2019s Eve',
     mode: 'Sun',
