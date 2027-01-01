@@ -302,7 +302,9 @@ function buildLookupEmailHtml({ alias, aliases, signInUrl, resetUrl }) {
       <p>Known account aliases:</p>
       <ul>${accountItems}</ul>
       <p>Sign in: <a href="${signInUrl}">${signInUrl}</a></p>
-      <p>If you forgot your password, request an admin reset: <a href="${resetUrl}">${resetUrl}</a></p>
+      <p>If you forgot your password, you can get back in yourself, no waiting: open
+      <a href="${resetUrl}">${resetUrl}</a>, enter this email, and we will email you a code.
+      Enter the code there, choose a username, and set a new password.</p>
     </div>
   `;
 }
@@ -343,8 +345,9 @@ function buildAdminResetRequestAckHtml({ resetUrl }) {
     <div style="font-family: Arial, sans-serif; line-height: 1.6;">
       <h2 style="margin-bottom: 12px;">Recovery request received</h2>
       <p>We sent your request to the admin team.</p>
-      <p>When temporary credentials are ready, you will get another email.</p>
-      <p>You can also follow up from the recovery page: <a href="${resetUrl}">${resetUrl}</a></p>
+      <p>You do not have to wait for us, though. You can get back in yourself right now:
+      open <a href="${resetUrl}">${resetUrl}</a>, enter your email, and we will email you a code.
+      Enter the code there, choose a username, and set a new password.</p>
     </div>
   `;
 }
@@ -352,8 +355,9 @@ function buildAdminResetRequestAckHtml({ resetUrl }) {
 function buildRecoveryVerificationHtml({ code, expiresMinutes }) {
   return `
     <div style="font-family: Arial, sans-serif; line-height: 1.6;">
-      <h2 style="margin-bottom: 12px;">Verify your 3DVR recovery email</h2>
-      <p>Enter this code on the 3DVR sign-in page before creating or updating a password account.</p>
+      <h2 style="margin-bottom: 12px;">Your 3DVR recovery code</h2>
+      <p>Enter this code on the 3DVR recovery page (or the sign-in page, if you are creating
+      an account) to prove this email is yours. Then you can set your password right away.</p>
       <p style="font-size: 28px; letter-spacing: 0.18em; font-weight: 700; margin: 18px 0;">${escapeHtml(code)}</p>
       <p>This code expires in ${escapeHtml(String(expiresMinutes))} minutes.</p>
       <p style="margin: 0; color: #555;">If you did not request this, you can ignore this email.</p>
@@ -561,14 +565,61 @@ export function createCalendarReminderEmailHandler(options = {}) {
   };
 }
 
+// Recovery is public and sends mail, so every mode is rate limited per
+// source and per recipient email. Limits are generous for a locked-out
+// person retrying, and tight enough to stop mail-bombing an inbox or
+// brute-forcing the 6-digit verification code (10 guesses per 10 minutes
+// against a code that expires in 10 minutes).
+const RECOVERY_RATE_LIMITS = {
+  'recovery-verification': { perSource: 20, perEmail: 5, windowMs: 3_600_000 },
+  'confirm-recovery-email': { perSource: 30, perEmail: 10, windowMs: 600_000 },
+  lookup: { perSource: 10, perEmail: 5, windowMs: 3_600_000 },
+  'admin-reset-request': { perSource: 10, perEmail: 5, windowMs: 3_600_000 },
+  'admin-reset-issued': { perSource: 5, perEmail: 3, windowMs: 3_600_000 }
+};
+
 export function createAccountRecoveryEmailHandler(options = {}) {
   const {
     config = process.env,
-    mailTransport
+    mailTransport,
+    protection = createPublicRequestProtection(),
+    sourceFor = requestSource
   } = options;
 
   function getTransport() {
     return mailTransport || createTransport(config);
+  }
+
+  // Returns true when the request was answered with 429/503 and must stop.
+  function checkRecoveryRateLimit(req, res, mode, email) {
+    const limits = RECOVERY_RATE_LIMITS[mode];
+    if (!limits || !protection || typeof protection.consume !== 'function') {
+      return false;
+    }
+    let retryAfter;
+    try {
+      const source = sourceFor(req);
+      retryAfter = protection.consume([
+        { key: `account-recovery:${mode}:ip:${source}`, limit: limits.perSource, windowMs: limits.windowMs },
+        { key: `account-recovery:${mode}:email:${canonicalRecipient(email)}`, limit: limits.perEmail, windowMs: limits.windowMs }
+      ]);
+    } catch {
+      res.status(503).json({
+        error: 'Account recovery is temporarily unavailable. Please try again in a few minutes.',
+        code: 'recovery_rate_limit_unavailable'
+      });
+      return true;
+    }
+    if (!retryAfter) return false;
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Retry-After', String(retryAfter));
+    }
+    res.status(429).json({
+      error: 'Too many recovery attempts. Please wait a bit, then try again.',
+      code: 'rate_limited',
+      retryAfterSeconds: retryAfter
+    });
+    return true;
   }
 
   return async function accountRecoveryEmailHandler(req, res) {
@@ -621,6 +672,10 @@ export function createAccountRecoveryEmailHandler(options = {}) {
       return res.status(400).json({
         error: 'Alias, username, and a temporary password (6+ chars) are required.'
       });
+    }
+
+    if (checkRecoveryRateLimit(req, res, mode, email)) {
+      return res;
     }
 
     if (mode === 'confirm-recovery-email') {
@@ -1352,7 +1407,7 @@ export function createUnifiedEmailHandler(options = {}) {
   } = options;
 
   const calendarHandler = createCalendarReminderEmailHandler({ config, mailTransport });
-  const accountRecoveryHandler = createAccountRecoveryEmailHandler({ config, mailTransport });
+  const accountRecoveryHandler = createAccountRecoveryEmailHandler({ config, mailTransport, ...options.accountRecovery });
   const operatorAlertHandler = createOperatorAlertEmailHandler({ config, mailTransport });
   const leadOutreachHandler = createLeadOutreachEmailHandler({ config, mailTransport });
   const bookingRequestHandler = createBookingRequestHandler({ config, mailTransport });

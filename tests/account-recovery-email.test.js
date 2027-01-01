@@ -355,6 +355,63 @@ describe('account recovery email api', () => {
     assert.equal(mail.sendMail.mock.calls[0].arguments[0].to, 'member@example.com');
   });
 
+  it('rate limits recovery code emails per recipient', async () => {
+    const mail = createMailTransport();
+    const handler = createAccountRecoveryEmailHandler({
+      config: baseConfig,
+      mailTransport: mail
+    });
+
+    let lastRes;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      lastRes = createMockRes();
+      await handler({
+        method: 'POST',
+        socket: { remoteAddress: '203.0.113.10' },
+        body: { mode: 'recovery-verification', email: 'member@example.com' }
+      }, lastRes);
+    }
+
+    assert.equal(lastRes.statusCode, 429);
+    assert.equal(lastRes.body.code, 'rate_limited');
+    assert.ok(Number(lastRes.headers['Retry-After']) > 0);
+    assert.equal(mail.sendMail.mock.calls.length, 5);
+  });
+
+  it('rate limits verification code guesses', async () => {
+    const mail = createMailTransport();
+    const handler = createAccountRecoveryEmailHandler({
+      config: baseConfig,
+      mailTransport: mail
+    });
+
+    const sendRes = createMockRes();
+    await handler({
+      method: 'POST',
+      socket: { remoteAddress: '203.0.113.11' },
+      body: { mode: 'recovery-verification', email: 'member@example.com' }
+    }, sendRes);
+    assert.equal(sendRes.statusCode, 200);
+
+    let lastRes;
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      lastRes = createMockRes();
+      await handler({
+        method: 'POST',
+        socket: { remoteAddress: '203.0.113.11' },
+        body: {
+          mode: 'confirm-recovery-email',
+          email: 'member@example.com',
+          code: '000000',
+          verificationId: sendRes.body.verificationId
+        }
+      }, lastRes);
+    }
+
+    assert.equal(lastRes.statusCode, 429);
+    assert.equal(lastRes.body.code, 'rate_limited');
+  });
+
   it('returns service-unavailable details when transport config is missing', async () => {
     const handler = createAccountRecoveryEmailHandler({
       config: {

@@ -72,17 +72,22 @@ describe('sign-in page', () => {
     );
   });
 
-  it('keeps the recovery email panel out of the sign-in form', async () => {
+  it('collects an optional verified recovery email at signup', async () => {
     const html = await readFile(signInUrl, 'utf8');
-    assert.doesNotMatch(html, /id="recovery-email"/);
-    assert.doesNotMatch(html, /id="recovery-code"/);
-    assert.doesNotMatch(html, /id="send-recovery-code"/);
-    assert.doesNotMatch(html, /id="verify-recovery-code"/);
-    assert.doesNotMatch(html, /recovery-verification/);
-    assert.doesNotMatch(html, /confirm-recovery-email/);
-    assert.doesNotMatch(html, /Continuing without account recovery/);
+    // Recovery email is collected only in create mode, verified by an
+    // emailed code before the account is created, and then recorded.
+    assert.match(html, /id="signup-recovery-field" hidden/);
+    assert.match(html, /id="signup-recovery-email"/);
+    assert.match(html, /id="send-signup-recovery-code"/);
+    assert.match(html, /id="signup-recovery-code"/);
+    assert.match(html, /mode: 'recovery-verification'/);
+    assert.match(html, /mode: 'confirm-recovery-email'/);
+    assert.match(html, /verifiedRecoveryEmail = await verifySignupRecoveryEmail\(\)/);
+    assert.match(html, /finishLogin\(username, alias, password, verifiedRecoveryEmail, \{ isNewAccount: creating \}\)/);
     assert.match(html, /recoveryEmailVerifiedAt/);
     assert.match(html, /href="\/password-reset\.html"/);
+    // Recovery hands people back with their username prefilled.
+    assert.match(html, /get\('username'\)/);
   });
 
   it('refuses to fake a sign-in when the Gun service is unavailable', async () => {

@@ -55,6 +55,10 @@ const publicRequestProtection = createPublicRequestProtection({
 });
 const sourceFor = req => requestSource(req, { behindCaddy: true });
 const reminderEmailHandler = createUnifiedEmailHandler({
+  accountRecovery: {
+    protection: publicRequestProtection,
+    sourceFor
+  },
   freeSite: {
     protection: publicRequestProtection,
     sourceFor,

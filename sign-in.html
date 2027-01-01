@@ -541,6 +541,18 @@
             <label for="confirm-password">Confirm new password</label>
             <input type="password" id="confirm-password" autocomplete="new-password">
           </div>
+          <div id="signup-recovery-field" hidden>
+            <label for="signup-recovery-email">Recovery email (recommended)</label>
+            <input type="email" id="signup-recovery-email" placeholder="you@example.com" autocomplete="email">
+            <p class="disclaimer">So you can always get back in. We email you a code to prove it is yours.
+              You can leave this blank, but then a lost password can lock you out.</p>
+            <div class="actions">
+              <button type="button" id="send-signup-recovery-code" class="secondary-button">Email me a code</button>
+            </div>
+            <label for="signup-recovery-code">Code from your email</label>
+            <input type="text" id="signup-recovery-code" inputmode="numeric" autocomplete="one-time-code"
+              placeholder="123456" maxlength="6">
+          </div>
           <div class="actions">
             <button id="auth-submit" type="submit" class="primary-button">Sign in</button>
           </div>
@@ -1188,6 +1200,7 @@
       if (authAttemptState !== 'idle') return;
       syncModeButtons();
       document.getElementById('confirm-password-field').hidden = !createAccountControl.checked;
+      document.getElementById('signup-recovery-field').hidden = !createAccountControl.checked;
       document.getElementById('password').autocomplete = createAccountControl.checked ? 'new-password' : 'current-password';
       document.getElementById('auth-submit').textContent = createAccountControl.checked ? 'Create new account' : 'Sign in';
     });
@@ -1216,8 +1229,85 @@
       document.getElementById('auth-reload').hidden = false;
     });
 
+    // Optional recovery email at signup, verified by emailed code before the
+    // account is created, so a lost password is never a lockout again.
+    const signupRecovery = { email: '', verificationId: '', sending: false, verifying: false };
+    function normalizeSignupRecoveryEmail(value) {
+      if (window.AccountRecovery && typeof window.AccountRecovery.normalizeEmail === 'function') {
+        return window.AccountRecovery.normalizeEmail(value);
+      }
+      const normalized = String(value || '').trim().toLowerCase();
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? normalized : '';
+    }
+    async function postSignupRecovery(payload) {
+      const response = await fetch('/api/account-recovery-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const body = await response.json().catch(() => ({}));
+      return { ok: response.ok, body };
+    }
+    document.getElementById('send-signup-recovery-code').addEventListener('click', async () => {
+      if (signupRecovery.sending || authAttemptState !== 'idle') return;
+      const email = normalizeSignupRecoveryEmail(document.getElementById('signup-recovery-email').value);
+      if (!email) {
+        setAuthStatus('Enter a valid recovery email, or leave it blank to skip.', 'error');
+        return;
+      }
+      signupRecovery.sending = true;
+      setAuthStatus('Emailing your recovery code…');
+      try {
+        const result = await postSignupRecovery({ mode: 'recovery-verification', email });
+        if (!result.ok) {
+          setAuthStatus(result.body.error || 'Could not email your code. Please try again.', 'error');
+          return;
+        }
+        signupRecovery.email = email;
+        signupRecovery.verificationId = result.body.verificationId || '';
+        setAuthStatus('Code sent to ' + email + '. Enter it below, then create your account.', 'success');
+        document.getElementById('signup-recovery-code').focus();
+      } catch (err) {
+        setAuthStatus('Could not email your code. Please try again.', 'error');
+      } finally {
+        signupRecovery.sending = false;
+      }
+    });
+    // Returns the verified recovery email, '' when skipped, or null on error.
+    async function verifySignupRecoveryEmail() {
+      const rawEmail = document.getElementById('signup-recovery-email').value.trim();
+      if (!rawEmail) return '';
+      const email = normalizeSignupRecoveryEmail(rawEmail);
+      if (!email) {
+        setAuthStatus('That recovery email does not look valid. Fix it, or clear it to skip.', 'error');
+        return null;
+      }
+      const code = document.getElementById('signup-recovery-code').value.replace(/\D/g, '');
+      if (!signupRecovery.verificationId || signupRecovery.email !== email || code.length !== 6) {
+        setAuthStatus('Tap "Email me a code", then enter the 6-digit code, so we know that email is yours.', 'error');
+        return null;
+      }
+      setAuthStatus('Checking your recovery code…');
+      try {
+        const result = await postSignupRecovery({
+          mode: 'confirm-recovery-email',
+          email,
+          code,
+          verificationId: signupRecovery.verificationId
+        });
+        if (!result.ok) {
+          setAuthStatus(result.body.error || 'That code did not work or expired. Request a fresh code.', 'error');
+          return null;
+        }
+        return email;
+      } catch (err) {
+        setAuthStatus('Could not check your recovery code. Please try again.', 'error');
+        return null;
+      }
+    }
+
     async function signIn() {
-      if (authAttemptState !== 'idle') return;
+      if (authAttemptState !== 'idle' || signupRecovery.verifying) return;
       const username = document.getElementById('username').value.trim().replace(/@3dvr$/i, '');
       // Preserve the normalization used when legacy accounts were created.
       const password = document.getElementById('password').value.trim();
@@ -1229,6 +1319,17 @@
       if (creating && password !== document.getElementById('confirm-password').value.trim()) {
         setAuthStatus('The new passwords do not match.', 'error');
         return;
+      }
+      let verifiedRecoveryEmail = '';
+      if (creating) {
+        signupRecovery.verifying = true;
+        try {
+          verifiedRecoveryEmail = await verifySignupRecoveryEmail();
+        } finally {
+          signupRecovery.verifying = false;
+        }
+        if (verifiedRecoveryEmail === null) return;
+        if (authAttemptState !== 'idle') return;
       }
       const alias = username + '@3dvr';
       authWasCreation = creating;
@@ -1284,7 +1385,7 @@
           setAuthBusy(true, 'Opening…');
           setAuthStatus('Signed in. Opening the portal…', 'success');
           try {
-            finishLogin(username, alias, password, '', { isNewAccount: creating });
+            finishLogin(username, alias, password, verifiedRecoveryEmail, { isNewAccount: creating });
             // Only a current, verified callback that saved the application
             // identity may permit Gun's normal post-callback session write.
             if (authAttemptState === 'complete') options.remember = true;
@@ -1675,12 +1776,21 @@
       });
       const usernameInput = document.getElementById('username');
       if (usernameInput) {
-        try {
-          usernameInput.focus({ preventScroll: true });
-        } catch (err) {
-          usernameInput.focus();
+        // Recovery sends people here with their new username ready to go.
+        const prefillUsername = new URLSearchParams(window.location.search).get('username') || '';
+        if (/^[a-zA-Z0-9._-]{1,64}$/.test(prefillUsername)) {
+          usernameInput.value = prefillUsername;
+          setAuthStatus('Welcome back. Enter the password you just set.', 'success');
+          const passwordField = document.getElementById('password');
+          if (passwordField) passwordField.focus({ preventScroll: true });
+        } else {
+          try {
+            usernameInput.focus({ preventScroll: true });
+          } catch (err) {
+            usernameInput.focus();
+          }
+          usernameInput.select();
         }
-        usernameInput.select();
       }
 
       const passwordInput = document.getElementById('password');
