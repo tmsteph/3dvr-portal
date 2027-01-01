@@ -132,6 +132,60 @@ describe('account recovery email api', () => {
     assert.equal(res.body.alias, 'Pilot@3dvr');
   });
 
+  it('uses the canonical portal origin for lookup links when origin env vars are missing', async () => {
+    const mail = createMailTransport();
+    const { PORTAL_PUBLIC_ORIGIN, ...configWithoutOrigin } = baseConfig;
+    const handler = createAccountRecoveryEmailHandler({
+      config: configWithoutOrigin,
+      mailTransport: mail
+    });
+
+    const res = createMockRes();
+    await handler({
+      method: 'POST',
+      body: {
+        mode: 'lookup',
+        email: 'user@example.com',
+        alias: 'Pilot@3dvr',
+        aliases: ['Pilot@3dvr']
+      }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(mail.sendMail.mock.calls.length, 1);
+    const html = mail.sendMail.mock.calls[0].arguments[0].html;
+    assert.match(html, /https:\/\/portal\.3dvr\.tech\/sign-in\.html/);
+    assert.match(html, /https:\/\/portal\.3dvr\.tech\/password-reset\.html/);
+    assert.doesNotMatch(html, /vercel\.app/);
+  });
+
+  it('ignores a vercel.app origin env value for reset links', async () => {
+    const mail = createMailTransport();
+    const handler = createAccountRecoveryEmailHandler({
+      config: {
+        ...baseConfig,
+        PORTAL_PUBLIC_ORIGIN: 'https://3dvr-portal.vercel.app/'
+      },
+      mailTransport: mail
+    });
+
+    const res = createMockRes();
+    await handler({
+      method: 'POST',
+      body: {
+        mode: 'admin-reset-request',
+        email: 'member@example.com',
+        alias: 'member@3dvr'
+      }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(mail.sendMail.mock.calls.length, 2);
+    const ackHtml = mail.sendMail.mock.calls[1].arguments[0].html;
+    assert.match(ackHtml, /https:\/\/portal\.3dvr\.tech\/password-reset\.html/);
+    assert.doesNotMatch(ackHtml, /vercel\.app/);
+  });
+
   it('sends and confirms recovery email verification codes', async () => {
     const mail = createMailTransport();
     const handler = createAccountRecoveryEmailHandler({
