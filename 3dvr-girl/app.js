@@ -511,6 +511,12 @@ if (sceneFilters) {
    living-card handling as the cast videos further down the page. The
    shelf reveals itself as you scroll, like the archive above it. --- */
 const goldenHour = [
+  {"kind":"photo","id":"gh-new-year-rooftop-jan01","title":"New Year’s rooftop","mode":"Festival","image":"assets/golden-hour/new-year-rooftop-jan01.webp","alt":"3DVR Girl in a teal dress watching fireworks above the city","copy":"A fresh start under the fireworks."},
+  {"kind":"photo","id":"gh-new-year-beach-jan01","title":"First sunrise of 2027","mode":"Water","image":"assets/golden-hour/new-year-beach-jan01.webp","alt":"3DVR Girl by the ocean in turquoise swimwear and white linen","copy":"Sea air and the first light of the year."},
+  {"kind":"photo","id":"gh-new-year-kayla-jan01","title":"Kayla, coastal sunrise","mode":"Sun","image":"assets/golden-hour/new-year-kayla-jan01.webp","alt":"Kayla laughing on a coastal rock at sunrise","copy":"A golden morning with Kayla."},
+  {"kind":"photo","id":"gh-new-year-muse-jan01","title":"Muse, morning pages","mode":"Sun","image":"assets/golden-hour/new-year-muse-jan01.webp","alt":"Muse sketching by the sea under bougainvillea","copy":"Coffee, sketches, and a slow morning."},
+  {"kind":"photo","id":"gh-coastal-workshop-dec31","title":"The coastal workshop","mode":"Sun","image":"assets/golden-hour/coastal-workshop-dec31.webp","alt":"3DVR Girl, Kayla and Muse designing a travel kit together outdoors","copy":"Building a more portable everyday life together."},
+  {"kind":"photo","id":"gh-coastal-travel-kit-dec31","title":"The coastal travel kit","mode":"Sun","image":"assets/golden-hour/coastal-travel-kit-dec31.webp","alt":"3DVR Girl in linen with a backpack, phone and travel belt on a coastal trail","copy":"A light, modular travel setup."},
   {
     kind: 'photo',
     id: 'gh-dec31b-kayla-canyon',
