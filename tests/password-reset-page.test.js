@@ -39,4 +39,30 @@ describe('password reset page', () => {
     assert.match(html, /href="\/sign-in\.html"/);
     assert.doesNotMatch(html, /href="\/auth\/sign-in\.html"/);
   });
+
+  it('offers self-service recovery with no admin wait and no loop', async () => {
+    const html = await readFile(passwordResetUrl, 'utf8');
+    // Step 1: email a verification code to the address the user controls.
+    assert.match(html, /id="send-code-button"/);
+    assert.match(html, /mode: 'recovery-verification'/);
+    // Step 2: confirm the code, then create a fresh alias with a password
+    // the user sets themselves. No temporary password is emailed.
+    assert.match(html, /id="recovery-code"/);
+    assert.match(html, /id="new-username"/);
+    assert.match(html, /id="new-password"/);
+    assert.match(html, /id="complete-recovery-button"/);
+    assert.match(html, /mode: 'confirm-recovery-email'/);
+    assert.match(html, /creationUser\.create\(alias, password/);
+    // The verified email is linked to the new alias so the next recovery
+    // is a lookup, not a dead end, even when the old alias was unknown.
+    assert.match(html, /recoveryEmail: email/);
+    assert.match(html, /recoveryEmailVerifiedAt: now/);
+    assert.match(html, /syncRecoveryEmailIndex/);
+    assert.match(html, /source: 'self-service-recovery'/);
+    // Existing metadata is never taken over.
+    assert.match(html, /existingProfile/);
+    // Success hands the user to sign-in with their username ready.
+    assert.match(html, /\/sign-in\.html\?username=/);
+    assert.match(html, /No waiting for an admin/);
+  });
 });
