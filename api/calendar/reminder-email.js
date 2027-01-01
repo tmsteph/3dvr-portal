@@ -143,10 +143,26 @@ function resolveTeamRecipients(config = process.env) {
   return fallback ? [fallback] : [];
 }
 
+// Canonical public origin for links sent to members (account recovery,
+// sign-in). Production is self-hosted at portal.3dvr.tech; the old Vercel
+// deployment hostname must never appear in member-facing email links, so a
+// missing/invalid env value or any *.vercel.app value falls back here.
+const DEFAULT_PORTAL_ORIGIN = 'https://portal.3dvr.tech';
+
 function resolvePortalOrigin(config = process.env) {
-  const origin = normalizeText(config.PORTAL_PUBLIC_ORIGIN || config.PORTAL_ORIGIN);
-  if (!origin) return 'https://3dvr-portal.vercel.app';
-  return origin.endsWith('/') ? origin.slice(0, -1) : origin;
+  const configured = normalizeText(config.PORTAL_PUBLIC_ORIGIN || config.PORTAL_ORIGIN)
+    .replace(/\/+$/, '');
+  if (!configured) return DEFAULT_PORTAL_ORIGIN;
+  try {
+    const url = new URL(configured);
+    if (url.hostname === 'vercel.app' || url.hostname.endsWith('.vercel.app')) {
+      return DEFAULT_PORTAL_ORIGIN;
+    }
+    if (url.hostname === 'portal.3dvr.tech') return DEFAULT_PORTAL_ORIGIN;
+    return url.origin;
+  } catch (_error) {
+    return DEFAULT_PORTAL_ORIGIN;
+  }
 }
 
 function readOptionalTokenFile(filePath) {
