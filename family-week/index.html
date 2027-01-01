@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Our week</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="One simple screen: Thomas at work or home this week.">
+  <meta name="description" content="One simple screen: Placeholder week.">
   <style>
     :root {
       --bg: #f7f3ea;
@@ -77,7 +77,7 @@
 <body>
   <main class="card">
     <h1 id="title">Our week</h1>
-    <p class="subtitle" id="subtitle">Thomas at work / home</p>
+    <p class="subtitle" id="subtitle">Placeholder</p>
     <p class="stale" id="stale">This week is over. A fresh week is on its way.</p>
     <section class="days" id="days" aria-label="This week, day by day">
       <p class="footer">Loading the week...</p>
@@ -99,7 +99,7 @@
         const week = await response.json();
         document.getElementById('title').textContent = week.title || 'Our week';
         document.getElementById('subtitle').textContent =
-          (week.rangeLabel ? week.rangeLabel + ' · ' : '') + (week.subtitle || 'Thomas at work / home');
+          (week.rangeLabel ? week.rangeLabel + ' · ' : '') + (week.subtitle || 'Placeholder');
         const today = localDateKey(new Date());
         const days = Array.isArray(week.days) ? week.days : [];
         daysEl.textContent = '';
