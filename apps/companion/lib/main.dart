@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/boot_readiness.dart';
+import 'src/connection_readiness.dart';
 import 'src/local_bridge_server.dart';
 import 'src/platform_bridge.dart';
 import 'src/protocol.dart';
@@ -45,6 +46,10 @@ class _CompanionHomeState extends State<CompanionHome>
   Map<String, Object?> overlayState = const {};
   bool loading = true;
   bool preparingVoice = false;
+  int refreshGeneration = 0;
+  Future<void>? bridgeStartInFlight;
+  LocalBridgeHealth localHealth = LocalBridgeHealth.checking;
+  DateTime? lastReadinessCheck;
   String? bridgeError;
   String? persistentToken;
   Uri? desktopEndpoint;
@@ -58,14 +63,14 @@ class _CompanionHomeState extends State<CompanionHome>
   }
 
   Uri? get activeEndpoint => Platform.isAndroid ? androidNativeEndpoint : desktopEndpoint;
-  String get activeToken => persistentToken ?? localServer.token;
+  // Never substitute the desktop server's unrelated token on Android.
+  String? get activeToken => Platform.isAndroid ? persistentToken : localServer.token;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     refresh();
-    _startLocalBridge();
   }
 
   @override
@@ -84,22 +89,52 @@ class _CompanionHomeState extends State<CompanionHome>
     try {
       if (Platform.isAndroid) {
         persistentToken = await bridge.getBridgeToken();
-        if (persistentToken == null) {
+        if (persistentToken == null || persistentToken!.trim().isEmpty) {
           throw StateError('Persistent Android bridge token unavailable');
         }
         if (mounted) setState(() => bridgeError = null);
         return;
       }
       await localServer.start();
+      if (!mounted) {
+        await localServer.stop();
+        return;
+      }
       desktopEndpoint = localServer.endpoint;
       if (mounted) setState(() => bridgeError = null);
-    } catch (error) {
-      if (mounted) setState(() => bridgeError = error.toString());
+    } catch (_) {
+      if (Platform.isAndroid) persistentToken = null;
+      if (!Platform.isAndroid) desktopEndpoint = null;
+      if (mounted) setState(() => bridgeError = 'Local bridge unavailable');
+    }
+  }
+
+  Future<void> _ensureLocalBridge() async {
+    final existing = bridgeStartInFlight;
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    final pending = _startLocalBridge();
+    bridgeStartInFlight = pending;
+    try {
+      await pending;
+    } finally {
+      if (identical(pending, bridgeStartInFlight)) bridgeStartInFlight = null;
     }
   }
 
   Future<void> refresh() async {
-    setState(() => loading = true);
+    if (!mounted) return;
+    final generation = ++refreshGeneration;
+    setState(() {
+      loading = true;
+      localHealth = LocalBridgeHealth.checking;
+    });
+    await _ensureLocalBridge();
+    if (!mounted || generation != refreshGeneration) return;
+    final health = await probeLocalBridge(endpoint: activeEndpoint, token: activeToken);
+    if (!mounted || generation != refreshGeneration) return;
     try {
       final values = await Future.wait([
         bridge.getDeviceStatus(),
@@ -109,8 +144,10 @@ class _CompanionHomeState extends State<CompanionHome>
         if (Platform.isAndroid) bridge.getPresenceAudioStatus() else Future.value(<String, Object?>{}),
         if (Platform.isAndroid) bridge.getOverlayStatus() else Future.value(<String, Object?>{}),
       ]);
-      if (!mounted) return;
+      if (!mounted || generation != refreshGeneration) return;
       setState(() {
+        localHealth = health;
+        lastReadinessCheck = DateTime.now();
         status = values[0];
         permissionState = values[1];
         assistantState = values[2];
@@ -119,10 +156,12 @@ class _CompanionHomeState extends State<CompanionHome>
         overlayState = values[5];
         loading = false;
       });
-    } catch (error) {
-      if (!mounted) return;
+    } catch (_) {
+      if (!mounted || generation != refreshGeneration) return;
       setState(() {
-        status = {'error': error.toString()};
+        localHealth = health;
+        lastReadinessCheck = DateTime.now();
+        status = const {'error': 'Native status unavailable'};
         loading = false;
       });
     }
@@ -130,12 +169,29 @@ class _CompanionHomeState extends State<CompanionHome>
 
   Future<void> _copyPairingCommand() async {
     final endpoint = activeEndpoint;
-    if (endpoint == null) return;
-    final command = "pair-companion '$activeToken' '${endpoint.toString()}'";
+    final token = activeToken;
+    if (localHealth != LocalBridgeHealth.ready || endpoint == null ||
+        token == null || !RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(token)) {
+      return;
+    }
+    final command = "pair-companion '$token' '${endpoint.toString()}'";
     await Clipboard.setData(ClipboardData(text: command));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Termux pairing command copied')),
+      const SnackBar(content: Text('Secret command copied for local Termux only. Do not share it.')),
+    );
+  }
+
+  Future<void> _copyConnectionDiagnostics() async {
+    final report = connectionDiagnostics(
+      localHealth: localHealth,
+      status: status,
+      checkedAt: lastReadinessCheck,
+    );
+    await Clipboard.setData(ClipboardData(text: report));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Connection diagnostics copied (no credentials)')),
     );
   }
 
@@ -259,8 +315,9 @@ class _CompanionHomeState extends State<CompanionHome>
     final assistantAvailable = assistantState['roleAvailable'] == true;
     final assistantActive = assistantState['voiceServiceActive'] == true;
     final assistantServiceReady = assistantState['serviceReady'] == true;
-    final relayConnected = status['relayStatus'] == 'connected';
-    final bridgeReady = bridgeError == null && endpoint != null;
+    final relayConnected = !loading &&
+        hasFreshRelayPoll(status, lastReadinessCheck ?? DateTime.now());
+    final bridgeReady = localHealth == LocalBridgeHealth.ready;
     final accessibilityEnabled = permissionState['accessibilityEnabled'] == true;
     final notificationAccessEnabled = permissionState['notificationAccessEnabled'] == true;
     final microphoneGranted = permissionState['microphoneGranted'] == true;
@@ -316,13 +373,41 @@ class _CompanionHomeState extends State<CompanionHome>
                     const Text('Get the core path green here instead of hunting through setup screens.'),
                     const SizedBox(height: 12),
                     _readinessRow('Local bridge', bridgeReady),
-                    _readinessRow('Direct relay', relayConnected),
+                    _readinessRow('Fresh direct relay poll', relayConnected),
+                    const Text('Separate agent authorization and remote command success are not verified by this screen.'),
+                    Text(localHealth.summary),
+                    if (!relayConnected && !loading)
+                      const Text('Direct relay polling is not confirmed. Recheck here; do not share a bridge token to work around this.'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: loading ? null : refresh,
+                          child: const Text('Check connection'),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: loading ? null : _copyConnectionDiagnostics,
+                          child: const Text('Copy safe diagnostics'),
+                        ),
+                      ],
+                    ),
                     _readinessRow('Android assistant', assistantHeld),
                     _readinessRow('Microphone access', microphoneGranted),
                     _readinessRow('Voice service', assistantActive),
                     _readinessRow('Session service', assistantServiceReady),
                     _readinessRow('Accessibility control', accessibilityEnabled),
                     _readinessRow('Notification access', notificationAccessEnabled),
+                    if (!accessibilityEnabled)
+                      TextButton(
+                        onPressed: bridge.openAccessibilitySettings,
+                        child: const Text('Open Accessibility settings'),
+                      ),
+                    if (!notificationAccessEnabled)
+                      TextButton(
+                        onPressed: bridge.openNotificationAccessSettings,
+                        child: const Text('Open notification access settings'),
+                      ),
                     _readinessRow('One-time voice authorization', voiceAuthorizationReady),
                     if (!microphoneGranted) ...[
                       const SizedBox(height: 12),
@@ -672,7 +757,23 @@ class _CompanionHomeState extends State<CompanionHome>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Local bridge', style: Theme.of(context).textTheme.titleMedium),
+                  Text('Local bridge and connection checks', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  Text(localHealth.summary),
+                  if (lastReadinessCheck != null)
+                    Text('Checked: ${lastReadinessCheck!.toLocal()}'),
+                  const Text('Local health is not proof of remote agent access. The server must separately verify its authorization and device.status.'),
+                  const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: loading ? null : refresh,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Check connection'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: loading ? null : _copyConnectionDiagnostics,
+                    icon: const Icon(Icons.copy_all),
+                    label: const Text('Copy safe connection diagnostics'),
+                  ),
                   const SizedBox(height: 8),
                   if (bridgeError != null)
                     Text('Unavailable: $bridgeError')
@@ -682,10 +783,11 @@ class _CompanionHomeState extends State<CompanionHome>
                     Text('Endpoint: $endpoint'),
                     Text(Platform.isAndroid ? 'Mode: always-on native service' : 'Mode: app-local'),
                     const SizedBox(height: 8),
+                    const Text('Recovery fallback only: this local Termux command contains a secret. Never send it in chat or enter it on another device.'),
                     FilledButton.tonalIcon(
-                      onPressed: _copyPairingCommand,
+                      onPressed: bridgeReady ? _copyPairingCommand : null,
                       icon: const Icon(Icons.copy),
-                      label: const Text('Copy Termux pairing command'),
+                      label: const Text('Copy local Termux recovery command'),
                     ),
                   ],
                 ],
