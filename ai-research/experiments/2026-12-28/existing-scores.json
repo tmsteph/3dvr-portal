@@ -1,0 +1,73 @@
+{
+  "tiny-poet-v0.1": {
+    "score": {
+      "real_word_rate": 0.8969,
+      "repeated_trigram_rate": 0.0312,
+      "unique_word_ratio": 0.1681,
+      "words": 1416
+    },
+    "grammar_proxy": 0.8745,
+    "instruction_keyword": "2/5",
+    "gen_seconds_per_300chars": 0.19,
+    "model_mb": 0.89,
+    "sample": "make and save\naudio and video, lights and sound\nthe show goes on because hands are ready\na small site can carry a big dream\njoin the community, bring your work\nwrite the poem, ship the page\nthe tiny model learns our songs\ntiny weights, tiny words, big heart\nshe sings of farms and free websites\ns"
+  },
+  "thomas-tiny-v0.1": {
+    "score": {
+      "real_word_rate": 0.8167,
+      "repeated_trigram_rate": 0.0235,
+      "unique_word_ratio": 0.2764,
+      "words": 1375
+    },
+    "grammar_proxy": 0.7992,
+    "instruction_keyword": "0/5",
+    "gen_seconds_per_300chars": 0.25,
+    "model_mb": 1.29,
+    "sample": "make and save\na support layer for builders\nget a free page and showeys one thing well\nbehind the scenes for an average a small site can carry a big dream\njoin the community, bring your work\nwrite the poem, ship the page\ntiny weights, tine words, liny abuil tools, food, carr\nyour own syopr skill or b"
+  },
+  "kb": {
+    "kb_qa_pass": "5/8",
+    "detail": [
+      {
+        "q": "how much is a subdomain",
+        "hit": "tiny-model",
+        "pass": false
+      },
+      {
+        "q": "free website how fast",
+        "hit": "free-site",
+        "pass": true
+      },
+      {
+        "q": "who is thomas",
+        "hit": "tiny-model",
+        "pass": false
+      },
+      {
+        "q": "stagehand page",
+        "hit": "free-site",
+        "pass": false
+      },
+      {
+        "q": "contact email",
+        "hit": "contact",
+        "pass": true
+      },
+      {
+        "q": "guarantee income",
+        "hit": "honest-limits",
+        "pass": true
+      },
+      {
+        "q": "what is the mission",
+        "hit": "mission",
+        "pass": true
+      },
+      {
+        "q": "own hardware assistant",
+        "hit": "own-hardware",
+        "pass": true
+      }
+    ]
+  }
+}

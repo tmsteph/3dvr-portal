@@ -1,0 +1,39 @@
+{
+  "name": "paul-repro-v0.1-char",
+  "params": 39871,
+  "vocab": 31,
+  "hidden": 96,
+  "data": "thomas-tiny-2026-12-28/data.txt public copy + public-domain excerpts only",
+  "data_chars": 6901,
+  "train_chars": 6210,
+  "heldout_chars": 691,
+  "steps": 2000,
+  "seq": 48,
+  "batch": 1,
+  "train_seconds": 17.8,
+  "gen_5x220_seconds": 0.09,
+  "first_loss_avg100": 2.769,
+  "final_loss_avg100": 0.562,
+  "heldout_loss_init": 3.43,
+  "heldout_loss": 2.497,
+  "heldout_ppl": 12.15,
+  "scores": {
+    "data_vocab_word_rate": 0.7628,
+    "grammar_proxy": 0.8325,
+    "repeated_trigram_rate": 0.0098,
+    "unique_word_ratio": 0.5628,
+    "words": 215,
+    "instruction_keyword": "5/5",
+    "kb_qa": "5/8"
+  },
+  "samples": [
+    "make and save money for everyone\nyour name, your page, your commuminect a sitrter\n, a minute\nno a cont connect help\noffers, needs, skills, tools for and open source, going\nyour a month eess\ngry weights, tiny more\nwhat d do ipperyone y",
+    "the community calenge and shop to people\nmore far nabid ing\na playgrguidyon\na monuting\nnestust it your kyollsmustom, your system, your system\nsystem\nsive mo everyone\nyour name, your page, your commumine ingorsine\nthe crew check ins, d",
+    "a free website this week\nwhere did i get the meree the wiit work\nhelp each other get inssane you betome your own dubiong\na playgustay you\na tiny model treess\nwear josites, alpage\nto native mo each one dois, event far build the sace\nyou",
+    "we build thee page and show your work\nhelp each one does one the simplicy and oof for real page, your camerautary, assemble your own duild the show goes on because hands are you beyorg this week\nwhat you person\nstart with a free ",
+    "tiny weights the vecone model trees\nmakes you tried more\nmode and sefree thing\na minuteng\nyour own dusinatile\nto peace\nthe kno lability\nto pay\nwe help each other get inspectorg the destage and show your work\nhelp each other get ins, "
+  ],
+  "json_verify": "load ok, shapes Wz/Wy/Uz ok, vocab match",
+  "weights_json_bytes": 336295,
+  "npz_bytes": 150772
+}

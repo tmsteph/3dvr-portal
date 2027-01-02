@@ -1,0 +1,5 @@
+# Model cards, Dec 28 2026 experiments
+## Story Tiny v0.2-char
+383,739 params, char GRU H320 vocab59, 1.4MB. Data: TinyStories valid slice 1.5M chars (CDLA-Sharing-1.0, roneneldan/TinyStories) + Thomas Tiny public data x20. No private data. 700 steps batch16 seq48, 642s CPU, $0. Final loss 1.369, held-out 1.421. Real-word 0.841, grammar 0.842, repeat 0.009. Limits: undertrained, garbled words, story voice drowns mission voice. Weights story-tiny-v0.2-char.npz. Not deployed.
+## Word Tiny v0.2-word
+1,264,668 params, word GRU H192 vocab1500, 4.5MB. Data: TinyStories 3M chars tokenized 706k tokens + Thomas Tiny public data x30. No private data. 700 steps batch16 seq24, 405s CPU, $0. Final loss 3.278, held-out 3.395/word. Real-word 0.952, grammar 0.869, repeat 0.028. Sample: "make and save a support layer for builders get a free page and show your work help each other get the next job..." Limits: <unk> tokens, no punctuation mastery, not instruction-following, facts belong in KB. Weights word-tiny-v0.2-word.npz. Not deployed, best candidate for Thomas Tiny v0.2.
