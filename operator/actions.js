@@ -20,11 +20,13 @@ async function saveLifeSpaceItem(item) {
   await saveState(db, state);
 }
 
-function ownerGithubAction(action = {}, developerAccess = {}) {
+export function ownerGithubAction(action = {}, developerAccess = {}) {
   const isOwner = developerAccess?.role === 'owner'
     && Array.isArray(developerAccess?.permissions)
     && developerAccess.permissions.includes('github_write');
   if (!isOwner) return { action, isOwner:false };
+  // A bounded local task must not inherit the owner's normal publication intent.
+  if (action.localOnly === true) return { action, isOwner:true };
   const text = String(action.text || '').trim();
   if (GITHUB_WRITE_PATTERN.test(text)) return { action, isOwner:true };
   return {
