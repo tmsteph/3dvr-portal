@@ -149,3 +149,93 @@ test('broker resolve fails loudly when the token file is missing', async () => {
     resolveBrokerSecret('deepinfra.api', { config: {}, readFileImpl: async () => { throw new Error('ENOENT'); } }),
     /not readable/);
 });
+
+const localConfig = {
+  THREEDVR_CORE_PROVIDER: 'local',
+  THREEDVR_CORE_MODEL: 'my-local-model',
+};
+
+test('local mode never resolves a remote secret and sends only generic messages to loopback', async t => {
+  const { core, calls } = await setup(t, {
+    config: localConfig,
+    resolveSecret: async () => { throw new Error('broker must not be called'); },
+  });
+  const result = await core.run({ session: 'owner', message: 'Hello local', engine: 'codex', model: 'cloud-model' });
+  assert.equal(result.ok, true);
+  assert.equal(result.usage.provider, 'local');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://127.0.0.1:11434/v1/chat/completions');
+  assert.equal(calls[0].init.redirect, 'error');
+  assert.deepEqual(calls[0].init.headers, { 'Content-Type': 'application/json' });
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.model, 'my-local-model');
+  assert.equal(body.thinking, undefined);
+});
+
+test('local configuration rejects external addresses, credentials, bad paths, and unknown provider', async t => {
+  for (const config of [
+    { ...localConfig, THREEDVR_CORE_API_URL: 'https://example.com/v1/chat/completions' },
+    { ...localConfig, THREEDVR_CORE_API_URL: 'http://user:pass@127.0.0.1:11434/v1/chat/completions' },
+    { ...localConfig, THREEDVR_CORE_API_URL: 'http://127.0.0.1:11434/v1/chat/completions?x=1' },
+    { ...localConfig, THREEDVR_CORE_API_URL: 'http://127.0.0.1:11434/admin' },
+    { ...localConfig, THREEDVR_CORE_MODEL: '' },
+    { THREEDVR_CORE_PROVIDER: 'typo' },
+  ]) {
+    let brokerCalls = 0;
+    const { core, calls } = await setup(t, { config, resolveSecret: async () => { brokerCalls++; } });
+    assert.equal((await core.run({ session: 'owner', message: 'test' })).ok, false);
+    assert.equal((await core.status()).ok, false);
+    assert.equal(calls.length, 0);
+    assert.equal(brokerCalls, 0);
+  }
+});
+
+test('local failure does not fall back to DeepInfra or use its secret', async t => {
+  const urls = [];
+  let brokerCalls = 0;
+  const { core } = await setup(t, {
+    config: localConfig,
+    resolveSecret: async () => { brokerCalls++; },
+    fetchImpl: async url => { urls.push(url); throw new Error('not running'); },
+  });
+  const result = await core.run({ session: 'owner', message: 'private test' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Local model/);
+  assert.deepEqual(urls, ['http://127.0.0.1:11434/v1/chat/completions']);
+  assert.equal(brokerCalls, 0);
+});
+
+test('local and remote histories are separated even if a session identifier is reused', async t => {
+  const { core: remote, stateDir, calls } = await setup(t);
+  await remote.run({ session: 'owner', message: 'cloud conversation' });
+  const localCalls = [];
+  const local = createAgentCore({
+    config: localConfig, stateDir, systemPrompt: 'test', log: () => {},
+    resolveSecret: async () => { throw new Error('no broker'); },
+    fetchImpl: async (url, init) => { localCalls.push(JSON.parse(init.body)); return providerReply('local reply'); },
+  });
+  await local.run({ session: 'owner', message: 'local conversation' });
+  await local.run({ session: 'owner', message: 'local second turn' });
+  await remote.run({ session: 'owner', message: 'cloud second turn' });
+  assert.deepEqual(localCalls[0].messages.slice(1), [{ role: 'user', content: 'local conversation' }]);
+  assert.equal(localCalls[1].messages[1].content, 'local conversation');
+  assert.equal(JSON.parse(calls[1].init.body).messages[1].content, 'cloud conversation');
+});
+
+test('local status checks model inventory with no inference or credentials', async t => {
+  const requests = [];
+  const { core } = await setup(t, {
+    config: localConfig,
+    fetchImpl: async (url, init) => {
+      requests.push({url, init});
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'my-local-model' }] }) };
+    },
+    resolveSecret: async () => { throw new Error('no broker'); },
+  });
+  assert.equal((await core.status()).ok, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'http://127.0.0.1:11434/v1/models');
+  assert.equal(requests[0].init.method, 'GET');
+  assert.equal(requests[0].init.redirect, 'error');
+  assert.equal(requests[0].init.headers, undefined);
+});
